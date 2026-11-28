@@ -39,8 +39,9 @@ export function Check({name, label, initial = false}: {name: string; label: stri
 export function Table({headers, children}: {headers: string[]; children: ReactNode}) {
   return <div className="table-scroll"><table><thead><tr>{headers.map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
 }
-export function Editor({title, close, busy, error, onSave, children, submit = "Save"}: {
-  title: string; close: () => void; busy: boolean; error?: string; onSave?: (data: FormData) => Promise<boolean>; children: ReactNode; submit?: string
+export function Editor({title, close, busy, error, onSave, children, submit = "Save", className = "", initialFocus}: {
+  title: string; close: () => void; busy: boolean; error?: string; onSave?: (data: FormData) => Promise<boolean>; children: ReactNode; submit?: string;
+  className?: string; initialFocus?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -49,16 +50,17 @@ export function Editor({title, close, busy, error, onSave, children, submit = "S
     const element = dialog.current;
     const trigger = document.activeElement;
     element?.showModal();
+    if (initialFocus) element?.querySelector<HTMLElement>(initialFocus)?.focus();
     return () => {
       element?.close();
       requestAnimationFrame(() => {
         if (element?.isConnected || document.querySelector("dialog[open]")) return;
-        if (trigger instanceof HTMLElement && trigger.isConnected && !trigger.matches(":disabled")) trigger.focus();
+        if (trigger instanceof HTMLElement && trigger.getClientRects().length && !trigger.matches(":disabled")) trigger.focus();
         else document.getElementById("workspace-heading")?.focus();
       });
     };
-  }, []);
-  return <dialog ref={dialog} className="feature-dialog" aria-labelledby={titleId} onCancel={event => {event.preventDefault();if (!busy) close();}}>
+  }, [initialFocus]);
+  return <dialog ref={dialog} className={"feature-dialog " + className} aria-labelledby={titleId} onCancel={event => {event.preventDefault();if (!busy) close();}}>
     <div className="dialog-heading"><h2 id={titleId}>{title}</h2><button type="button" disabled={busy} aria-label="Close editor" onClick={close}>×</button></div>
     {onSave ? <form onSubmit={async event => {
       event.preventDefault();

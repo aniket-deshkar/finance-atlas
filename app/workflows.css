@@ -74,6 +74,9 @@
 .assistant-workspace .atlas-message { min-width: 0; width: fit-content; max-width: min(92%, 42rem); border-radius: 1rem; overflow-wrap: anywhere; }
 .assistant-workspace .atlas-message[data-role="user"] { justify-self: end; background: var(--mint); border-bottom-right-radius: .25rem; }
 .assistant-workspace .atlas-message[data-role="assistant"] { border-bottom-left-radius: .25rem; }
+.atlas-chat-web { margin-block-start: .75rem; padding-block-start: .75rem; border-block-start: 1px solid var(--line); }
+.atlas-chat-web ul { margin-block: .45rem 0; padding-inline-start: 1.2rem; }
+.atlas-chat-web a { color: var(--green); text-underline-offset: .16em; }
 .atlas-chat.assistant-workspace > form.assistant-composer {
   display: grid; gap: .35rem; margin: 0 .8rem .8rem; border: 1px solid var(--line); border-radius: 1rem; padding: .55rem; background: var(--paper);
 }

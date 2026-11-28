@@ -186,33 +186,50 @@ export function EmiView(props: FeatureProps) {
   </div>;
 }
 
-export function BudgetView({ledger, month, asOf, save, busy}: FeatureProps) {
+export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProps) {
+  const [editing, setEditing] = useState(false);
+  const [planType, setPlanType] = useState<"expense" | "income">("expense");
   const metrics = cashMetrics(ledger, month, asOf), budget = row(ledger.budgets[month]);
+  const previousMonth = monthShift(month, -1);
+  const kinds = ["expense", "income"] as const;
+  const label = {expense: "Spending", income: "Income"};
+  const categories = kinds.flatMap(kind => ledger.categories[kind].map(category => {
+    const plan = Number(row(budget[kind])[category]) || 0;
+    const actual = categoryActual(ledger, month, kind, category, asOf);
+    const limit = kind === "expense" ? budgetLimit(ledger, month, category, asOf) : minor(plan);
+    return {kind, category, plan, actual, limit};
+  })).filter(item => item.plan || item.actual || item.limit);
   return <div className="stack">
     <Stats items={[["Recorded inflow", metrics.inflow], ["Actual cash outflow", metrics.outflow], ["Expected cash outflow", metrics.expectedOutflow], ["Projected cash surplus", metrics.projectedCashSurplus, "Through the selected reporting cycle"]]} />
     <Stats items={[["Bank EMIs paid", metrics.bankEmiPaid], ["Bank EMIs remaining", metrics.bankEmiExpected], ["Card EMIs posted", metrics.cardEmiPosted], ["Card EMI repayments", metrics.cardEmiPaid, "Based on confirmed statement portions"], ["Card postings remaining", metrics.cardEmiExpected]]} />
-    <Panel title="Monthly category plan" subtitle="Card purchases count as spending. Card repayments appear in cash outflow."
-      action={<button disabled={busy || !ledger.budgets[monthShift(month, -1)]} onClick={() => save(s => saveBudget(s, month, structuredClone(row(s.budgets[monthShift(month, -1)])), asOf))}>Copy previous period</button>}>
-      <form key={month + JSON.stringify(budget)} onSubmit={async event => {
-        event.preventDefault(); const data = new FormData(event.currentTarget);
-        await save(s => {
-          const expense = Object.fromEntries(s.categories.expense.map((c, i) => [c, amount(data, "expense-" + i, ["Insurance", "Other Expenses"].includes(c) ? 20_000_000_000 : 10_000_000_000)]));
-          const income = Object.fromEntries(s.categories.income.map((c, i) => [c, amount(data, "income-" + i)]));
-          return saveBudget({...s, settings: {...s.settings, emiBudget: amount(data, "emiBudget")}}, month, {expense, income}, asOf);
-        });
-      }}><fieldset disabled={busy}>
-        {(["expense", "income"] as const).map(kind => <div key={kind} className="section-gap"><h3>{kind === "expense" ? "Spending" : "Income"}</h3>
-          <Table headers={["Category", "Planned ₹", "Actual", kind === "expense" ? "Available incl. rollover" : "Still to earn"]}>
-            {ledger.categories[kind].map((category, i) => {
-              const actual = categoryActual(ledger, month, kind, category, asOf), plan = Number(row(budget[kind])[category]) || 0;
-              return <tr key={category}><td>{category}</td><td><input aria-label={category + " planned " + kind} name={kind + "-" + i} defaultValue={plan.toFixed(2)} inputMode="decimal" required /></td>
-                <td>{money(actual)}</td><td>{money((kind === "expense" ? budgetLimit(ledger, month, category, asOf) : minor(plan)) - actual)}</td></tr>;
-            })}
-          </Table></div>)}
-        <div className="filter-row"><Input name="emiBudget" label="Personal monthly EMI budget ₹" initial={Number(ledger.settings.emiBudget) || 0} /><button className="primary" type="submit">Save budget</button></div>
-      </fieldset></form>
+    <Panel title="Monthly category plan" action={<div className="button-row">
+      {Object.hasOwn(ledger.budgets, previousMonth) && <button disabled={busy} onClick={() => save(s => saveBudget(s, month, structuredClone(row(s.budgets[previousMonth])), asOf))}>Copy previous period</button>}
+      <button className="primary" disabled={busy} onClick={() => {setPlanType("expense");setEditing(true);}}>Edit budget</button></div>}>
+      {categories.length ? <Table headers={["Category", "Planned", "Actual", "Remaining"]}>{categories.map(item =>
+        <tr key={item.kind + item.category}><td>{item.category}<small>{label[item.kind]}</small></td><td>{money(minor(item.plan, 20_000_000_000))}</td>
+          <td>{money(item.actual)}</td><td>{money(item.limit - item.actual)}</td></tr>)}</Table> :
+        <p className="empty-copy">Set category limits to compare your plan with actual spending.</p>}
+      {Number(ledger.settings.emiBudget) > 0 && <p className="muted section-gap">Personal monthly EMI budget · {money(minor(ledger.settings.emiBudget))}</p>}
     </Panel>
     <Panel title="Expected payments"><ObligationTable {...{ledger, asOf}} items={metrics.expected} /></Panel>
+    {editing && <Editor title={"Edit budget · " + monthLabel(month)} close={() => setEditing(false)} busy={busy} error={error} submit="Save budget"
+      onSave={data => save(s => {
+        const planned = (name: string, maximum?: number) => value(data, name) ? amount(data, name, maximum) : 0;
+        const expense = Object.fromEntries(s.categories.expense.map((c, i) => [c, planned("expense-" + i, ["Insurance", "Other Expenses"].includes(c) ? 20_000_000_000 : 10_000_000_000)]));
+        const income = Object.fromEntries(s.categories.income.map((c, i) => [c, planned("income-" + i)]));
+        return saveBudget({...s, settings: {...s.settings, emiBudget: planned("emiBudget")}}, month, {expense, income}, asOf);
+      })}>
+      <div className="atlas-budget-editor">
+        <div className="atlas-segments" aria-label="Plan category">{kinds.map(kind =>
+          <button key={kind} type="button" aria-pressed={planType === kind} onClick={() => setPlanType(kind)}>{label[kind]}</button>)}</div>
+        {kinds.map(kind => <div className="atlas-budget-inputs" key={kind} hidden={kind !== planType}>
+          {ledger.categories[kind].map((category, i) => <label key={category}>{category}<input
+            name={kind + "-" + i} defaultValue={(Number(row(budget[kind])[category]) || 0).toFixed(2)} inputMode="decimal" /></label>)}
+        </div>)}
+        <details className="atlas-entry-options"><summary>EMI budget</summary>
+          <Input name="emiBudget" label="Personal monthly EMI budget ₹" initial={Number(ledger.settings.emiBudget) || 0} required={false} /></details>
+      </div>
+    </Editor>}
   </div>;
 }
 
@@ -249,17 +266,20 @@ export function CalendarView(props: FeatureProps) {
       {due.filter(item => item.impact === "out").length > 1 && <div className="upcoming-chips">{due.filter(item => item.impact === "out").slice(0, 4).map(item =>
         <button key={item.id} onClick={() => setSelected(item.date)}>{item.name}<small>{item.date} · {money(item.amount)}</small></button>)}</div>}
     </Panel>
-    <Panel title="Choose a day"><div className="filter-row">
+    <Panel title="Your calendar" subtitle="Choose a date to see its payments and activity."><div className="atlas-quick-filters" role="group" aria-label="Calendar event status">
+      {[{id:"due", label:"To do"}, {id:"upcoming", label:"Upcoming"}, {id:"overdue", label:"Overdue"}, {id:"recorded", label:"Recorded"}, {id:"all", label:"Everything"}].map(item =>
+        <button type="button" key={item.id} aria-pressed={status === item.id} onClick={() => setStatus(item.id)}>{item.label}</button>)}
+    </div><details className="atlas-filter-disclosure"><summary>Filter by event type{kind && <span> · Active</span>}</summary><div className="filter-row">
       <label>Bill / event type<select value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option>
         {[...new Set([...Object.keys(billKinds), "emi", "card", "expense", "income", "refund", "transfer", "vehicle", ...kinds])].map(id => <option key={id} value={id}>{billKinds[id] || id}</option>)}</select></label>
       <label>Show<select value={status} onChange={e => setStatus(e.target.value)}>{["due", "upcoming", "overdue", "recorded", "all"].map(id => <option key={id}>{id}</option>)}</select></label>
-    </div><div className="calendar-layout"><div className="calendar-grid">
+    </div></details><div className="calendar-layout"><div className="calendar-grid">
       {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(day => <span className="weekday" key={day}>{day}</span>)}
       {Array.from({length: new Date(period.start + "T12:00:00Z").getUTCDay()}, (_, i) => <span key={"pad" + i} />)}
       {days.map(date => {const daily = events.filter(e => e.date === date); return <button key={date} className={"calendar-day" + (date === asOf ? " today" : "")}
-        aria-pressed={date === active} onClick={() => setSelected(date)}><span>{Number(date.slice(8))}{date.slice(8) === "01" && <small>{monthLabel(date.slice(0, 7)).split(" ")[0]}</small>}</span>
+        aria-pressed={date === active} aria-label={dateText(date) + (date === asOf ? ", today" : "") + ", " + daily.length + (daily.length === 1 ? " event" : " events")} onClick={() => setSelected(date)}><span>{Number(date.slice(8))}{date.slice(8) === "01" && <small>{monthLabel(date.slice(0, 7)).split(" ")[0]}</small>}</span>
         {daily.length > 0 && <><span className="event-dots">{daily.slice(0, 3).map(e => <i key={e.id} className={e.status} />)}</span><small>{daily.length} event{daily.length > 1 ? "s" : ""}</small></>}</button>;})}
-    </div><div className="day-agenda"><h3>{dateText(active)}</h3>{events.filter(e => e.date === active).map(e =>
+    </div><div className="day-agenda" aria-live="polite"><h3>{dateText(active)}</h3>{events.filter(e => e.date === active).map(e =>
       <article className="agenda-entry" key={e.id}><span className="status">{e.status} · {billKinds[e.kind] || e.kind}</span><strong>{e.name}</strong>{e.amount !== null && <span>{money(e.amount)}</span>}
         {e.item && (e.item.bill || e.item.installment || e.item.statement) && <button onClick={() => setPayment(e.item!)}>Record {e.item.impact === "card" ? "charge" : "payment"}</button>}</article>)}
       {!events.some(e => e.date === active) && <p className="empty-copy">No matching events on this day.</p>}</div></div>

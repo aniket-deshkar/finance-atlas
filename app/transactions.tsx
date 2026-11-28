@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { dayShift, field, hasReversal, kinds, minor, money, reportPeriod, row, type Entry } from "../lib/ledger";
 import { billRows, confirmScheduled, linkExistingBill, postedRows, reverseEntry, splitPayment } from "../lib/finance";
+import {collectionTag, transactionTags} from "../lib/finance-answers";
 import { accountName, amount, Editor, Input, Panel, Select, Table, value, type FeatureProps } from "./feature-ui";
 
-export function LedgerHistory(props: FeatureProps & {search: string; openReceipts: () => void}) {
-  const {ledger, month, asOf, save, busy, search} = props;
+export function LedgerHistory(props: FeatureProps & {search: string; clearSearch: () => void; openReceipts: () => void}) {
+  const {ledger, month, asOf, save, busy, search, clearSearch} = props;
   const [type, setType] = useState(""), [source, setSource] = useState(""), [accountType, setAccountType] = useState(""), [sort, setSort] = useState("latest"), [page, setPage] = useState(0);
-  const [allDates, setAllDates] = useState(false);
+  const [allDates, setAllDates] = useState(Boolean(search));
   const [selected, setSelected] = useState<Entry | null>(null), [operation, setOperation] = useState(""), [split, setSplit] = useState(false);
   const period = reportPeriod(ledger, month);
   const start = allDates ? "0001-01-01" : period.start, end = allDates ? "9999-12-31" : period.end;
@@ -17,24 +18,34 @@ export function LedgerHistory(props: FeatureProps & {search: string; openReceipt
   const entries = [...actual, ...scheduled]
     .filter(t => (!type || t.type === type) && (!source || t.accountId === source || t.toId === source) &&
       (!accountType || ledger.accounts.some(a => a.type === accountType && (a.id === t.accountId || a.id === t.toId))) &&
-      (!search || [t.note, t.category, accountName(ledger, t.accountId), accountName(ledger, t.toId)].some(text => text?.toLowerCase().includes(search.toLowerCase()))))
+      (!search || [t.note, t.category, t.person, ...transactionTags(t), accountName(ledger, t.accountId), accountName(ledger, t.toId)].some(text => text?.toLowerCase().includes(search.toLowerCase()))))
     .sort((a, b) => sort === "latest" ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
   const pages = Math.max(1, Math.ceil(entries.length / 50)), current = Math.min(page, pages - 1), visible = entries.slice(current * 50, current * 50 + 50);
   const detail = selected && ledger.transactions.find(t => t.id === selected.id);
   const matches = detail ? billRows(ledger, dayShift(detail.date, -32), dayShift(detail.date, 32), asOf).filter(b => !b.paid && !b.transaction) : [];
-  return <><Panel title="Transaction history" action={<button onClick={() => setSplit(true)}>Split payment</button>}>
+  const filtersActive = Boolean(type || source || accountType || sort !== "latest" || allDates);
+  const resetFilters = () => {setType("");setSource("");setAccountType("");setSort("latest");setAllDates(false);setPage(0);};
+  return <><Panel title="Transaction history" subtitle="Explore your money movements and select an entry for details." action={<button onClick={() => setSplit(true)}>Split payment</button>}>
+    {search && <div className="atlas-search-chip">Results for “{search}” <button type="button" onClick={clearSearch}>Clear search</button></div>}
+    <div className="atlas-explore-toolbar"><div className="atlas-quick-filters" role="group" aria-label="Filter transactions by type">
+      {[{id:"", name:"All activity"}, ...Object.entries(kinds).filter(([id]) => ["expense", "income", "transfer"].includes(id)).map(([id,name]) => ({id,name}))].map(item =>
+        <button key={item.id} type="button" aria-pressed={type === item.id} onClick={() => {setType(item.id);setPage(0);}}>{item.name}</button>)}
+      </div><span className="atlas-result-count" aria-live="polite">{entries.length} {entries.length === 1 ? "entry" : "entries"}</span></div>
+    <details className="atlas-filter-disclosure"><summary>More filters {filtersActive && <span>· Active</span>}</summary>
     <div className="filter-row"><label>Transaction type<select value={type} onChange={e => {setType(e.target.value);setPage(0);}}><option value="">All types</option>{Object.entries(kinds).map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select></label>
       <label>Account type<select value={accountType} onChange={e => {setAccountType(e.target.value);setPage(0);}}><option value="">All types</option><option value="bank">Bank</option><option value="credit">Credit card</option><option value="cash">Cash</option></select></label>
       <label>Account / card<select value={source} onChange={e => {setSource(e.target.value);setPage(0);}}><option value="">All accounts</option>{ledger.accounts.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
       <label>Order<select value={sort} onChange={e => {setSort(e.target.value);setPage(0);}}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></select></label>
       <label>Date range<select value={allDates ? "all" : "period"} onChange={e => {setAllDates(e.target.value === "all");setPage(0);}}>
         <option value="period">Selected reporting period</option><option value="all">All dates</option></select></label></div>
+      {filtersActive && <button type="button" className="atlas-clear-filters" onClick={resetFilters}>Reset filters</button>}</details>
     <Table headers={["Date / description", "Type / category", "Account", "Amount", "Status", ""]}>{visible.map(entry =>
-      <tr key={entry.id}><td><strong>{entry.note || kinds[entry.type]}</strong><small>{entry.date}</small></td><td>{kinds[entry.type]}<small>{entry.category}</small></td>
+      <tr key={entry.id}><td><strong>{entry.note || kinds[entry.type]}</strong><small>{entry.date}</small>
+        {(entry.person || entry.collection) && <small>{[entry.person, entry.collection && "#" + entry.collection].filter(Boolean).join(" · ")}</small>}</td><td>{kinds[entry.type]}<small>{entry.category}</small></td>
         <td>{accountName(ledger, entry.accountId)}{entry.toId && <small>→ {accountName(ledger, entry.toId)}</small>}</td><td className="number">{money(entry.signed)}</td>
         <td>{entry.reversal ? "Reversal" : entry.statementBacked ? "Statement confirmed" : entry.date > asOf ? "Scheduled" : hasReversal(ledger, entry.id, asOf) ? "Reversed" : "Recorded"}</td>
         <td>{!entry.reversal && !entry.statementBacked && <button onClick={() => {setSelected(entry);setOperation("");}}>Details</button>}</td></tr>)}</Table>
-    {!entries.length && <p className="empty-copy">{allDates ? "No matching entries." : "No matching entries in this reporting period."}</p>}
+    {!entries.length && <div className="atlas-explore-empty"><strong>Nothing to show yet</strong><p>{allDates ? "No entries match these filters." : "No matching entries in this reporting period."}</p>{filtersActive && <button type="button" onClick={resetFilters}>Clear filters</button>}</div>}
     <div className="pagination"><span>{entries.length} matching entries · page {current + 1} of {pages}</span>
       <button disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</button><button disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>Next</button></div>
   </Panel>
@@ -59,12 +70,15 @@ export function LedgerHistory(props: FeatureProps & {search: string; openReceipt
       if (operation === "reverse") return reverseEntry(s, detail.id, value(data, "date"), value(data, "reason"), asOf);
       if (operation === "confirm") return confirmScheduled(s, detail.id, value(data, "date"), asOf);
       if (operation === "link") return linkExistingBill(s, detail.id, value(data, "bill"), asOf);
-      return {...s, transactions: s.transactions.map(t => t.id === detail.id ? {...t, note: value(data, "note"), category: value(data, "category") || t.category} : t)};
+      return {...s, transactions: s.transactions.map(t => t.id === detail.id ? {...t, note: value(data, "note"), category: value(data, "category") || t.category,
+        person: value(data, "person"), collection: collectionTag(value(data, "collection"))} : t)};
     })}>
     {operation === "cancel" && <p>{detail.note || kinds[detail.type]} on {detail.date} will be removed from upcoming transactions.</p>}
     {(operation === "reverse" || operation === "confirm") && <Input name="date" label="Actual date" type="date" initial={asOf} max={asOf} />}
     {operation === "reverse" && <Input name="reason" label="Reason for reversal" maxLength={300} />}
     {operation === "notes" && <><Input name="note" label="Description / tags" initial={detail.note || ""} required={false} maxLength={1200} />
+      <Input name="person" label="Person" initial={detail.person} required={false} maxLength={80} />
+      <Input name="collection" label="Collection" initial={detail.collection} required={false} maxLength={60} />
       {!detail.loanId && !detail.receivableLoanId && !detail.serviceId && !detail.billId && (detail.type === "income" || detail.type === "expense" || detail.type === "refund") &&
         <Select name="category" label="Category" initial={detail.category} options={(detail.type === "income" ? ledger.categories.income : ledger.categories.expense).map(c => ({id: c, name: c}))} />}</>}
     {operation === "link" && <><Select name="bill" label="Unpaid bill occurrence" options={matches.map(b => ({id: b.key, name: b.date + " · " + field(b.plan, "name")}))} />
