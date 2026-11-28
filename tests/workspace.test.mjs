@@ -9,6 +9,38 @@ import {assistantFact, localAnswer} from "../lib/assistant.ts";
 const date = "2026-11-04";
 const empty = () => addAccount(blank(),{id:"bank",name:"Fictional bank",type:"bank",opening:100,openingDate:"2026-04-01"});
 
+test("wrapped bank PDF rows use running balances to prove movement direction", () => {
+  const header = "No.\tDate\tDescription\tChq/Ref. No.\tWithdrawal (Dr.)\tDeposit (Cr.)\tBalance";
+  const text = [header, "-\t-\tOpening Balance\t-\t-\t-\t1,000.00",
+    "1\t03 Nov 2026\tFictional merchant", "purchase", "REF-1\t125.00\t875.00",
+    "2\t04 Nov 2026\tFictional deposit\tREF-2\t200.00\t1,075.00", "Statement generated"].join("\n");
+  const parsed = reviewStatement(statementCsvFromText([text]), empty(), "bank", date);
+  assert.deepEqual(parsed.issues, []);
+  assert.deepEqual(parsed.entries.map(item => item.signed), [-12500, 20000]);
+  assert.equal(statementCsvFromText([text.replace("1,075.00", "1,076.00")]), "");
+  assert.equal(statementCsvFromText([text.replace("125.00\t875.00", "unreadable\t875.00")]), "");
+});
+
+test("HDFC encoded PDF rows preserve dates, amounts and payment review", () => {
+  const encode = value => value.replace(/\d/g, digit => String.fromCharCode(0xe071 + Number(digit)))
+    .replaceAll(",", "\ue093").replaceAll(".", "\ue094").split("").join(" ");
+  const header = "D AT E \0 & \0 T IME\tT RAN SACT IO N \0 D ESCRIP T IO N\tCASH P O IN T S\tAMO U N T";
+  const dateCell = (day, time) => encode(day) + " N ov " + encode("2026") + " \ue093 " + encode(time.slice(0, 2)) + " \uee47 " + encode(time.slice(3));
+  const text = [header, dateCell("04", "12:30") + "\tC AF E\0S H O P\t" + encode("10") + "\t₹ " + encode("1,234.50"),
+    dateCell("03", "10:20") + "\tP ay me n t\0R ec ei ve d\t\uee6a ₹ " + encode("500.00"), "REWARDS SUMMARY"].join("\n");
+  const ledger = addAccount(blank(), {id:"card", name:"Fictional card", type:"credit", opening:0, openingDate:"2026-01-01"});
+  const csv = statementCsvFromText([text]);
+  const result = reviewStatement(csv, ledger, "card", date);
+  assert.deepEqual(result.issues, []);
+  assert.deepEqual(result.entries.map(item => [item.entry.date, item.entry.amount, item.signed]), [
+    ["2026-11-04", 1234.5, -123450], ["2026-11-03", 500, 50000]
+  ]);
+  assert.equal(result.entries[1].entry.note, "Payment Received");
+  assert.equal(result.entries[1].selected, false);
+  assert.equal(result.entries[1].possible, "review");
+  assert.equal(statementCsvFromText([text.replace("₹ " + encode("1,234.50"), "unreadable")]), "");
+});
+
 test("local import only auto-posts verified rows classified by an exact rule", () => {
   const ledger = empty();
   ledger.settings.statementAutomation = {bank:{enabled:true,rules:[

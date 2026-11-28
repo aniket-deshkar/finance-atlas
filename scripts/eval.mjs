@@ -7,8 +7,8 @@ import {parseArgs} from "node:util";
 
 const {values} = parseArgs({options:{suite:{type:"string",default:"all"},hosting:{type:"string"}}});
 const {suite,hosting} = values;
-if (!["all","web","worker","models","native"].includes(suite))
-  throw Error("Use --suite all, web, worker, models, or native.");
+if (!["all","web","worker","models","native","recommendations"].includes(suite))
+  throw Error("Use --suite all, web, worker, models, native, or recommendations.");
 if (!process.env.npm_execpath) throw Error("Run this pipeline with npm run eval.");
 const root = fileURLToPath(new URL("../",import.meta.url));
 const agent = join(root,"agent");
@@ -42,6 +42,10 @@ if (suite === "all" || suite === "web") {
 if (suite === "all" || suite === "worker") {
   await run("Python worker tests",[python,"-m","unittest","discover","-v"],agent);
   await run("HTTP API to ADK evaluation",[process.execPath,"--test","tests/eval-api.mjs"]);
+}
+if (suite === "recommendations") {
+  await run("On-device savings and attribution evaluation", [process.execPath, "--test", "tests/finance-answers.test.mjs"]);
+  await run("Public research privacy and grounding evaluation", [process.execPath, "--test", "tests/eval-api.mjs"]);
 }
 if (suite === "models") {
   await run("Live model evaluation",[python,"eval_models.py","--output",join(output,"model-results.json")],agent);

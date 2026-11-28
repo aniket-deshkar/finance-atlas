@@ -16,7 +16,19 @@ class EvaluationModel(BaseLlm):
     async def generate_content_async(self, llm_request, stream=False):
         payload = json.loads(llm_request.contents[-1].parts[0].text)
         grounding = None
-        if "insurer" in payload:
+        if "publicQuestion" in payload:
+            assert set(payload) == {"publicQuestion"}
+            assert "international trip" in payload["publicQuestion"]
+            assert all(value not in payload["publicQuestion"] for value in ("canary", "20000", "account-123"))
+            assert any(tool.google_search is not None for tool in llm_request.config.tools)
+            answer = "Compare access and withdrawal terms."
+            grounding = types.GroundingMetadata(
+                grounding_chunks=[types.GroundingChunk(
+                    web=types.GroundingChunkWeb(title="Fictional savings guidance", uri="https://example.test/savings"),
+                )],
+                web_search_queries=["India trip savings withdrawal terms"],
+            )
+        elif "insurer" in payload:
             assert any(tool.google_search is not None for tool in llm_request.config.tools)
             answer = "Review the fictional policy wording."
             grounding = types.GroundingMetadata(
