@@ -5,13 +5,16 @@
   "version": "0.2.1",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build && node scripts/prepare-hosting.mjs",
     "check": "tsc --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.mjs",
     "test:browser": "node tests/browser-smoke.mjs",
+    "eval": "node scripts/eval.mjs",
+    "verify:hosting": "node scripts/verify-hosting.mjs",
     "desktop:dev": "node scripts/desktop.mjs dev",
     "desktop:build": "node scripts/desktop.mjs build",
     "desktop:check": "node scripts/desktop.mjs check",
+    "android:build": "node scripts/build-android.mjs",
     "desktop:test": "node scripts/desktop.mjs test",
     "desktop:open": "node scripts/desktop.mjs open"
   },
@@ -22,18 +25,24 @@
     "@grpc/grpc-js": "1.14.7"
   },
   "dependencies": {
+    "@ark-ui/react": "5.40.0",
+    "@chakra-ui/react": "3.38.0",
+    "@emotion/react": "11.14.0",
     "@tauri-apps/api": "^2.12.4",
     "firebase": "13.3.0",
+    "motion": "^14.14.0",
     "next": "16.4.6",
     "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.4",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
     "typescript": "5.9.3"
   }
 }

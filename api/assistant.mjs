@@ -1,36 +1,63 @@
+import {validIsoDate} from "./cloud-routes.mjs";
+import {isIP} from "node:net";
+import {registerAgUi} from "./ag-ui.mjs";
+
 const availableModels = [
   {id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", provider: "Vertex AI", levels: ["minimal", "low", "medium", "high"], fallback: "low"},
   {id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", provider: "Vertex AI", levels: ["low", "medium", "high", "xhigh"], fallback: "low"},
   {id: "gemini-4-carbon", label: "Gemini 4 Carbon", provider: "Vertex AI", levels: ["low", "medium", "high"], fallback: "low"},
-  {id: "gpt-6.1-terra", label: "GPT-6.1 Terra", provider: "Vertex AI private preview", levels: [], fallback: "", unavailable: "Requires a verified private-preview adapter. Direct OpenAI is disabled."}
+  {id: "gpt-6-luna", label: "GPT-6 Luna", provider: "OpenAI via Google Model Garden", levels: ["low", "medium", "high"],
+    fallback: "low", endpoint: "global", unavailable: "Google Cloud private preview. Requires project capacity."},
+  {id: "gpt-6.1-terra", label: "GPT-6.1 Terra", provider: "OpenAI via Google Model Garden", levels: ["low", "medium", "high"],
+    fallback: "low", endpoint: "global", unavailable: "Google Cloud private preview. Requires project capacity."},
+  {id: "gpt-oss-120b-maas", label: "GPT-OSS 120B", provider: "OpenAI via Google Model Garden", levels: ["low", "medium", "high"],
+    fallback: "low", endpoint: "global", processing: "United States"}
 ];
 const ref = /^[a-z][a-z0-9-]{0,65}$/;
-const requestId = /^[a-f0-9-]{36}$/i;
+const requestId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const maximum = 768;
+const publicTopics = new Set(["trip-savings", "emergency-fund", "cash-savings", "deposit-protection", "budgeting"]);
 const knownFields = new Set(["income", "spending", "savings", "liquidBalance", "cardOutstanding", "cashOutflow", "expectedOutflow", "projected", "due", "count",
-  "fundingNeeded", "shortfall", "budgeted", "invested", "marketValue", "valuedCount", "linkedCosts", "salary", "interest", "tds", "estimatedTaxOld", "estimatedTaxNew", "debit", "credit"]);
+  "fundingNeeded", "shortfall", "budgeted", "invested", "marketValue", "valuedCount", "linkedCosts", "salary", "interest", "tds", "estimatedTaxOld", "estimatedTaxNew", "debit", "credit",
+  "netWorth", "knownDebt", "missingDebtCount", "unpricedHoldingCount"]);
 const regions = /^[a-z0-9-]{1,45}$/;
 
+// Search results are untrusted. Do not turn local-network or credential-bearing
+// URLs into clickable links in the finance workspace.
+export function publicSource(source) {
+  if (typeof source?.title !== "string" || !source.title.trim() || source.title.length > 300 ||
+      typeof source.url !== "string" || source.url.length > 2048) return false;
+  try {
+    const url = new URL(source.url);
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    return url.protocol === "https:" && !url.username && !url.password && !isIP(host.replace(/^\[|\]$/g, "")) &&
+      host !== "localhost" && !host.endsWith(".localhost") && !host.endsWith(".local") && host.includes(".");
+  } catch {return false;}
+}
+
 export function assistantCatalog(config) {
-  return availableModels.map(({id, label, provider, levels, fallback, unavailable}) => {
+  return availableModels.map(({id, label, provider, levels, fallback, endpoint, processing, unavailable}) => {
     const spec = Object.hasOwn(config, id) ? config[id] : null;
-    const enabled = Boolean(!unavailable && spec && regions.test(spec.location) &&
+    const enabled = Boolean(spec && typeof spec.location === "string" && regions.test(spec.location) && (!endpoint || spec.location === endpoint) &&
       [spec.input, spec.output].every(value => Number.isFinite(value) && value > 0));
-    return {id, label, provider, levels, fallback, enabled, unavailable: enabled ? undefined : unavailable || "Not enabled in this GCP deployment.",
-      ...(enabled ? {input: spec.input, output: spec.output, location: spec.location, pricingDate: spec.pricingDate || ""} : {})};
+    return {id, label, provider, levels, fallback, enabled, unavailable: enabled ? undefined : unavailable ?? "Not enabled in this deployment.",
+      ...(enabled ? {input: spec.input, output: spec.output, location: spec.location, processing, pricingDate: spec.pricingDate || ""} : {})};
   });
 }
 
 export function validateChat(body, catalog) {
-  if (!body || Object.keys(body).some(key => !["id", "model", "reasoning", "question", "context", "history"].includes(key))) return null;
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !["id", "model", "reasoning", "question", "context", "history"].includes(key))) return null;
   const {id, reasoning, question, context, history} = body;
   const model = catalog.find(item => item.id === body.model && item.enabled);
-  if (!requestId.test(id || "") || !model?.levels.includes(reasoning) || typeof question !== "string" || !question.trim() || question.length > 1600 ||
+  if (typeof id !== "string" || !requestId.test(id) || !model?.levels.includes(reasoning) || typeof question !== "string" || !question.trim() || question.length > 1600 ||
       !Array.isArray(context) || context.length > 6 || !Array.isArray(history) || history.length > 4) return null;
   for (const item of context) {
-    if (!item || Object.keys(item).some(key => !["ref", "start", "end", "values"].includes(key)) || typeof item.ref !== "string" || !ref.test(item.ref) ||
-        ![item.start, item.end].every(date => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)) || item.start > item.end ||
+    if (!item || Object.keys(item).some(key => !["ref", "start", "end", "asOf", "values"].includes(key)) || typeof item.ref !== "string" || !ref.test(item.ref) ||
+        ![item.start, item.end].every(validIsoDate) || item.start > item.end ||
+        (Object.hasOwn(item, "asOf") && !validIsoDate(item.asOf)) ||
         !item.values || Array.isArray(item.values) || typeof item.values !== "object" ||
+        Object.keys(item.values).length > 24 ||
         !Object.entries(item.values).every(([name, value]) => knownFields.has(name) && Number.isSafeInteger(value) && Math.abs(value) <= 1e13)) return null;
   }
   for (const item of history) {
@@ -79,11 +106,18 @@ export function createUsage(db, uid, monthlyLimit) {
   };
 }
 
-export function registerAssistant(app, owner, {catalog, usage, invoke, research}) {
-  app.get("/v1/ai/models", {onRequest: owner}, async () => ({enabled: true, models: catalog, maxOutput: maximum, research: Boolean(research)}));
+export function registerAssistant(app, owner, {catalog, usage, invoke, research, publicSearch}) {
+  registerAgUi(app, owner, catalog);
+  const searchModel = catalog.find(model => model.id === publicSearch?.model && model.enabled && model.provider === "Vertex AI");
+  app.get("/v1/ai/models", {onRequest: owner}, async () => ({enabled: true, models: catalog, maxOutput: maximum, research: Boolean(research), publicSearch: Boolean(searchModel)}));
   app.get("/v1/ai/usage", {onRequest: owner}, async () => usage.read());
   app.post("/v1/ai/chat", {onRequest: owner, bodyLimit: 18_000}, async (request, reply) => {
-    const input = validateChat(request.body, catalog);
+    const body = request.body;
+    const complex = typeof body?.question === "string" && /\b(?:compare|plan|forecast|strategy|explain|recommend|analysis|analy[sz]e)\b/i.test(body.question);
+    const preferred = complex ? ["gemini-4-hydrogen", "gemini-3.1-flash-lite"] : ["gemini-3.1-flash-lite", "gemini-4-hydrogen"];
+    const selected = preferred.map(id => catalog.find(model => model.id === id && model.enabled)).find(Boolean);
+    const validated = validateChat(body, catalog);
+    const input = selected && validated && {...validated, model:selected, reasoning:selected.fallback};
     if (!input) return reply.code(400).send({error: "Check the selected model, reasoning level and context."});
     const metadata = {id: input.id, model: input.model.id, reasoning: input.reasoning, estimate: estimateRun(input), kind: "chat"};
     const month = await usage.reserve(metadata);
@@ -101,16 +135,42 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research}
       else outcome = {status: "complete", cost: null};
       return {answer: result.answer, references: result.references, usage: {...metadata, ...outcome}};
     } catch {
-      return reply.code(502).send({error: "The selected model could not answer. Choose another enabled model or try again."});
+      return reply.code(502).send({error: "The cloud assistant could not answer. Try again later or use an on-device question."});
+    } finally {await usage.finish(metadata, month, outcome);}
+  });
+
+  if (searchModel) app.post("/v1/ai/public-search", {onRequest: owner, bodyLimit: 512}, async (request, reply) => {
+    const body = request.body;
+    if (!body || Object.keys(body).length !== 2 || typeof body.id !== "string" || !requestId.test(body.id) || !publicTopics.has(body.topic))
+      return reply.code(400).send({error: "Choose a supported public research topic."});
+    const metadata = {id: body.id, model: searchModel.id, reasoning: searchModel.fallback,
+      estimate: usdMicros(2500, maximum, searchModel) + 70_000, kind: "public-search"};
+    const month = await usage.reserve(metadata);
+    if (!month) return reply.code(month === null ? 409 : 429).send({error: "This run was already sent or the AI budget was reached."});
+    let outcome = {status: "failed", cost: null};
+    try {
+      const result = await publicSearch.invoke({topic: body.topic, model: searchModel.id, location: searchModel.location,
+        reasoning: searchModel.fallback, maxOutput: maximum});
+      const sources = Array.isArray(result?.sources) ? result.sources.filter(publicSource).slice(0, 8).map(({title, url}) => ({title, url})) : [];
+      if (typeof result?.answer !== "string" || !result.answer.trim() || result.answer.length > 12000 || !sources.length)
+        throw Error("No grounded result");
+      const tokens = result.usage;
+      if (tokens && [tokens.input, tokens.output, tokens.search].every(value => Number.isSafeInteger(value) && value >= 0))
+        outcome = {status: "complete", cost: usdMicros(tokens.input, tokens.output, searchModel) + tokens.search * 14_000,
+          input: tokens.input, output: tokens.output, calls: 1, search: tokens.search};
+      else outcome = {status: "complete", cost: null};
+      return {answer: result.answer, sources, usage: {...metadata, ...outcome}};
+    } catch {
+      return reply.code(502).send({error: "Public search could not verify sources. Your on-device results remain available."});
     } finally {await usage.finish(metadata, month, outcome);}
   });
 
   if (research) app.post("/v1/ai/policy", {onRequest: owner, bodyLimit: 1200}, async (request, reply) => {
     const {id, insurer, product, uin} = request.body ?? {};
     const phrase = /^[\p{L}\p{N} .,&()’'/-]{2,100}$/u;
-    const model = catalog.find(item => item.id === research.model && item.enabled);
+    const model = catalog.find(item => item.id === research.model && item.enabled && item.provider === "Vertex AI");
     if (!model) return reply.code(503).send({error: "The policy research model is unavailable."});
-    if (!requestId.test(id || "") || [insurer, product].some(value => typeof value !== "string" || !phrase.test(value) || /\d{7}/.test(value)) ||
+    if (typeof id !== "string" || !requestId.test(id) || [insurer, product].some(value => typeof value !== "string" || !phrase.test(value) || /\d{7}/.test(value)) ||
         typeof uin !== "string" || (uin && !/^\d{3}[A-Z]\d{3}V\d{2}\d{4}$/i.test(uin)))
       return reply.code(400).send({error: "Enter the public insurer and product name and the IRDAI UIN if available."});
     const metadata = {id, model: model.id, reasoning: model.fallback, estimate: usdMicros(2500, 768, model) + 70_000, kind: "policy"};
@@ -120,7 +180,7 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research}
     try {
       const result = await research.invoke({insurer, product, uin, model: model.id, location: model.location, reasoning: model.fallback, maxOutput: maximum});
       const tokens = result.usage;
-      const sources = Array.isArray(result.sources) ? result.sources.filter(source => typeof source.title === "string" && typeof source.url === "string" && /^https:\/\//.test(source.url)).slice(0, 12) : [];
+      const sources = Array.isArray(result.sources) ? result.sources.filter(publicSource).slice(0, 12).map(({title, url}) => ({title, url})) : [];
       if (typeof result.answer !== "string" || result.answer.length > 12000 || !sources.length) throw Error("No grounded policy answer");
       if (tokens && [tokens.input, tokens.output, tokens.search].every(value => Number.isSafeInteger(value) && value >= 0))
         outcome = {status: "complete", cost: usdMicros(tokens.input, tokens.output, model) + tokens.search * 14_000,

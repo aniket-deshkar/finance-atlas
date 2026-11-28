@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { amountFromInput, field, hasReversal, money, rows, type Ledger, type Row } from "../lib/ledger";
 import {
   linkExistingBill, obligations, paymentModes, recordBill, recordEmi, recordPendingCard, saveTransaction,
@@ -26,11 +26,11 @@ export function Input({name, label, initial = "", type = "text", required = true
 }) {
   return <label>{label}<input name={name} type={type} defaultValue={initial} required={required} {...props} /></label>;
 }
-export function Select({name, label, initial = "", options, required = true}: {
-  name: string; label: string; initial?: string | number; options: {id: string; name: string}[]; required?: boolean
+export function Select({name, label, initial = "", options, required = true, placeholder}: {
+  name: string; label: string; initial?: string | number; options: {id: string; name: string}[]; required?: boolean; placeholder?: string
 }) {
   return <label>{label}<select name={name} defaultValue={initial} required={required}>
-    <option value="">{required ? "Choose…" : "None"}</option>{options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+    <option value="">{placeholder ?? (required ? "Choose…" : "None")}</option>{options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
   </select></label>;
 }
 export function Check({name, label, initial = false}: {name: string; label: string; initial?: boolean}) {
@@ -39,14 +39,29 @@ export function Check({name, label, initial = false}: {name: string; label: stri
 export function Table({headers, children}: {headers: string[]; children: ReactNode}) {
   return <div className="table-scroll"><table><thead><tr>{headers.map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
 }
-export function Editor({title, close, busy, error, onSave, children, submit = "Save"}: {
-  title: string; close: () => void; busy: boolean; error?: string; onSave?: (data: FormData) => Promise<boolean>; children: ReactNode; submit?: string
+export function Editor({title, close, busy, error, onSave, children, submit = "Save", className = "", initialFocus}: {
+  title: string; close: () => void; busy: boolean; error?: string; onSave?: (data: FormData) => Promise<boolean>; children: ReactNode; submit?: string;
+  className?: string; initialFocus?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const [localError, setLocalError] = useState("");
-  useEffect(() => { const element = dialog.current; element?.showModal(); return () => {element?.close();}; }, []);
-  return <dialog ref={dialog} className="feature-dialog" onCancel={event => {if (busy) event.preventDefault(); else close();}}>
-    <div className="dialog-heading"><h2>{title}</h2><button type="button" disabled={busy} aria-label="Close editor" onClick={close}>×</button></div>
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    const trigger = document.activeElement;
+    element?.showModal();
+    if (initialFocus) element?.querySelector<HTMLElement>(initialFocus)?.focus();
+    return () => {
+      element?.close();
+      requestAnimationFrame(() => {
+        if (element?.isConnected || document.querySelector("dialog[open]")) return;
+        if (trigger instanceof HTMLElement && trigger.getClientRects().length && !trigger.matches(":disabled")) trigger.focus();
+        else document.getElementById("workspace-heading")?.focus();
+      });
+    };
+  }, [initialFocus]);
+  return <dialog ref={dialog} className={"feature-dialog " + className} aria-labelledby={titleId} onCancel={event => {event.preventDefault();if (!busy) close();}}>
+    <div className="dialog-heading"><h2 id={titleId}>{title}</h2><button type="button" disabled={busy} aria-label="Close editor" onClick={close}>×</button></div>
     {onSave ? <form onSubmit={async event => {
       event.preventDefault();
       setLocalError("");

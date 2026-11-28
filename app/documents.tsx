@@ -1,15 +1,17 @@
-import {useEffect, useRef, useState} from "react";
-import {base64, download, importStatement, type Staged} from "../lib/files";
+import {useEffect, useMemo, useRef, useState} from "react";
+import {base64, decodeStatementFile, download, importStatement, type Staged} from "../lib/files";
 import {merchantKey, readPdf, rowKey, statementCsvFromText, statementDraft, type DocumentKind, type ExtractedDocument} from "../lib/documents";
+import {rememberedCollections, suggestedCollection} from "../lib/finance-answers";
 import {field, minor, money, row, rows} from "../lib/ledger";
 import {deviceRecord} from "../lib/vault";
 import type {FeatureProps} from "./feature-ui";
+import {FileIntake, PdfUnlock} from "./file-intake";
 
 type Batch = ExtractedDocument & {staged?: Staged[]; outcomes?: Record<string, string>; at?: string};
 type PasswordRequest = {name: string; wrong: boolean; resolve: (password: string) => void; reject: () => void};
 const kinds: DocumentKind[] = ["Statement", "Tax evidence", "Policy", "Portfolio"];
 const statementText = (item: ExtractedDocument) => item.kind !== "Statement" ? "" :
-  /\.csv$/i.test(item.name) ? item.pages[0] : /\.pdf$/i.test(item.name) ? statementCsvFromText(item.pages) : "";
+  /\.(csv|tsv)$/i.test(item.name) ? item.pages[0] : /\.pdf$/i.test(item.name) ? statementCsvFromText(item.pages) : "";
 
 export async function saveDocumentIndex(scope: string, key: CryptoKey, batch: Batch) {
   const commit = async () => {
@@ -57,9 +59,11 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
   const [documents, setDocuments] = useState<Batch[]>([]);
   const [doc, setDoc] = useState<Batch | null>(null);
   const [kind, setKind] = useState<DocumentKind>("Statement");
-  const [account, setAccount] = useState("");
+  const [account, setAccount] = useState(ledger.accounts.length === 1 ? ledger.accounts[0].id : "");
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
+  const [reading, setReading] = useState("");
+  const uploading = useRef(false);
   const [password, setPassword] = useState<PasswordRequest | null>(null);
   const pending = useRef<PasswordRequest | null>(null);
   const alive = useRef(true);
@@ -67,6 +71,8 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
   const [opening, setOpening] = useState("");
   const [closing, setClosing] = useState("");
   const [approved, setApproved] = useState<string[]>([]);
+  const [acceptedCollections, setAcceptedCollections] = useState<Record<string, string>>({});
+  const collections = useMemo(() => rememberedCollections(ledger), [ledger]);
   useEffect(() => {
     alive.current = true;
     let revision = 0;
@@ -91,12 +97,15 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
   }
 
   async function upload(files: File[]) {
-    setWorking(true);setMessage("");setApproved([]);
+    if (uploading.current || working || busy) return;
+    uploading.current = true;
+    setWorking(true);setMessage("");setApproved([]);setAcceptedCollections({});
     const results: string[] = [];
     for (const file of files) {
       if (!alive.current) break;
+      setReading(file.name);
       try {
-        if (file.size > 12_000_000 || !/\.(csv|pdf|txt)$/i.test(file.name)) throw Error("Choose a CSV, TXT or PDF up to 12 MB.");
+        if (file.size > 12_000_000 || !/\.(csv|tsv|pdf|txt)$/i.test(file.name)) throw Error("Choose a CSV, TSV, TXT or PDF up to 12 MB.");
         const bytes = await file.arrayBuffer();
         const id = await documentDigest(bytes);
         const previous = indexRef.current.find(item => item.id === id);
@@ -108,14 +117,16 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
           const request = {name: file.name, wrong, resolve, reject: () => reject(Error("Document skipped."))};
           pending.current = request;
           setPassword(request);
-        })) : [await file.text()];
+        })) : [decodeStatementFile(bytes)];
         if (!alive.current) break;
         if (pages.reduce((size, page) => size + page.length, 0) > 750_000) throw Error("Split this document into smaller files.");
         const record = {id, name:file.name,kind,pages,date:asOf,accountId:account};
         const csv = statementText(record);
         let staged: Staged[] | undefined;
         if (kind === "Statement" && csv && account) {
-          try {staged = statementDraft(ledger, csv, account, asOf);}
+          try {staged = statementDraft(ledger, csv, account, asOf, undefined, undefined, issues => {
+            if (issues.length) results.push(file.name + " · " + issues.length + (issues.length === 1 ? " row needs" : " rows need") + " correction. " + issues[0]);
+          });}
           catch (error) {results.push(error instanceof Error ? error.message : "Review the statement format.");}
         }
         await deviceRecord(scope, "original-" + id, vaultKey, base64(new Uint8Array(bytes)));
@@ -125,7 +136,18 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
       } catch (error) {results.push(file.name + " · " + (error instanceof Error ? error.message : "Could not read file."));}
       finally {pending.current = null;if (alive.current) setPassword(null);}
     }
-    if (alive.current) {setWorking(false);setMessage(results.join(" "));}
+    uploading.current = false;
+    if (alive.current) {setWorking(false);setReading("");setMessage(results.join(" "));}
+  }
+
+  function prepareReview(batch: Batch) {
+    const target = batch.accountId || account;
+    if (!target) {setMessage("Choose a statement account to preview transactions.");return;}
+    try {
+      const staged = statementDraft(ledger, statementText(batch), target, asOf, undefined, batch.statementMapping,
+        issues => setMessage(issues.length ? issues[0] : "Transactions are ready for review."));
+      setDoc({...batch, accountId:target, staged});setApproved([]);setAcceptedCollections({});
+    } catch (error) {setMessage(error instanceof Error ? error.message : "Could not map statement rows.");}
   }
 
   async function reconcile(batch: Batch, mode: "auto" | "review") {
@@ -136,50 +158,54 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
       const amounts = (value: string) => /^-?\d+(\.\d{1,2})?$/.test(value.trim()) ? minor(Number(value)) : NaN;
       const verification = opening && closing ? {opening: amounts(opening), closing: amounts(closing)} : undefined;
       let final = batch;
+      let issues: string[] = [];
       const saved = await save(current => {
         const csv = statementText(batch);
-        const draft = statementDraft(current, csv, target, asOf, mode === "auto" ? verification : undefined);
+        const draft = statementDraft(current, csv, target, asOf, mode === "auto" ? verification : undefined, batch.statementMapping,
+          problems => {issues = problems;});
+        if (mode === "auto" && issues.length) throw Error("Automatic posting is paused because some rows could not be read. Review the valid rows separately.");
         const outcomes = {...batch.outcomes};
         const existing = new Set(current.transactions.map(entry => field(entry, "importRowKey")).filter(Boolean));
         const entries = draft.filter(line => !existing.has(rowKey(line)) && !outcomes[rowKey(line)]).map(line => {
           const key = rowKey(line);
-          const selected = !line.match && (mode === "auto" ? line.selected : approved.includes(key));
+          const selected = !line.match && !line.possible && (mode === "auto" ? line.selected : approved.includes(key));
           if (selected || line.match) outcomes[key] = line.match || line.entry.id;
-          return {...line, selected, entry: {...line.entry, importRowKey: key, importDocumentId: batch.id}};
+          const collection = selected && mode === "review" && line.entry.type === "expense" ? acceptedCollections[key] : undefined;
+          return {...line, selected, entry: {...line.entry, collection, importRowKey: key, importDocumentId: batch.id}};
         });
         final = {...batch, accountId: target, staged: draft.filter(line => !existing.has(rowKey(line)) && !outcomes[rowKey(line)]), outcomes, at: new Date().toISOString()};
         if (!entries.some(line => line.selected || line.match)) return current;
         return importStatement(current, entries, batch.name, "", asOf, false);
       }, true);
-      if (saved) {await persist(final);setApproved([]);setMessage("Reconciliation finished. Review any unmatched rows below.");}
+      if (saved) {
+        await persist(final);setApproved([]);setAcceptedCollections({});
+        setMessage(issues.length ? "Reconciliation finished for the reviewed rows. " + issues.length + " unreadable rows were excluded." :
+          "Reconciliation finished. Review any unmatched rows below.");
+      }
     } catch (error) {setMessage(error instanceof Error ? error.message : "Could not reconcile this statement.");}
     finally {setWorking(false);}
   }
 
   const unread = doc?.staged?.filter(line => !doc.outcomes?.[rowKey(line)] && !ledger.transactions.some(entry => entry.importRowKey === rowKey(line))) ?? [];
+  const ready = unread.filter(line => !line.match && !line.possible);
   return <section className="panel atlas-docs stack"><div className="panel-head"><h2>Import documents</h2>
     <button disabled={!documents.length} onClick={() => download("Finance_Atlas_Extracted_Documents.json", JSON.stringify(documents.map(item => ({
       id: item.id, name: item.name, kind: item.kind, date: item.date, accountId: item.accountId, outcomes: item.outcomes
     })), null, 2))}>Export document index</button></div>
-    <p className="muted">Originals and extracted text are encrypted on this device. Select an account for statement matching.</p>
-    <div className="filter-row"><label>Document type<select value={kind} onChange={event => setKind(event.target.value as DocumentKind)}>
+    <FileIntake label="Add financial documents" accept=".pdf,.csv,.tsv,.txt" format="Drop up to 10 files here · PDF, CSV, TSV or TXT · 12 MB each"
+      disabled={working || busy} multiple onFiles={files => void upload(files)} onError={setMessage} />
+    <fieldset disabled={working || busy} className="atlas-intake-options"><label>Document type<select value={kind} onChange={event => setKind(event.target.value as DocumentKind)}>
       {kinds.map(value => <option key={value}>{value}</option>)}</select></label>
       {kind === "Statement" && <label>Statement account<select value={account} onChange={event => setAccount(event.target.value)}>
-        <option value="">Choose account</option>{ledger.accounts.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></label>}
-      <label>Add files<input aria-label="Add financial documents" type="file" accept=".pdf,.csv,.txt" multiple disabled={working || busy}
-        onChange={event => {const files = Array.from(event.target.files ?? []);event.target.value = "";if (files.length) void upload(files);}} /></label></div>
-    {password && <form key={password.name + password.wrong} onSubmit={event => {
-      event.preventDefault();const form = event.currentTarget;
-      const input = String(new FormData(form).get("password") ?? "");form.reset();
-      setPassword(null);pending.current = null;password.resolve(input);
-    }}><label>{password.wrong ? "Incorrect password. Try again for " : "Password required for "}{password.name}
-      <input type="password" name="password" required autoComplete="off" autoFocus /></label>
-      <div className="button-row"><button className="primary">Unlock PDF</button>
-        <button type="button" onClick={() => {setPassword(null);pending.current = null;password.reject();}}>Skip file</button></div>
-    </form>}
-    <p role="status">{working && !password ? "Processing on this device…" : message}</p>
+        <option value="">Assign later</option>{ledger.accounts.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></label>}
+    </fieldset>
+    <small className="muted">Files stay encrypted on this device. If a PDF is locked, we ask for its password before reading it.</small>
+    {password && <PdfUnlock key={password.name + password.wrong} filename={password.name} wrong={password.wrong}
+      onUnlock={value => {pending.current = null;setPassword(null);password.resolve(value);}}
+      onSkip={() => {pending.current = null;setPassword(null);password.reject();}} />}
+    <p role="status" className="atlas-import-status">{working && !password ? <><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>{reading ? "Reading " + reading + "…" : "Checking statement…"}</> : message}</p>
     {documents.length > 0 && <label>Document library<select value={doc?.id || ""} onChange={event => {
-      setDoc(documents.find(item => item.id === event.target.value) ?? null);setApproved([]);setOpening("");setClosing("");
+      setDoc(documents.find(item => item.id === event.target.value) ?? null);setApproved([]);setAcceptedCollections({});setOpening("");setClosing("");
     }}><option value="">Choose a document</option>
       {documents.map(item => <option value={item.id} key={item.id}>{item.kind} · {item.name}</option>)}</select></label>}
     {doc && <div className="stack"><h3>{doc.name}</h3>
@@ -192,14 +218,25 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
       }}>Save a copy of the original</button>
       {onReference && <button onClick={() => onReference(doc)}>Reference extracted figures in Assistant</button>}
       {statementText(doc) && <>
+        {!doc.staged && <button type="button" disabled={busy || working} onClick={() => prepareReview(doc)}>Preview transactions</button>}
+        <details className="atlas-verified-rules"><summary>Apply verified posting rules</summary>
         <div className="filter-row"><label>Opening balance ₹<input inputMode="decimal" value={opening} onChange={event => setOpening(event.target.value)} /></label>
           <label>Closing balance ₹<input inputMode="decimal" value={closing} onChange={event => setClosing(event.target.value)} /></label></div>
-        <button disabled={busy || working} onClick={() => void reconcile(doc, "auto")}>Match and apply verified rules</button>
-        {unread.length > 0 && <><div className="atlas-context">{unread.map(line => <label key={rowKey(line)}>
-          <input type="checkbox" disabled={busy || working || Boolean(line.possible || line.match)} checked={approved.includes(rowKey(line))}
-            onChange={event => setApproved(values => event.target.checked ? [...values, rowKey(line)] : values.filter(value => value !== rowKey(line)))} />
-          {line.entry.date} · {line.entry.note} · {money(Math.abs(line.signed))}{line.possible ? " · Check for a matching transfer or repayment in Reconciliation" : ""}
-        </label>)}</div><button disabled={busy || working || !approved.length} onClick={() => void reconcile(doc, "review")}>Post selected rows</button></>}
+        <button disabled={busy || working || !opening || !closing} onClick={() => void reconcile(doc, "auto")}>Match and apply verified rules</button></details>
+        {unread.length > 0 && <><div className="atlas-review-toolbar"><strong>{ready.length} ready to review</strong>
+          <button type="button" disabled={busy || working || !ready.length} onClick={() => setApproved(ready.map(rowKey))}>Select ready rows</button></div>
+          <div className="atlas-context">{unread.map(line => {
+            const key = rowKey(line);
+            const suggestion = !line.possible && !line.match && suggestedCollection(line.entry, collections);
+            const tagged = Boolean(acceptedCollections[key]);
+            return <div key={key}><label>
+              <input type="checkbox" disabled={busy || working || Boolean(line.possible || line.match)} checked={approved.includes(key)}
+                onChange={event => setApproved(values => event.target.checked ? [...values, key] : values.filter(value => value !== key))} />
+              {line.entry.date} · {line.entry.note} · {money(Math.abs(line.signed))}{line.possible ? " · Check for a matching transfer or repayment in Reconciliation" : ""}
+            </label>{suggestion && <button type="button" aria-pressed={tagged} disabled={busy || working}
+              onClick={() => setAcceptedCollections(values => ({...values, [key]: tagged ? "" : suggestion}))}>
+              {tagged ? "Added to #" : "Add to #"}{suggestion}</button>}</div>;
+          })}</div><button disabled={busy || working || !approved.length} onClick={() => void reconcile(doc, "review")}>Post selected rows</button></>}
       </>}
       <details><summary>View extracted text</summary><div className="atlas-document-preview" data-sensitive>
         {doc.pages.slice(0, 20).map((page, index) => <div key={index}><strong>{doc.pages.length > 1 && "Page " + (index + 1)}</strong>{page.slice(0, 6000)}{"\n"}</div>)}
@@ -215,7 +252,7 @@ export function AutomationSettings({ledger, save, busy}: FeatureProps) {
   const [type, setType] = useState("expense");
   const categories = type === "income" ? ledger.categories.income : ledger.categories.expense;
   return <section className="panel stack"><h2>Statement automation</h2>
-    <details><summary>Email and SMS import status</summary><p className="muted">Inbox scanning is not connected. Finance Atlas does not read messages or create entries from them in the background. You can import a statement in Documents or review a pasted alert when adding a transaction. Each additional Gmail account would need its own consent and a review step before posting entries.</p></details>
+    <details><summary>Transaction messages</summary><p className="muted">Review a pasted payment alert when adding a transaction. On Android you can also share a message from your messaging app. The inbox edition offers a one-time scan of recent bank alerts if Android grants access.</p></details>
     <label>Bank account<select value={account} onChange={event => setAccount(event.target.value)}><option value="">Choose account</option>
       {ledger.accounts.filter(item => item.type === "bank").map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
     {account && <>

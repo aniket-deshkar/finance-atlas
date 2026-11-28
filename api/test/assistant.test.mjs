@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createApi} from "../app.mjs";
-import {assistantCatalog} from "../assistant.mjs";
+import {assistantCatalog, validateChat} from "../assistant.mjs";
 import {parseNav} from "../market.mjs";
 
 const id = "2c8d72ab-a0e1-462c-870f-4192a186f4dd";
@@ -11,6 +11,52 @@ const auth = {authorization:"Bearer " + token};
 const catalog = assistantCatalog({[model]:{location:"global", input:1.5,output:7.5}});
 const body = {id,model,reasoning:"low",question:"What did I save?",history:[],
   context:[{ref:"overview",start:"2026-11-01",end:"2026-11-30",values:{savings:2400000}}]};
+
+test("the model catalog requires an explicit processing location", () => {
+  for (const configuration of [{input:1.5,output:7.5}, {location:null,input:1.5,output:7.5}]) {
+    assert.equal(assistantCatalog({[model]:configuration}).find(entry => entry.id === model).enabled,false);
+  }
+});
+
+test("the backend selects Gemini based on the question and falls back to the enabled model", async t => {
+  const models = assistantCatalog({
+    "gemini-3.1-flash-lite":{location:"global",input:.25,output:1.5},
+    "gemini-4-hydrogen":{location:"global",input:1.5,output:7.5}
+  });
+  const calls = [];
+  const api = await createApi({ownerUid:"owner",verifyToken:async () => ({uid:"owner"}),storage:{},rateLimitEnabled:false,
+    assistant:{catalog:models,usage:{read:async () => ({}),reserve:async () => "2026-11",finish:async () => {}},
+      invoke:async request => {calls.push(request.model);return {answer:"Review the figures.",references:[],usage:{input:100,output:20,calls:1}};}}});
+  t.after(() => api.close());
+  for (const question of ["What did I save?", "Compare my savings strategy"]) {
+    const result = await api.inject({method:"POST",url:"/v1/ai/chat",headers:auth,payload:{...body,question}});
+    assert.equal(result.statusCode,200);
+  }
+  assert.deepEqual(calls,["gemini-3.1-flash-lite","gemini-4-hydrogen"]);
+});
+
+test("GPT-OSS uses the configured Google Model Garden route and its own reasoning allowlist", () => {
+  const id = "gpt-oss-120b-maas";
+  const price = {input:.09,output:.36,location:"global"};
+  const enabled = assistantCatalog({[id]:price});
+  const selected = enabled.find(model => model.id === id);
+  assert.equal(selected.provider, "OpenAI via Google Model Garden");
+  assert.equal(selected.processing, "United States");
+  assert.equal(validateChat({...body,model:id}, enabled).model.id, id);
+  assert.equal(validateChat({...body,model:id,reasoning:"xhigh"}, enabled), null);
+  for (const wrong of [assistantCatalog({}), assistantCatalog({[id]:{...price,location:"asia-south1"}})])
+    assert.equal(validateChat({...body,model:id}, wrong), null);
+});
+
+test("Luna and Terra remain unavailable until their global preview route and rates are configured", () => {
+  for (const id of ["gpt-6-luna", "gpt-6.1-terra"]) {
+    assert.match(assistantCatalog({}).find(entry => entry.id === id).unavailable, /private preview/);
+    assert.equal(validateChat({...body,model:id}, assistantCatalog({})), null);
+    const catalog = assistantCatalog({[id]:{location:"global",input:.1,output:.5}});
+    assert.equal(validateChat({...body,model:id}, catalog).model.id, id);
+    assert.equal(validateChat({...body,model:id,reasoning:"xhigh"}, catalog), null);
+  }
+});
 
 test("owner-only chat accepts bounded approved facts, accounts for usage and rejects replay", async t => {
   let dispatched = 0;
@@ -38,6 +84,35 @@ test("owner-only chat accepts bounded approved facts, accounts for usage and rej
   const {runs:recorded} = (await api.inject({url:"/v1/ai/usage",headers:auth})).json();
   assert.equal(recorded[0].status,"complete");
   assert.equal(JSON.stringify(recorded).includes(body.question),false);
+});
+
+test("request summaries use route templates and omit payloads, tokens and supplied request IDs", async t => {
+  const events = [];
+  const api = await createApi({ownerUid:"owner", verifyToken:async () => ({uid:"owner"}), storage:{},
+    cloud:{sync:{read:async () => null}}, rateLimitEnabled:false, auditLog:event => events.push(event)});
+  t.after(() => api.close());
+  const revision = "2c8d72ab-a0e1-462c-870f-4192a186f4dd";
+  const response = await api.inject({method:"GET", url:"/v1/sync/snapshots/" + revision + "?private=hidden",
+    headers:{...auth, "x-request-id":"supplied-private-value"}});
+  assert.equal(response.statusCode,404);
+  assert.equal(events.length,1);
+  assert.equal(events[0].route,"/v1/sync/snapshots/:revision");
+  assert.equal(events[0].requestId,response.headers["x-request-id"]);
+  assert.match(events[0].requestId,/^[a-f0-9-]{36}$/);
+  assert.ok(![revision, token, "?private", "supplied-private-value"].some(value => JSON.stringify(events).includes(value)));
+});
+
+test("market refresh keeps available quotes when an upstream body exceeds its byte limit", async t => {
+  const api = await createApi({ownerUid:"owner",verifyToken:async () => ({uid:"owner"}),storage:{},rateLimitEnabled:false,
+    market:{dhanToken:"fictional", fetcher:async url => url.includes("amfiindia.com")
+      ? new Response("123; ; ;Test fund;10.54;03-Nov-2026")
+      : new Response(new Uint8Array(150_001))}
+  });
+  t.after(() => api.close());
+  const result = await api.inject({method:"POST",url:"/v1/market/quotes",headers:auth,
+    payload:{instruments:[{id:"fund",kind:"Mutual fund",code:"123"},{id:"stock",kind:"Equity",code:"456"}]}});
+  assert.equal(result.statusCode,200);
+  assert.deepEqual(result.json().quotes.map(quote => quote.id),["fund"]);
 });
 
 test("AMFI price parser ignores invalid rows and retains the published date", () => {

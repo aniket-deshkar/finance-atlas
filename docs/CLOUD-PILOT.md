@@ -84,9 +84,11 @@ $env:NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY = 'your-firebase-browser-api-key'
 $env:NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT = $atlasProject
 $env:NEXT_PUBLIC_ATLAS_FIREBASE_AUTH_DOMAIN = $atlasSiteHost
 $env:NEXT_PUBLIC_ATLAS_ORIGIN = "https://$atlasSiteHost"
+$env:ATLAS_HOSTING_SITE_ID = $atlasSiteHost -replace '\.web\.app$', ''
+$env:ATLAS_RELEASE_SHA = (git rev-parse HEAD).Trim()
 $env:NEXT_TELEMETRY_DISABLED = '1'
 npm.cmd run build
-npx.cmd --yes firebase-tools@latest deploy --only hosting,firestore:rules --project $atlasProject
+npx.cmd --yes firebase-tools@15.37.0 deploy --only hosting,firestore:rules --config firebase.release.json --project $atlasProject
 npm.cmd run desktop:build
 ```
 
@@ -159,17 +161,35 @@ summaries. Use a regional model when you require regional processing.
 
 ```json
 {
-  "gemini-4-hydrogen": {
+  "gemini-3.1-flash-lite": {
     "location": "global",
-    "input": 1.5,
-    "output": 7.5,
-    "pricingDate": "2026-11-16"
+    "input": 0.25,
+    "output": 1.5,
+    "pricingDate": "2026-11-25"
+  },
+  "gpt-oss-120b-maas": {
+    "location": "global",
+    "input": 0.09,
+    "output": 0.36,
+    "pricingDate": "2026-11-25"
   }
 }
 ```
 
-This example uses the published global standard rates. Verify pricing at
-deployment, including grounding, cache, reasoning, regional and long-context
+GPT-OSS 120B uses the managed Model Garden chat endpoint and the Cloud Run
+worker's Google Cloud identity. Verify Model Garden access with that identity
+before adding the model to the deployed catalog. Its endpoint is global and
+Google lists the United States as its processing location.
+
+GPT-6 Luna (`gpt-6-luna`) and GPT-6.1 Terra (`gpt-6.1-terra`) use the
+OpenAI Responses endpoint hosted by Google Cloud. Both require Model Garden
+private-preview access and available project capacity. Add each ID to
+`ATLAS_CHAT_MODELS` with `location: "global"` and the rates from the
+project's approved offer after the worker identity returns a valid result.
+The worker sends previews with response storage disabled. [OpenAI on Google Cloud](https://developers.openai.com/api/docs/guides/google-cloud)
+
+Dashboard analysis and policy research use their configured Gemini models.
+Verify pricing at deployment, including grounding, cache, reasoning, regional and long-context
 charges where applicable. The app reports an estimate calculated from usage.
 Provider invoices determine the final charge. Set
 `ATLAS_AI_MONTHLY_USD_MICROS` to the app's shared monthly AI budget in millionths
@@ -193,6 +213,16 @@ the sync database and snapshot bucket. The chat worker partitions the approved
 facts among cash-flow, tax and portfolio specialists and makes no more than
 three model calls. Direct OpenAI is disabled and Terra remains unavailable in
 this build.
+
+The Assistant's public finance search uses `ATLAS_PUBLIC_SEARCH_MODEL`, the
+policy model when configured, or the enabled Gemini 3.1 Flash-Lite catalog
+entry. Deploy the API and worker together. The public search endpoint accepts a
+predefined topic and a request ID. The worker turns the topic into a fixed
+public question about India. The savings calculation, transaction labels and
+uploaded documents stay on the device. The app shows source links alongside
+the public answer. Usage estimates count grounding queries at the listed
+paid rate. Google applies account-level free usage and token billing separately.
+[Google Cloud pricing](https://cloud.google.com/model-garden/pricing)
 
 Investments uses the official AMFI NAV feed. To enable Dhan historical closes,
 verify your personal data entitlement and supply a valid
