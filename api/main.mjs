@@ -71,7 +71,9 @@ const invokeWorker = path => async input => (await client.request({
 })).data;
 const assistant = cloudAi ? {
   catalog, usage, invoke: invokeWorker("/chat"),
-  research: process.env.ATLAS_POLICY_MODEL ? {model: process.env.ATLAS_POLICY_MODEL, invoke: invokeWorker("/policy")} : undefined
+  research: process.env.ATLAS_POLICY_MODEL ? {model: process.env.ATLAS_POLICY_MODEL, invoke: invokeWorker("/policy")} : undefined,
+  publicSearch: {model: process.env.ATLAS_PUBLIC_SEARCH_MODEL || process.env.ATLAS_POLICY_MODEL || "gemini-3.1-flash-lite",
+    invoke: invokeWorker("/public-search")}
 } : undefined;
 const market = cloud ? {dhanToken: process.env.ATLAS_DHAN_DATA_TOKEN} : undefined;
 const app = await createApi({

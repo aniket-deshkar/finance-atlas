@@ -18,6 +18,23 @@ test("the model catalog requires an explicit processing location", () => {
   }
 });
 
+test("the backend selects Gemini based on the question and falls back to the enabled model", async t => {
+  const models = assistantCatalog({
+    "gemini-3.1-flash-lite":{location:"global",input:.25,output:1.5},
+    "gemini-4-hydrogen":{location:"global",input:1.5,output:7.5}
+  });
+  const calls = [];
+  const api = await createApi({ownerUid:"owner",verifyToken:async () => ({uid:"owner"}),storage:{},rateLimitEnabled:false,
+    assistant:{catalog:models,usage:{read:async () => ({}),reserve:async () => "2026-11",finish:async () => {}},
+      invoke:async request => {calls.push(request.model);return {answer:"Review the figures.",references:[],usage:{input:100,output:20,calls:1}};}}});
+  t.after(() => api.close());
+  for (const question of ["What did I save?", "Compare my savings strategy"]) {
+    const result = await api.inject({method:"POST",url:"/v1/ai/chat",headers:auth,payload:{...body,question}});
+    assert.equal(result.statusCode,200);
+  }
+  assert.deepEqual(calls,["gemini-3.1-flash-lite","gemini-4-hydrogen"]);
+});
+
 test("GPT-OSS uses the configured Google Model Garden route and its own reasoning allowlist", () => {
   const id = "gpt-oss-120b-maas";
   const price = {input:.09,output:.36,location:"global"};

@@ -1,6 +1,7 @@
 import { field, importLedger, minor, row, rows, validDate, type Entry, type Ledger, type Row } from "./ledger.ts";
 import {desktopDownload, isDesktop} from "./desktop.ts";
 import { matchRecordedBills, validateFinance } from "./finance.ts";
+import {downloadOnAndroid, isAndroid} from "./android.ts";
 
 export function csvEncode(table: unknown[][]) {
   return "\uFEFF" + table.map(line => line.map(value => {
@@ -275,6 +276,11 @@ export function unbase64(text: string) {
   return Uint8Array.from(decoded, char => char.charCodeAt(0));
 }
 export function download(name: string, content: string | Blob) {
+  if (isAndroid()) {
+    void downloadOnAndroid(name, typeof content === "string" ? new Blob([content], {type:"application/json"}) : content)
+      .catch(error => window.dispatchEvent(new CustomEvent("atlas-export-status", {detail:{error:String(error)}})));
+    return;
+  }
   if (isDesktop()) {
     void desktopDownload(name, typeof content === "string" ? new Blob([content], {type: "application/json"}) : content)
       .catch(error => window.dispatchEvent(new CustomEvent("atlas-export-status", {detail: {error: String(error)}})));
