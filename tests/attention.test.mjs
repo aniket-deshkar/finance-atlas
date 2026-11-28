@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {analysisContext, currentAttention, reviewProposals, updateReview} from "../lib/attention.ts";
+import {addReminder, analysisContext, attentionItems, completeReminder, currentAttention, personalReminders, reviewProposals, updateReview} from "../lib/attention.ts";
 import {blank} from "../lib/ledger.ts";
 
 test("approved facts leave personal labels on the device and resolve proposals back to local evidence", () => {
@@ -25,4 +25,17 @@ test("approved facts leave personal labels on the device and resolve proposals b
   const reviewed = updateReview(ledger, items[0], "dismissed");
   assert.equal(reviewed.settings.attentionDecisions[0].fingerprint, items[0].fingerprint);
   assert.deepEqual(reviewed.transactions, ledger.transactions);
+});
+
+test("personal reminders survive ledger storage, reappear after snoozing, and can be completed", () => {
+  const day = "2026-11-15", tomorrow = "2026-11-16", month = "2026-11";
+  const ledger = JSON.parse(JSON.stringify(addReminder(blank(), "Renew lease", day, day)));
+  const find = (state, asOf) => attentionItems(state, month, asOf, analysisContext(state, month, asOf)).find(item => item.title === "Renew lease");
+  const reminder = find(ledger, day);
+  assert.equal(reminder.source, "personal");
+  const snoozed = updateReview(ledger, reminder, "snoozed", tomorrow);
+  assert.equal(find(snoozed, day), undefined);
+  assert.equal(find(snoozed, tomorrow).id, reminder.id);
+  assert.deepEqual(personalReminders(completeReminder(snoozed, reminder.id)), []);
+  assert.throws(() => addReminder(ledger, "Past reminder", "2026-11-14", day), /future date/);
 });

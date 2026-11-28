@@ -1,7 +1,8 @@
 export type Row = Record<string, unknown>;
 export type Account = Row & { id: string; name: string; type: "bank" | "cash" | "credit"; opening: number; openingDate: string };
 export type EntryKind = "income" | "expense" | "refund" | "transfer" | "cardPayment";
-export type Entry = Row & { id: string; date: string; type: EntryKind; amount: number; accountId: string; toId?: string; note?: string; category?: string };
+export type Entry = Row & { id: string; date: string; type: EntryKind; amount: number; accountId: string; toId?: string; note?: string; category?: string;
+  person?: string; collection?: string };
 export type Ledger = Row & {
   app: "Finance Atlas";
   version: 1;
@@ -171,7 +172,8 @@ export function importLedger(input: unknown): Ledger {
     const date = field(entry, "date");
     const invalidDestination = !destination || source === destination || date < field(destination, "openingDate");
     if (!id || transactionIds.has(id) || !Object.hasOwn(kinds, type) || !validDate(date) || !source ||
-        ["note", "category", "toId"].some(key => entry[key] !== undefined && typeof entry[key] !== "string") ||
+        ["note", "category", "toId", "person", "collection"].some(key => entry[key] !== undefined && typeof entry[key] !== "string") ||
+        field(entry, "person").length > 80 || !/^[\p{L}\p{N}_-]{0,60}$/u.test(field(entry, "collection")) ||
         date < field(source, "openingDate") || minor(entry.amount) <= 0 ||
         (type === "income" && source.type === "credit") ||
         (type === "transfer" && (invalidDestination || source.type === "credit" || destination?.type === "credit")) ||
