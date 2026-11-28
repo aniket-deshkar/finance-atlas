@@ -1,4 +1,19 @@
-﻿# Finance Atlas
+# Finance Atlas
+
+**What if your financial life could answer back?** Bank accounts, card statements, due dates and savings goals often live in different places. Finance Atlas explores how to bring them into a private workspace, and how an assistant can help explain the numbers.
+
+Explore the [interactive fictional-data preview](https://project-28fd15da-8fbd-4bb6-99e.web.app/demo/) or open the [private workspace](https://project-28fd15da-8fbd-4bb6-99e.web.app/). The preview has guided sample scenarios, no login and no live AI. The private workspace supports on-device use; its Google-backed cloud features are restricted to the configured owner.
+
+![Workspace welcome screen](docs/screenshots/welcome.png)
+
+![Assistant with fictional example figures](docs/screenshots/assistant.png)
+
+## Privacy and project disclaimer
+
+This is a personal project and an educational tool, not financial, tax, investment, or legal advice. Verify calculations and decisions with authoritative records and a qualified professional where appropriate.
+
+Financial records and documents entered in the private workspace are stored encrypted on the user's device. Optional cloud backup stores encrypted snapshots. When a user approves a cloud AI request, the question, selected figures and optional recent chat are sent to the configured provider; public research may also contact external services. The project operator does not receive the vault passphrase, but infrastructure operators and providers may process request metadata and approved AI inputs. Users should not assume that no financial data is stored or processed. The preview uses fictional values and does not collect or save visitor inputs.
+
 
 A Next.js personal finance workspace with an encrypted local vault. The financial workflows were ported from Finance_Atlas_v10.html into shared TypeScript calculations and dedicated React screens.
 

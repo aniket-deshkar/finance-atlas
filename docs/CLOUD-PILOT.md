@@ -214,6 +214,16 @@ facts among cash-flow, tax and portfolio specialists and makes no more than
 three model calls. Direct OpenAI is disabled and Terra remains unavailable in
 this build.
 
+The Assistant's public finance search uses `ATLAS_PUBLIC_SEARCH_MODEL`, the
+policy model when configured, or the enabled Gemini 3.1 Flash-Lite catalog
+entry. Deploy the API and worker together. The public search endpoint accepts a
+predefined topic and a request ID. The worker turns the topic into a fixed
+public question about India. The savings calculation, transaction labels and
+uploaded documents stay on the device. The app shows source links alongside
+the public answer. Usage estimates count grounding queries at the listed
+paid rate. Google applies account-level free usage and token billing separately.
+[Google Cloud pricing](https://cloud.google.com/model-garden/pricing)
+
 Investments uses the official AMFI NAV feed. To enable Dhan historical closes,
 verify your personal data entitlement and supply a valid
 `ATLAS_DHAN_DATA_TOKEN` through a restricted Secret Manager reference on the API.
