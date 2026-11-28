@@ -1,6 +1,7 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useMemo, useRef, useState} from "react";
 import {base64, decodeStatementFile, download, importStatement, type Staged} from "../lib/files";
 import {merchantKey, readPdf, rowKey, statementCsvFromText, statementDraft, type DocumentKind, type ExtractedDocument} from "../lib/documents";
+import {rememberedCollections, suggestedCollection} from "../lib/finance-answers";
 import {field, minor, money, row, rows} from "../lib/ledger";
 import {deviceRecord} from "../lib/vault";
 import type {FeatureProps} from "./feature-ui";
@@ -70,6 +71,8 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
   const [opening, setOpening] = useState("");
   const [closing, setClosing] = useState("");
   const [approved, setApproved] = useState<string[]>([]);
+  const [acceptedCollections, setAcceptedCollections] = useState<Record<string, string>>({});
+  const collections = useMemo(() => rememberedCollections(ledger), [ledger]);
   useEffect(() => {
     alive.current = true;
     let revision = 0;
@@ -96,7 +99,7 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
   async function upload(files: File[]) {
     if (uploading.current || working || busy) return;
     uploading.current = true;
-    setWorking(true);setMessage("");setApproved([]);
+    setWorking(true);setMessage("");setApproved([]);setAcceptedCollections({});
     const results: string[] = [];
     for (const file of files) {
       if (!alive.current) break;
@@ -143,7 +146,7 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
     try {
       const staged = statementDraft(ledger, statementText(batch), target, asOf, undefined, batch.statementMapping,
         issues => setMessage(issues.length ? issues[0] : "Transactions are ready for review."));
-      setDoc({...batch, accountId:target, staged});setApproved([]);
+      setDoc({...batch, accountId:target, staged});setApproved([]);setAcceptedCollections({});
     } catch (error) {setMessage(error instanceof Error ? error.message : "Could not map statement rows.");}
   }
 
@@ -167,14 +170,15 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
           const key = rowKey(line);
           const selected = !line.match && !line.possible && (mode === "auto" ? line.selected : approved.includes(key));
           if (selected || line.match) outcomes[key] = line.match || line.entry.id;
-          return {...line, selected, entry: {...line.entry, importRowKey: key, importDocumentId: batch.id}};
+          const collection = selected && mode === "review" && line.entry.type === "expense" ? acceptedCollections[key] : undefined;
+          return {...line, selected, entry: {...line.entry, collection, importRowKey: key, importDocumentId: batch.id}};
         });
         final = {...batch, accountId: target, staged: draft.filter(line => !existing.has(rowKey(line)) && !outcomes[rowKey(line)]), outcomes, at: new Date().toISOString()};
         if (!entries.some(line => line.selected || line.match)) return current;
         return importStatement(current, entries, batch.name, "", asOf, false);
       }, true);
       if (saved) {
-        await persist(final);setApproved([]);
+        await persist(final);setApproved([]);setAcceptedCollections({});
         setMessage(issues.length ? "Reconciliation finished for the reviewed rows. " + issues.length + " unreadable rows were excluded." :
           "Reconciliation finished. Review any unmatched rows below.");
       }
@@ -201,7 +205,7 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
       onSkip={() => {pending.current = null;setPassword(null);password.reject();}} />}
     <p role="status" className="atlas-import-status">{working && !password ? <><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>{reading ? "Reading " + reading + "…" : "Checking statement…"}</> : message}</p>
     {documents.length > 0 && <label>Document library<select value={doc?.id || ""} onChange={event => {
-      setDoc(documents.find(item => item.id === event.target.value) ?? null);setApproved([]);setOpening("");setClosing("");
+      setDoc(documents.find(item => item.id === event.target.value) ?? null);setApproved([]);setAcceptedCollections({});setOpening("");setClosing("");
     }}><option value="">Choose a document</option>
       {documents.map(item => <option value={item.id} key={item.id}>{item.kind} · {item.name}</option>)}</select></label>}
     {doc && <div className="stack"><h3>{doc.name}</h3>
@@ -221,11 +225,18 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
         <button disabled={busy || working || !opening || !closing} onClick={() => void reconcile(doc, "auto")}>Match and apply verified rules</button></details>
         {unread.length > 0 && <><div className="atlas-review-toolbar"><strong>{ready.length} ready to review</strong>
           <button type="button" disabled={busy || working || !ready.length} onClick={() => setApproved(ready.map(rowKey))}>Select ready rows</button></div>
-          <div className="atlas-context">{unread.map(line => <label key={rowKey(line)}>
-          <input type="checkbox" disabled={busy || working || Boolean(line.possible || line.match)} checked={approved.includes(rowKey(line))}
-            onChange={event => setApproved(values => event.target.checked ? [...values, rowKey(line)] : values.filter(value => value !== rowKey(line)))} />
-          {line.entry.date} · {line.entry.note} · {money(Math.abs(line.signed))}{line.possible ? " · Check for a matching transfer or repayment in Reconciliation" : ""}
-        </label>)}</div><button disabled={busy || working || !approved.length} onClick={() => void reconcile(doc, "review")}>Post selected rows</button></>}
+          <div className="atlas-context">{unread.map(line => {
+            const key = rowKey(line);
+            const suggestion = !line.possible && !line.match && suggestedCollection(line.entry, collections);
+            const tagged = Boolean(acceptedCollections[key]);
+            return <div key={key}><label>
+              <input type="checkbox" disabled={busy || working || Boolean(line.possible || line.match)} checked={approved.includes(key)}
+                onChange={event => setApproved(values => event.target.checked ? [...values, key] : values.filter(value => value !== key))} />
+              {line.entry.date} · {line.entry.note} · {money(Math.abs(line.signed))}{line.possible ? " · Check for a matching transfer or repayment in Reconciliation" : ""}
+            </label>{suggestion && <button type="button" aria-pressed={tagged} disabled={busy || working}
+              onClick={() => setAcceptedCollections(values => ({...values, [key]: tagged ? "" : suggestion}))}>
+              {tagged ? "Added to #" : "Add to #"}{suggestion}</button>}</div>;
+          })}</div><button disabled={busy || working || !approved.length} onClick={() => void reconcile(doc, "review")}>Post selected rows</button></>}
       </>}
       <details><summary>View extracted text</summary><div className="atlas-document-preview" data-sensitive>
         {doc.pages.slice(0, 20).map((page, index) => <div key={index}><strong>{doc.pages.length > 1 && "Page " + (index + 1)}</strong>{page.slice(0, 6000)}{"\n"}</div>)}
@@ -241,7 +252,7 @@ export function AutomationSettings({ledger, save, busy}: FeatureProps) {
   const [type, setType] = useState("expense");
   const categories = type === "income" ? ledger.categories.income : ledger.categories.expense;
   return <section className="panel stack"><h2>Statement automation</h2>
-    <details><summary>Email and SMS import status</summary><p className="muted">Inbox scanning is not connected. Finance Atlas does not read messages or create entries from them in the background. You can import a statement in Documents or review a pasted alert when adding a transaction. Each additional Gmail account would need its own consent and a review step before posting entries.</p></details>
+    <details><summary>Transaction messages</summary><p className="muted">Review a pasted payment alert when adding a transaction. On Android you can also share a message from your messaging app. The inbox edition offers a one-time scan of recent bank alerts if Android grants access.</p></details>
     <label>Bank account<select value={account} onChange={event => setAccount(event.target.value)}><option value="">Choose account</option>
       {ledger.accounts.filter(item => item.type === "bank").map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
     {account && <>
