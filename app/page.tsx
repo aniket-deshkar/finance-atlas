@@ -41,6 +41,7 @@ import {DynamicIsland} from "./dynamic-island";
 import {AccountCard, institutionOptions, networkOptions} from "./accounts";
 import {AutomationSettings, DocumentReviewCount, DocumentsView} from "./documents";
 import {InvestmentsView, PolicyResearch, TaxView, VehiclesView} from "./assets";
+import {demoLedger} from "../lib/demo";
 
 type Route = {view: View; accountId: string; scroll: number};
 
@@ -200,6 +201,7 @@ function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImpo
 }
 
 export default function Page() {
+  const demoMode = process.env.NEXT_PUBLIC_ATLAS_DEMO === "true";
   const systemReducedMotion = useReducedMotion();
   const [desktop, setDesktop] = useState(false);
   useEffect(() => {setDesktop(isDesktop());}, []);
@@ -360,6 +362,23 @@ export default function Page() {
 
   useEffect(() => {
     let live = true;
+    if (demoMode) {
+      if (window.location.origin !== "https://finance-atlas-demo-28fd15da.web.app" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
+        setError("The demo must run on its dedicated origin.");setExisting(null);return;
+      }
+      void (async () => {
+        const existingDemo = await readVault();
+        const salt = existingDemo?.salt ?? crypto.getRandomValues(new Uint8Array(16));
+        const key = await deriveKey("public-fictional-demo-workspace", salt);
+        const ledger = validateFinance(existingDemo ? await decryptVault(existingDemo,key) : demoLedger(),today());
+        const envelope = existingDemo ?? await saveVault(ledger,key,salt,null);
+        if (!live) return;
+        const restored = {ledger,key,envelope};
+        sessionGeneration.current++;activeSession.current = restored;setSession(restored);
+        setExisting(envelope);setMonth(currentMonth(ledger,today()));
+      })().catch(() => {if (live) {setExisting(null);setError("The demo workspace could not be opened. Clear this demo site's data and reload.");}});
+      return () => {live = false;};
+    }
     readVault().then(async value => {
       if (!live) return;
       setExisting(value);
@@ -571,6 +590,7 @@ export default function Page() {
   }
 
   function lock() {
+    if (demoMode) {window.location.reload();return;}
     void forgetSession().catch(() => {});
     window.history.replaceState({atlas: true}, "", "#/overview");
     setNavDrawer(false);
@@ -667,6 +687,7 @@ export default function Page() {
             {ledger.accounts.length ? "+ New transaction" : "Set up an account"}</button>}
           {view === "Accounts" && <button className="primary atlas-quick-add" disabled={busy} onClick={() => {setError("");setAccountOpen(true);}}>+ Add account</button>}
         </div>}</div>
+      {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><strong>Fictional demo workspace</strong><span>Explore the real screens, add sample transactions, or ask the on-device Assistant. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents and chat.</span><button type="button" disabled={busy} onClick={() => void save(() => demoLedger(),true)}>Reset sample ledger</button><a href="https://project-28fd15da-8fbd-4bb6-99e.web.app/">Private workspace ↗</a></aside>}
       {!privacy && <SectionNav ledger={ledger} view={view} navigate={navigate} />}
       {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} />}
       {error && !entryOpen && !accountOpen && !briefOpen && <p className="error" role="alert">{privacy ? "The action could not be completed. Show amounts to see details." : error}</p>}

@@ -424,3 +424,5 @@
 .workspace .atlas-chat.assistant-workspace[data-mode="page"] { background: color-mix(in srgb, var(--white) 88%, transparent); border: 1px solid var(--atlas-glass-edge); border-radius: 1.5rem; padding: 1rem; }
 .workspace .atlas-chat.assistant-workspace[data-mode="page"] .atlas-chat-history { padding: 1rem; }
 @media (prefers-reduced-transparency: reduce) { .workspace .atlas-chat.assistant-workspace[data-mode="page"] { background: var(--white); } }
+.atlas-demo-notice { width:min(100%,91rem); margin:0 auto 1rem; padding:.8rem 1rem; display:flex; align-items:center; flex-wrap:wrap; gap:.65rem 1rem; border:1px solid #8ad4b1; border-radius:1rem; background:#dcfce7; color:#123e31; font-size:.82rem; }
+.atlas-demo-notice span { flex:1 1 24rem; line-height:1.4; }.atlas-demo-notice a { color:#104e3b; font-weight:700; }.atlas-demo-notice button { color:#123e31; background:#fff; border:1px solid #8ad4b1; border-radius:.6rem; padding:.5rem .8rem; }
