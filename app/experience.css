@@ -1,43 +1,12 @@
-.atlas-welcome {
-  --welcome-hero: #103a33;
-  --welcome-accent: #d8efb8;
-  display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-  gap: clamp(.65rem, 2vw, 1.6rem);
-  min-height: 100dvh;
-  padding: clamp(.65rem, 2vw, 1.6rem);
-}
 .atlas-welcome-story, .atlas-welcome-entry { min-width: 0; border-radius: 1.55rem; }
-.atlas-welcome-story {
-  position: relative; isolation: isolate; overflow: hidden;
-  display: flex; flex-direction: column; justify-content: space-between; gap: 2.25rem;
-  padding: clamp(1.5rem, 4.2vw, 4rem); background: var(--welcome-hero); color: #f5f7ef;
-}
+.atlas-welcome-story { position: relative; isolation: isolate; overflow: hidden; }
 .atlas-welcome-brand, .atlas-welcome-security { display: flex; align-items: center; gap: .65rem; margin: 0; }
 .atlas-welcome-brand { font-weight: 720; font-size: 1.2rem; letter-spacing: -.04em; }
-.atlas-welcome-brand > span, .atlas-welcome-lock { display: grid; place-items: center; width: 2.3rem; height: 2.3rem; border-radius: .65rem; background: var(--welcome-accent); color: #12362d; }
+.atlas-welcome-brand > span { display: grid; place-items: center; width: 2.3rem; height: 2.3rem; border-radius: .65rem; color: var(--atlas-accent-ink); }
 .atlas-welcome-security { font-size: .87rem; color: #c8ded5; }
-.atlas-welcome-editorial h2 {
-  margin: 0; font: normal clamp(3rem, 7.35vw, 7.5rem)/.91 Georgia, serif;
-  letter-spacing: -.075em; text-wrap: balance;
-}
+.atlas-welcome-editorial h2 { margin: 0; text-wrap: balance; }
 .atlas-welcome-editorial > p { color: #c8ded5; max-width: 28ch; margin: 1.1rem 0 0; font-size: clamp(.95rem, 1.6vw, 1.16rem); }
-.atlas-welcome-art { width: min(100%, 350px); height: clamp(125px, 20vw, 252px); position: relative; margin-top: 1.5rem; }
-.atlas-welcome-orbit {
-  position: absolute; inset: 9% -20% -9% 9%; border: 1px solid #a4d5bb44;
-  border-radius: 50%; transform: rotate(-21deg); box-shadow: 0 0 0 1.25rem #b8e6c60c, 0 0 0 2.5rem #b8e6c60a;
-}
-.atlas-welcome-mini {
-  display: grid; justify-items: start; align-content: space-between; padding: 9% 12%;
-  width: 54%; aspect-ratio: 1.58; position: absolute; border-radius: .8rem;
-  box-shadow: 0 12px 35px #01181455; border: 1px solid #ffffff45;
-}
-.atlas-welcome-mini-back { background: #34644d; left: 10%; top: 20%; transform: rotate(-15deg); }
-.atlas-welcome-mini-front { background: var(--welcome-accent); color: #214636; left: 41%; top: 35%; transform: rotate(11deg); }
-.atlas-welcome-mini > span, .atlas-welcome-mini > i { display: block; height: .24rem; width: 48%; border-radius: 1rem; background: currentColor; opacity: .43; }
-.atlas-welcome-mini > span:last-child { width: 32%; }
-.atlas-welcome-mini > i { width: .9rem; height: .75rem; opacity: .6; }
-.atlas-welcome-entry { display: grid; place-items: center; padding: clamp(1.1rem, 5vw, 4rem); background: var(--white); border: 1px solid var(--line); }
+.atlas-welcome-orbit { position: absolute; border-radius: 50%; box-shadow: 0 0 0 1.25rem #b8e6c60c, 0 0 0 2.5rem #b8e6c60a; }
 .atlas-welcome-card { width: min(100%, 25rem); min-width: 0; }
 .atlas-welcome-card h1 { font-size: clamp(2rem, 4vw, 2.75rem); line-height: 1.04; letter-spacing: -.06em; text-wrap: balance; margin: .8rem 0 .55rem; }
 .atlas-welcome-card > p { color: var(--muted); line-height: 1.5; }
@@ -51,7 +20,7 @@
 .atlas-welcome-password:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
 .atlas-welcome-password input:focus { outline: none; }
 .atlas-welcome-password button { flex: none; width: 40px; min-height: 40px; justify-content: center; padding: 0; border-color: transparent; background: transparent; }
-.atlas-welcome-field small, .atlas-welcome-cloud small { color: var(--muted); font-size: .83rem; }
+.atlas-welcome-field small { color: var(--muted); font-size: .83rem; }
 .atlas-welcome-card button.atlas-welcome-submit { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: .58rem .85rem; border-radius: .65rem; }
 .atlas-welcome-cloud { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: 1.1rem; display: grid; gap: .55rem; }
 .atlas-welcome-cloud button { justify-content: center; min-height: 44px; background: #fff; color: #202124; font-family: Arial, sans-serif; border: 1px solid #747775; border-radius: .55rem; gap: .7rem; }
@@ -128,17 +97,7 @@
 }
 .workspace[data-motion="reduced"] .account.atlas-account { transform: none; transition: none; }
 
-@media (max-width: 860px) {
-  .atlas-welcome { grid-template-columns: minmax(0, .85fr) minmax(0, 1fr); }
-  .atlas-welcome-editorial h2 { font-size: clamp(2.7rem, 7vw, 5rem); }
-  .atlas-welcome-entry { padding-inline: 1.2rem; }
-}
 @media (max-width: 650px) {
-  .atlas-welcome { display: flex; flex-direction: column; }
-  .atlas-welcome-story { display: none; }
-  .atlas-welcome-entry { display: flex; flex: 1; flex-direction: column; align-items: stretch; border-radius: 1rem; gap: clamp(1rem, 5vh, 3rem); }
-  .atlas-welcome-card { align-self: center; }
-  .atlas-welcome-mobile { display: flex; }
   .atlas-preferences { grid-template-columns: minmax(0, 1fr); }
   .atlas-preference-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .atlas-preference-list button.atlas-preference-tab { font-size: .8rem; padding-inline: .38rem; }

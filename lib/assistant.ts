@@ -8,7 +8,9 @@ export type Model = {id: string; label: string; provider: string; levels: string
 export type Fact = {ref: string; start: string; end: string; asOf?: string; values: Record<string, number>};
 export type Usage = {id: string; at?: string; model: string; reasoning: string; estimate: number; cost: number | null;
   input?: number; output?: number; calls?: number; search?: number; status: string; kind?: string};
-export type Turn = {role: "user" | "assistant"; text: string; sources?: {ref: string; view: View; id?: string; label: string}[]};
+export type WebSource = {title: string; url: string};
+export type Turn = {role: "user" | "assistant"; text: string; sources?: {ref: string; view: View; id?: string; label: string}[];
+  web?: {answer: string; sources: WebSource[]}};
 export const usd = (micros: number) => "$" + (micros / 1_000_000).toFixed(5);
 
 export function assistantFact(ledger: Ledger, view: View, ref: string, month: string, asOf: string, selection = ""): Fact | null {

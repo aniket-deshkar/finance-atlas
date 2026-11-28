@@ -1,5 +1,7 @@
 # Finance Atlas QA and evaluation
 
+The agent interaction changes add an authenticated AG-UI contract test to `api/test/ag-ui.test.mjs`. It checks run/thread correlation, approved history forwarding and lifecycle/message/state events. The browser journey also reloads Assistant after a question and verifies that the encrypted conversation is restored. See [agent architecture and scope](AGENT-ARCHITECTURE.md) for memory limits and the analysis of context, harnesses, graphs, Java and recruitment demos. This is a bounded AG-UI adapter; token streaming and server-side ADK session persistence are outside the current implementation.
+
 The suite checks three user journeys. A user can unlock the local vault, import and reconcile a statement, and recover encrypted copies. The authenticated chat API validates the selected facts, dispatches them to the worker and accounts for the reply. The deployed web app and API report the same release revision.
 
 ## Running the pipeline
@@ -11,6 +13,7 @@ Install the workspace and API npm dependencies on Node 24. For the worker, insta
 | `npm run eval` | Unit tests, API contracts, static build and browser journeys, Python worker tests, and API-to-ADK integration |
 | `npm run eval -- --suite web` | Finance and application tests, API contracts, type-checked production build and browser journeys |
 | `npm run eval -- --suite worker` | Worker unit tests and real loopback HTTP from the Node API to FastAPI and ADK with a deterministic model |
+| `npm run eval -- --suite recommendations` | Savings scenarios, person and collection totals, and API-to-ADK checks that public search receives only a fixed topic |
 | `npm run eval -- --suite native` | Windows Rust tests, debug Tauri build and WebView2 journeys with a disposable vault |
 | `npm run eval -- --suite models` | Opt-in live Gemini and GPT-OSS evaluation with synthetic questions and local Google Cloud credentials |
 
@@ -64,4 +67,5 @@ The live suite correctly returned a failing status because two model runs were b
 
 - The browser journeys exercise the local encrypted vault and review workflows. The HTTP integration uses synthetic identities and an in-memory usage store. Real Google sign-in, cross-device production sync and persistence of the AI budget in production Firestore require an authenticated test owner and a dedicated test project or fixture account.
 - The policy contract verifies that ADK receives its search tool and returns grounded source metadata from a fixture. Live policy source relevance and search costs still need a targeted provider evaluation.
+- The public finance search contract checks owner authentication, rejects private fields at both HTTP boundaries, and checks that the model receives only the fixed public question. The browser suite checks private savings and collection answers and verifies that the ledger and uploaded documents are stored as ciphertext. Live public source quality and billing require a configured Google Cloud project.
 - Six comparison cases require the repository's approved legacy fixture. They are skipped when it is absent.

@@ -7,6 +7,107 @@ export type ExtractedDocument = {id: string; name: string; kind: DocumentKind; p
 
 export function statementCsvFromText(pages: string[]) {
   const lines = pages.flatMap(page => page.split("\n"));
+  // A common bank layout omits empty debit/credit cells in PDF text.
+  // Reconstruct wrapped rows only when the running balance proves direction.
+  const bankHeader = /(?:^|\t)Date\tDescription\tChq\/Ref\. No\.\tWithdrawal \(Dr\.\)\tDeposit \(Cr\.\)\tBalance\s*$/i;
+  if (pages.some(page => page.split("\n").some(line => bankHeader.test(line)))) {
+    const table = [["Date", "Description", "Debit", "Credit"]];
+    let previous: number | undefined;
+    let pending: {date: string; parts: string[]} | undefined;
+    let inTable = false;
+    let nextRow = 1;
+    const value = (text: string) => {
+      if (!/^(?:\d{1,3}(?:,\d{2})*,\d{3}|\d+)\.\d{2}$/.test(text)) return NaN;
+      const amount = Number(text.replaceAll(",", ""));
+      return Number.isSafeInteger(Math.round(amount * 100)) ? Math.round(amount * 100) : NaN;
+    };
+    const finish = () => {
+      if (!pending) return true;
+      const parts = pending.parts;
+      if (parts.length < 3 || previous === undefined) return false;
+      const balance = value(parts.at(-1)!), amount = value(parts.at(-2)!);
+      const movement = balance - previous;
+      if (!Number.isFinite(balance) || !Number.isFinite(amount) || amount <= 0 || Math.abs(movement) !== amount) return false;
+      const description = parts.slice(0, -2).join(" ").trim();
+      if (!description) return false;
+      const normalizedDate = pending.date.replace(/\s+/g, " ");
+      const date = /^(\d{1,2}) ([A-Za-z]{3}) (\d{4})$/.exec(normalizedDate);
+      const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+      const month = date ? months.indexOf(date[2].toLowerCase()) + 1 : 0;
+      if (!date || !month) return false;
+      table.push([`${date[3]}-${String(month).padStart(2, "0")}-${date[1].padStart(2, "0")}`, description,
+        movement < 0 ? parts.at(-2)! : "", movement > 0 ? parts.at(-2)! : ""]);
+      previous = balance;
+      pending = undefined;
+      return true;
+    };
+    for (const page of pages) {
+      for (const line of page.split("\n")) {
+        if (bankHeader.test(line)) {inTable = true;continue;}
+        if (!inTable) continue;
+        const cells = line.split("\t").map(cell => cell.trim()).filter(Boolean);
+        if (!cells.length) continue;
+        if (cells.some(cell => /^opening balance$/i.test(cell))) {
+          if (previous !== undefined || pending) return "";
+          previous = value(cells.at(-1)!);
+          if (!Number.isFinite(previous)) return "";
+          continue;
+        }
+        const start = cells.findIndex(cell => /^\d{1,2}\s+[A-Za-z]{3}\s+\d{4}$/.test(cell));
+        if (start >= 0 && (start === 0 || start === 1 && /^\d+$/.test(cells[0]))) {
+          if (start !== 1 || Number(cells[0]) !== nextRow++) return "";
+          if (!finish()) return "";
+          pending = {date: cells[start], parts: cells.slice(start + 1)};
+          if (pending.parts.length >= 3 && Number.isFinite(value(pending.parts.at(-1)!)) &&
+              Number.isFinite(value(pending.parts.at(-2)!)) && !finish()) return "";
+          continue;
+        }
+        if (/^(?:closing balance|transaction summary|end of statement)/i.test(cells.join(" "))) {
+          if (!finish()) return "";
+          inTable = false;continue;
+        }
+        if (pending) {
+          pending.parts.push(...cells);
+          if (pending.parts.length >= 3 && Number.isFinite(value(pending.parts.at(-1)!)) &&
+              Number.isFinite(value(pending.parts.at(-2)!)) && !finish()) return "";
+        }
+      }
+      if (inTable && pending && !finish()) return "";
+      inTable = false;
+    }
+    return table.length > 1 ? csvEncode(table) : "";
+  }
+  // Some HDFC statements use private-use glyphs for digits and punctuation,
+  // and split individual words with positioning spaces. Restrict this decoder
+  // to its distinctive four-column transaction header.
+  const hdfcHeader = lines.findIndex(line => {
+    const cells = line.split("\t").map(cell => cell.replace(/[\s\0]/g, "").toUpperCase());
+    return cells.length === 4 && cells[0] === "DATE&TIME" && cells[1] === "TRANSACTIONDESCRIPTION" &&
+      cells[2] === "CASHPOINTS" && cells[3] === "AMOUNT";
+  });
+  if (hdfcHeader >= 0) {
+    const table = [["Date", "Description", "Amount", "Direction"]];
+    const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const decode = (value: string) => value.replace(/[\ue071-\ue07a]/g, char => String(char.charCodeAt(0) - 0xe071))
+      .replaceAll("\ue093", ",").replaceAll("\ue094", ".").replaceAll("\0", " ");
+    for (const source of lines.slice(hdfcHeader + 1)) {
+      const cells = source.split("\t");
+      const dateCell = decode(cells[0] ?? "").replace(/\s/g, "");
+      const date = /^(\d{2})([A-Za-z]{3})(\d{4})\ue093\d{2}\uee47\d{2}$/.exec(dateCell.replace(",", "\ue093"));
+      if (!date) {
+        if (/^[\ue071-\ue07a\d]/.test((cells[0] ?? "").trim())) return "";
+        break;
+      }
+      if (cells.length !== 3 && cells.length !== 4) return "";
+      const month = months.indexOf(date[2].toLowerCase()) + 1;
+      const rawAmount = decode(cells.at(-1)!).replace(/\s/g, "");
+      const amount = /^(\uee6a)?₹([\d,]+\.\d{2})$/.exec(rawAmount);
+      const description = cells[1].split("\0").map(part => decode(part).replace(/\s+/g, "")).filter(Boolean).join(" ");
+      if (!month || !amount || !description) return "";
+      table.push([`${date[3]}-${String(month).padStart(2, "0")}-${date[1]}`, description, amount[2], amount[1] ? "CR" : "DR"]);
+    }
+    return table.length > 1 ? csvEncode(table) : "";
+  }
   const header = lines.find(line => /date/i.test(line) && /description|narration|particulars|transaction details/i.test(line) &&
     (/amount/i.test(line) || /(?:debit|withdrawal).*(?:credit|deposit)/i.test(line)));
   if (!header) return "";
