@@ -28,7 +28,7 @@ The desktop WebView2 profile is separate from Chrome/Edge and localhost. Creatin
 
 1. In the browser app, download an encrypted `.atlasenc` backup. Use a full ZIP archive if migrating a legacy HTML app's separate receipt store.
 2. Open Finance Atlas Desktop and create a local workspace/passphrase.
-3. Open **Settings → Data, backup & security** and preview the encrypted backup or legacy JSON/ZIP.
+3. Open **Settings → Security & backups** and preview the encrypted backup or legacy JSON/ZIP.
 4. Review the preview, then replace the desktop workspace. For an encrypted restore, supply the backup's original passphrase. The restored workspace is saved under the desktop workspace's encryption key.
 5. Check balances and statements against your authoritative records. Keep the source backup.
 
@@ -36,7 +36,7 @@ The passphrase is required to decrypt the vault and is not sent to the Rust host
 
 ## Backups, exports and privacy
 
-Choose the backup folder in **Settings → Data, backup & security**. The desktop uses a native folder picker and writes only validated encrypted snapshots to that selected folder. Writes use a temporary file, flush to disk, and verify the saved bytes. A different file using an existing revision is rejected. Copies run after changes and daily while the workspace is open and unlocked.
+Choose the backup folder in **Settings → Security & backups**. The desktop uses a native folder picker and writes only validated encrypted snapshots to that selected folder. Writes use a temporary file, flush to disk, and verify the saved bytes. A different file using an existing revision is rejected. Copies run after changes and daily while the workspace is open and unlocked.
 
 JSON, CSV, XLSX, ZIP and attachment exports use a native Save dialog and are readable unless explicitly exported as `.atlasenc`. The export limit is 64 MB. Import uses the standard file picker and the existing validation/preview flow. Folder access is limited to the selected backup folder; no general filesystem or shell plugin is enabled.
 
