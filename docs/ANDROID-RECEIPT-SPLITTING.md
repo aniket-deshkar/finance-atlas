@@ -1,0 +1,9 @@
+# Receipt and UPI split implementation plan
+
+Receipt attachments already support JPEG, PNG, WebP and PDF. They are linked by transaction ID and stored inside the AES-GCM encrypted ledger. The current limit is 4 MB per attachment and 15 MB across 100 attachments. Encrypted ledger backups contain the attachments. Android supports choosing an existing file through its document picker. Camera capture and image OCR are not implemented.
+
+Implement receipt capture with the Android camera or system photo picker, with the existing attachment limits and explicit transaction selection. Run OCR on the device and show the extracted merchant, amount, date and line items for correction before saving. Keep original bytes in the existing encrypted receipt storage. Handle duplicate photos and a cancelled or interrupted capture without adding a partial attachment.
+
+Add a split record linked to the transaction and receipt, with named participants, individual amounts, rounding adjustments and a clear total. Store it in the encrypted ledger. Track each reimbursement separately from the original expense and support manual confirmation, refunds and edits. The existing category split records expense categories and does not represent debts between people.
+
+For payments, research available UPI intent support on the user's installed apps and use the Android chooser for a reviewed payment request where supported. Google Pay documents merchant payment intents, while split-bill or collect APIs are not established by that documentation. App-specific split requests, payment confirmation and settlement cannot be assumed. Preserve a manual share or reimbursement workflow and never mark a reimbursement paid merely because a UPI app opened. [Google Pay for India Android overview](https://developers.google.com/pay/india/api/android/overview)

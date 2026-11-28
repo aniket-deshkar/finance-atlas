@@ -1,5 +1,7 @@
 import {useEffect, useEffectEvent, useRef, useState, type ReactNode} from "react";
-import {assistantFact, localAnswer, usd, type Fact, type Model, type Turn, type Usage} from "../lib/assistant";
+import {Button, Dialog, Portal, Textarea} from "@chakra-ui/react";
+import {assistantFact, localAnswer, usd, type Fact, type Model, type Turn, type Usage, type WebSource} from "../lib/assistant";
+import {attributedAnswer, publicTopic, publicTopicLabels, savingsAnswer} from "../lib/finance-answers";
 import {checkedJson, cloudConfigured, cloudFetch, json, watchCloudConnection} from "../lib/cloud";
 import {field, row} from "../lib/ledger";
 import {viewIds, views, type View} from "../lib/navigation";
@@ -7,39 +9,35 @@ import {deviceRecord} from "../lib/vault";
 import {documentHints, type ExtractedDocument} from "../lib/documents";
 import {minor} from "../lib/ledger";
 import type {Staged} from "../lib/files";
-import type {FeatureProps} from "./feature-ui";
-import {Icon} from "./icons";
+import {Editor, type FeatureProps} from "./feature-ui";
+import {Icon, type IconName} from "./icons";
+import {runAgent} from "../lib/ag-ui";
+import {conversationMemory, type ChatConversationMemory} from "../lib/conversation-memory";
 
-type Catalog = {enabled?: boolean; models: Model[]; maxOutput?: number; research: boolean};
+type Catalog = {enabled?: boolean; models: Model[]; maxOutput?: number; research: boolean; publicSearch?: boolean};
 type Result = {answer: string; references: string[]; usage?: Usage};
+type WebResult = {answer: string; sources: WebSource[]; usage?: Usage};
 type Source = {view: View; id?: string};
 type AttachedDocument = ExtractedDocument & {staged?: Staged[]};
 const label = (view: View) => view === "Overview" ? "Dashboard" : view;
 const sourceViews = views.filter(view => !["Assistant", "Data & settings", "Documents", "Receipts", "Cashback", "Reconciliation"].includes(view));
-
-function ModelPicker({catalog, id, reasoning, select, reason}: {catalog: Catalog | null; id: string; reasoning: string;
-  select: (id: string) => void; reason: (level: string) => void}) {
-  const current = catalog?.models.find(model => model.id === id && model.enabled);
-  return <div className="filter-row"><label>Model<select value={current ? id : "local"} onChange={event => select(event.target.value)}>
-    <option value="local">On-device figures</option>
-    {catalog?.models.filter(model => model.enabled).map(model => <option key={model.id} value={model.id}>{model.label}</option>)}</select></label>
-    {current && <label>Reasoning<select value={current.levels.includes(reasoning) ? reasoning : current.fallback}
-      onChange={event => reason(event.target.value)}>{current.levels.map(level => <option key={level}>{level}</option>)}</select></label>}
-  </div>;
-}
+const starters: {label: string; text: string; view: View; icon: IconName}[] = [
+  {label: "Plan a trip", text: "Can I save ₹20,000 monthly for an international trip?", view: "Goals", icon: "goals"},
+  {label: "Review my spending", text: "Am I within my budget?", view: "Monthly budget", icon: "wallet"},
+  {label: "See upcoming bills", text: "What payments are coming up?", view: "Payment calendar", icon: "calendar"},
+  {label: "Build an emergency fund", text: "How can I build an emergency fund?", view: "Goals", icon: "shield"},
+];
+const defaultModel = (catalog: Catalog | null) => catalog?.models.some(model => model.id === "gemini-3.1-flash-lite" && model.enabled)
+  ? "gemini-3.1-flash-lite" : catalog?.models.some(model => model.id === "gemini-4-hydrogen" && model.enabled) ? "gemini-4-hydrogen" : "local";
 
 async function readCatalog(signal?: AbortSignal) {
   return checkedJson<Catalog>(await cloudFetch("/v1/ai/models", {signal}));
 }
 
-export function AssistantSettings({ledger, save, busy, cloudControls}: FeatureProps & {cloudControls: ReactNode}) {
+export function AssistantSettings({cloudControls}: FeatureProps & {cloudControls: ReactNode}) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [usage, setUsage] = useState<{month: string; used: number; limit: number; runs: Usage[]} | null>(null);
   const [message, setMessage] = useState("");
-  const defaults = row(ledger.settings.assistantPreferences), id = field(defaults, "model") || "local";
-  function setDefault(key: string, value: string) {
-    void save(s => ({...s, settings: {...s.settings, assistantPreferences: {...row(s.settings.assistantPreferences), [key]: value}}}));
-  }
   async function refresh(signal?: AbortSignal) {
     setMessage("");
     try {
@@ -64,15 +62,11 @@ export function AssistantSettings({ledger, save, busy, cloudControls}: FeaturePr
     });
     return () => {unsubscribe();request?.abort();};
   }, []);
-  return <div className="stack atlas-ai-settings">{cloudControls}<section className="panel stack"><h2>AI & providers</h2>
-    <p className="muted">{cloudConfigured ? "Connect to Google Cloud, then refresh the enabled models and usage." :
+  return <div className="stack atlas-ai-settings">{cloudControls}<section className="panel stack"><h2>Assistant connection</h2>
+    <p className="muted">{cloudConfigured ? "The server selects a model automatically. Cloud replies require your approval." :
       "On-device figures are available in Assistant. Cloud models require a configured Finance Atlas deployment."}</p>
     {catalog?.enabled === false && <p role="status">Cloud AI is disabled on this deployment. On-device figures are available.</p>}
-    <fieldset disabled={busy}><ModelPicker catalog={catalog} id={id} reasoning={field(defaults,"reasoning")}
-      select={value => setDefault("model",value)} reason={value => setDefault("reasoning",value)} /></fieldset>
-    {catalog?.models.filter(model => model.enabled).map(model => <p key={model.id} className="muted">{model.label} · {model.provider} · {model.location} · ${model.input} / ${model.output} per million input / output tokens</p>)}
-    <p className="muted">The backend controls which models and provider destinations are enabled. Direct OpenAI is disabled.</p>
-    {cloudConfigured && <button onClick={() => void refresh()}>Refresh models and AI usage</button>}
+    {cloudConfigured && <button onClick={() => void refresh()}>Refresh AI usage</button>}
     {message && <p role="status">{message}</p>}
   </section><section className="panel stack"><h2>AI usage</h2>
     {usage ? <><p>{usage.month} · {usd(usage.used)} used or reserved of {usd(usage.limit)}</p>
@@ -92,57 +86,88 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   const [floating, setFloating] = useState(false);
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [includeHistory, setIncludeHistory] = useState(true);
+  const [threadId, setThreadId] = useState("");
+  const [memoryReady, setMemoryReady] = useState(false);
+  const [memoryScope, setMemoryScope] = useState("");
+  const [usePublicSearch, setUsePublicSearch] = useState(true);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
   const [attachment, setAttachment] = useState(false);
   const [linkedDocument, setLinkedDocument] = useState<{label: string; id: string; fact: Fact} | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [level, setLevel] = useState("");
   const [approval, setApproval] = useState("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const controller = useRef<AbortController | null>(null);
   const fab = useRef<HTMLButtonElement>(null);
-  const drawer = useRef<HTMLElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const conversation = useRef<HTMLDivElement>(null);
+  const review = useRef<HTMLDivElement>(null);
+  const [cloudStatus, setCloudStatus] = useState<"disconnected" | "loading" | "ready" | "error">("disconnected");
   const alive = useRef(true);
   const displayed = full || floating;
   useEffect(() => {
+    const ask = (event: Event) => {
+      if (privacy || loading) return;
+      const detail = (event as CustomEvent<{view:View;prompt:string;id?:string}>).detail;
+      if (!detail || !views.includes(detail.view)) return;
+      setSources([{view:detail.view,id:detail.id}]);setQuestion(detail.prompt);setApproval("");
+      if (!full) setFloating(true);
+      requestAnimationFrame(() => composer.current?.focus());
+    };
+    window.addEventListener("atlas-ask-page",ask);
+    return () => window.removeEventListener("atlas-ask-page",ask);
+  },[privacy,loading,full]);
+  useEffect(() => {if (privacy) controller.current?.abort();}, [privacy]);
+  useEffect(() => {
     alive.current = true;
-    void deviceRecord<Turn[]>(scope, "assistant-history", vaultKey).then(history => {
-      if (alive.current && history) setTurns(history);
-    }).catch(() => {if (alive.current) setMessage("Local conversation history could not be read.");});
-    return () => {alive.current = false;controller.current?.abort();};
+    setTurns([]);setSources([]);setLinkedDocument(null);setQuestion("");setApproval("");
+    setIncludeHistory(true);
+    let generation = 0;
+    const read = () => {
+      const request = ++generation;
+      setMemoryReady(false);
+      void deviceRecord<Turn[] | ChatConversationMemory>(scope, "assistant-history", vaultKey).then(history => {
+        if (alive.current && request === generation) {
+          const memory = conversationMemory(history);
+          setTurns(memory.turns);setThreadId(memory.threadId);
+          setMemoryReady(true);setMemoryScope(scope);
+        }
+      }).catch(() => {if (alive.current && request === generation) setMessage("Local conversation history could not be read.");});
+    };
+    read();
+    window.addEventListener("atlas-device-library-restored", read);
+    return () => {
+      generation++;alive.current = false;controller.current?.abort();
+      window.removeEventListener("atlas-device-library-restored", read);
+    };
   }, [scope, vaultKey]);
   useEffect(() => {
     if (!displayed || !cloudConfigured) return;
     const read = new AbortController();
+    let generation = 0;
     const unsubscribe = watchCloudConnection(connected => {
-      if (connected) void readCatalog(read.signal).then(result => {if (!read.signal.aborted) setCatalog(result);}).catch(() => {});
-      else setCatalog(null);
+      const request = ++generation;
+      if (connected) {
+        setCloudStatus("loading");
+        void readCatalog(read.signal).then(result => {
+          if (!read.signal.aborted && request === generation) {setCatalog(result);setCloudStatus("ready");}
+        }).catch(() => {
+          if (!read.signal.aborted && request === generation) {setCatalog(null);setCloudStatus("error");}
+        });
+      } else {setCatalog(null);setCloudStatus("disconnected");}
     });
     return () => {unsubscribe();read.abort();};
   }, [displayed]);
   useEffect(() => {
-    if (!floating || full) return;
-    composer.current?.focus();
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {setFloating(false);fab.current?.focus();}
-    };
-    const closeOutside = (event: PointerEvent) => {
-      const target = event.target;
-      if (target instanceof Node && !drawer.current?.contains(target) && !fab.current?.contains(target)) setFloating(false);
-    };
-    document.addEventListener("keydown", close);
-    document.addEventListener("pointerdown", closeOutside);
-    return () => {document.removeEventListener("keydown", close);document.removeEventListener("pointerdown", closeOutside);};
-  }, [floating, full]);
+    const log = conversation.current;
+    if (displayed && log) log.scrollTop = log.scrollHeight;
+  }, [displayed, turns, loading]);
 
-  const defaults = row(ledger.settings.assistantPreferences);
-  const modelId = chosen ?? (field(defaults, "model") || "local");
+  const modelId = defaultModel(catalog);
   const model = catalog?.models.find(item => item.id === modelId && item.enabled);
-  const preferred = level || field(defaults, "reasoning");
-  const reasoning = model && (model.levels.includes(preferred) ? preferred : model.fallback);
+  const reasoning = model?.fallback;
   const attachments: {fact:Fact; link:{ref:string; view:View; id?:string; label:string}}[] = sources.flatMap(item => {
     const ref = viewIds[item.view];
     const fact = assistantFact(ledger, item.view, ref, month, asOf, item.id);
@@ -151,42 +176,60 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   if (linkedDocument) attachments.splice(5, attachments.length - 5);
   if (linkedDocument) attachments.push({fact:linkedDocument.fact,link:{ref:linkedDocument.fact.ref,view:"Documents",id:linkedDocument.id,label:linkedDocument.label}});
   const context = attachments.map(item => item.fact);
-  const history = turns.slice(-4).map(turn => ({role:turn.role, text:turn.text.slice(0,1000)}));
+  const history = includeHistory && memoryReady && memoryScope === scope ? turns.slice(-4).map(turn => ({role:turn.role, text:turn.text.slice(0,1000)})) : [];
   const rawQuestion = question.trim();
+  const topic = publicTopic(rawQuestion);
+  const previousQuestion = turns.findLast(turn => turn.role === "user")?.text;
+  const canSearch = Boolean(topic && usePublicSearch && catalog?.publicSearch);
   const bytes = new TextEncoder().encode(JSON.stringify([rawQuestion,context,history])).length;
-  const estimate = model ? Math.ceil((bytes + 1200) * 3 * (model.input ?? 0) + (catalog?.maxOutput ?? 768) * 3 * (model.output ?? 0)) : 0;
-  const preview = JSON.stringify({model:model?.id, reasoning, question:rawQuestion, context, history}, null, 2);
-  const canSend = Boolean(rawQuestion && !privacy && !loading && (modelId === "local" || model && approval === preview));
+  const estimate = Math.max(0, ...(catalog?.models ?? []).filter(item => item.enabled && ["gemini-3.1-flash-lite", "gemini-4-hydrogen"].includes(item.id)).map(item =>
+    Math.ceil((bytes + 1200) * 3 * (item.input ?? 0) + (catalog?.maxOutput ?? 768) * 3 * (item.output ?? 0))));
+  const preview = JSON.stringify({question:rawQuestion, context, history}, null, 2);
+  const possibleIdentifiers = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\b\d{9,}\b/i.test([rawQuestion, ...history.map(turn => turn.text)].join(" "));
+  const memoryVisible = memoryReady && memoryScope === scope;
+  const canSend = Boolean(rawQuestion && !privacy && !loading && memoryVisible);
+  const reviewing = Boolean(model && canSend && approval === preview);
 
-  async function send() {
-    if (!canSend || !alive.current) return;
+  useEffect(() => {if (reviewing) review.current?.focus();}, [reviewing]);
+
+  async function send(onDevice?: string) {
+    if (!canSend || (onDevice === undefined && model && !reviewing) || !alive.current || controller.current) return;
     const signal = new AbortController();
     controller.current = signal;
     setLoading(true);setMessage("");setApproval("");
     try {
-      const result: Result = model ? await checkedJson<Result>(await cloudFetch("/v1/ai/chat", json({
-        id:crypto.randomUUID(), model:model.id, reasoning, question:rawQuestion, context, history
-      }, signal.signal))) : localAnswer(rawQuestion, context);
+      const wait = AbortSignal.any([signal.signal, AbortSignal.timeout(60_000)]);
+      let web: WebResult | undefined;
+      let searchStatus = "";
+      if (onDevice !== undefined && topic && usePublicSearch) {
+        if (canSearch) try {
+          web = await checkedJson<WebResult>(await cloudFetch("/v1/ai/public-search", json({id: crypto.randomUUID(), topic}, wait)));
+        } catch (problem) {
+          if (signal.signal.aborted) return;
+          searchStatus = problem instanceof Error ? problem.message : "Public search is temporarily unavailable.";
+        }
+        else searchStatus = "Connect a deployment with public search enabled to look up current sources.";
+      }
+      const result: Result = onDevice !== undefined ? {answer: onDevice || (web ? "Public sources for " + publicTopicLabels[topic!] + "." :
+        "Public research is unavailable for this request."), references: [], usage: web?.usage} :
+        model ? await runAgent(threadId,rawQuestion,context,history,wait,status => setMessage(status)) : localAnswer(rawQuestion, context);
       signal.signal.throwIfAborted();
       const next: Turn[] = [...turns,{role:"user",text:rawQuestion},
-        {role:"assistant",text:result.answer,sources:attachments.filter(item => result.references.includes(item.fact.ref)).map(item => item.link)}].slice(-50) as Turn[];
-      await deviceRecord(scope,"assistant-history",vaultKey,next);
+        {role:"assistant",text:result.answer,sources:attachments.filter(item => result.references.includes(item.fact.ref)).map(item => item.link),
+          ...(web ? {web: {answer: web.answer, sources: web.sources}} : {})}].slice(-50) as Turn[];
+      await deviceRecord(scope,"assistant-history",vaultKey,{version:1,threadId,turns:next} satisfies ChatConversationMemory);
       if (!signal.signal.aborted && alive.current) {
         setTurns(next);setQuestion("");
-        if (result.usage) setMessage(result.usage.cost === null ? "Usage cost unavailable for this run." : "Usage cost " + usd(result.usage.cost));
+        if (searchStatus) setMessage(searchStatus);
+        else if (result.usage) setMessage(result.usage.cost === null ? "Usage cost unavailable for this run." : "Usage estimate " + usd(result.usage.cost));
       }
     } catch(error) {if (!signal.signal.aborted && alive.current) setMessage(error instanceof Error ? error.message : "Assistant could not answer.");}
-    finally {if (alive.current) setLoading(false);}
+    finally {controller.current = null;if (alive.current) setLoading(false);}
   }
   const attach = (item: Source) => {
     setSources(values => [item, ...values.filter(x => x.view !== item.view)].slice(0, 6));
     setApproval("");
   };
-  const starters: {text: string; view: View}[] = [
-    {text: "How much have I saved?", view: "Overview"},
-    {text: "What payments are coming up?", view: "Payment calendar"},
-    {text: "Am I within my budget?", view: "Monthly budget"},
-  ];
   function openFloating() {
     if (!floating) {
       if (assistantFact(ledger, view, viewIds[view], month, asOf, target)) attach({view,id:target});
@@ -194,65 +237,88 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
     } else setFloating(false);
   }
 
-  return <>
-    {!full && <button ref={fab} className="atlas-assistant-fab" aria-label={floating ? "Close Assistant" : "Open Assistant"} aria-expanded={floating}
-      onClick={openFloating}><Icon name="chat" /></button>}
-    {displayed && <section ref={drawer} role={full ? undefined : "dialog"} aria-label="Finance Atlas Assistant"
-      className={"panel stack atlas-chat " + (full ? "atlas-content-enter" : "atlas-chat-drawer")}>
-      <header className="panel-head"><div className="atlas-chat-heading"><span className="atlas-chat-kicker">YOUR FINANCIAL COPILOT</span><h2>{full ? "Ask Finance Atlas" : "Assistant"}</h2>
-        <p>Review the figures you choose. Cloud questions always ask for your approval.</p></div><div className="button-row">
-        {!full && <button onClick={() => {navigate("Assistant");setFloating(false);}}>Open full Assistant</button>}
-        {!full && <button onClick={() => {setFloating(false);fab.current?.focus();}}>Close</button>}
-        {turns.length > 0 && <button disabled={loading} onClick={async () => {
-          try {await deviceRecord(scope,"assistant-history",vaultKey,[]);setTurns([]);setApproval("");}
-          catch {setMessage("The conversation could not be cleared.");}
-        }}>Clear chat</button>}
+  const requestSend = () => {
+    if (!canSend) return;
+    const onDevice = attributedAnswer(ledger, rawQuestion, asOf, previousQuestion) ?? savingsAnswer(ledger, rawQuestion, asOf, topic);
+    if (onDevice !== undefined || topic && usePublicSearch) void send(onDevice ?? "");
+    else if (model) setApproval(preview);
+    else void send();
+  };
+  const chooseStarter = (item: typeof starters[number]) => {
+    attach({view:item.view});setQuestion(item.text);composer.current?.focus();
+  };
+
+  const empty = !turns.length && !loading;
+  const chat = <section className={"atlas-chat assistant-workspace " + (full ? "panel atlas-content-enter" : "")} data-mode={full ? "page" : "sheet"} data-empty={empty}>
+      <header className="atlas-chat-bar"><div className="atlas-chat-heading"><span className="assistant-mark"><Icon name="sparkle" /></span>
+        {full ? <strong>Assistant</strong> : <Dialog.Title>Finance Atlas Assistant</Dialog.Title>}
+      </div><div className="atlas-chat-actions">
+        <span className="atlas-chat-status">{cloudStatus === "ready" && model ? "Assistant ready" : "On-device"}</span>
+        <span className="atlas-memory-badge" title="Conversation is encrypted in this vault. Recent chat is included in the cloud review when selected.">{memoryReady ? `Memory · ${turns.length} messages` : "Opening memory…"}</span>
+        {!full && <button type="button" className="atlas-chat-tool" aria-label="Open full Assistant" title="Open full Assistant" onClick={() => {navigate("Assistant");setFloating(false);}}><Icon name="expand" /></button>}
+        {!full && <Dialog.CloseTrigger asChild><button className="atlas-chat-tool" aria-label="Close Assistant" title="Close Assistant" type="button"><Icon name="close" /></button></Dialog.CloseTrigger>}
+        {!privacy && full && turns.length > 0 && <button className="atlas-chat-tool" aria-label="Clear chat" title="Clear chat" disabled={loading} onClick={() => setConfirmClear(true)}><Icon name="trash" /></button>}
       </div></header>
-      {privacy ? <p>Show amounts to open your conversation and send questions.</p> : <>
-      <div className="atlas-chat-history" role="log" aria-label="Conversation">
-        {!turns.length && <div className="atlas-chat-intro">
-          <Icon name="chat" />
-          <h3>What would you like to review?</h3>
-          <p className="muted">Choose a question to attach the relevant figures, or write your own.</p>
-          <div className="button-row">{starters.map(item => <button type="button" key={item.text} onClick={() => {
-            attach({view: item.view});setQuestion(item.text);composer.current?.focus();
-          }}>{item.text}</button>)}</div>
+      {privacy ? <p className="atlas-chat-private">Show amounts to open your conversation and send questions.</p> : <>
+      <div ref={conversation} className="atlas-chat-history" role="log" aria-label="Conversation">
+        {empty && <div className="atlas-chat-intro">
+          <div className="atlas-assistant-orbit" aria-hidden="true"><Icon name="sparkle" /></div>
+          <h2>{full ? "What’s your next money move?" : "Ask about your money"}</h2>
+          <p>{full ? "Check your spending, plan a goal, or look up a payment." : "Choose a prompt or ask your own question."}</p>
         </div>}
-        {turns.map((turn,i) => <article className="atlas-message" data-role={turn.role} key={i}>
+        {!memoryVisible && <p role="status">Opening encrypted conversation…</p>}
+        {(memoryVisible ? turns : []).map((turn,i) => <article className="atlas-message" data-role={turn.role} key={i}>
           <small>{turn.role === "user" ? "You" : "Assistant"}</small><p>{turn.text}</p>
           {turn.sources?.map(source => <button key={source.ref} onClick={() => {navigate(source.view,source.id);setFloating(false);}}>{source.label}</button>)}
+          {turn.web && <div className="atlas-chat-web"><strong>Public research</strong><p>{turn.web.answer}</p>
+            <ul>{turn.web.sources.map((source, index) => /^https:\/\//.test(source.url) && <li key={source.url + index}>
+              <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+            </li>)}</ul></div>}
         </article>)}
+        {loading && <><article className="atlas-message" data-role="user"><small>You</small><p>{rawQuestion}</p></article>
+          <article className="atlas-message" data-role="assistant"><small>Assistant</small><p><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Preparing your answer…</p></article></>}
       </div>
-      <form className="stack" onSubmit={event => {event.preventDefault();void send();}}>
-        <fieldset disabled={loading}><ModelPicker catalog={catalog} id={modelId} reasoning={preferred}
-          select={id => {setChosen(id);setLevel("");setApproval("");}} reason={value => {setLevel(value);setApproval("");}} /></fieldset>
-        {!model && <p className="muted">{modelId === "local" ? "On-device mode answers with attached figures. Connect a cloud model in Settings for broader questions." :
-          "The selected cloud model is unavailable. Reconnect in Settings or choose On-device figures."}</p>}
-        {!model && modelId !== "local" && <button type="button" onClick={() => {setChosen("local");setApproval("");}}>Use on-device figures</button>}
-        <div className="button-row"><label><span className="sr-only">Reference another tab</span>
-          <select value="" onChange={event => {if(event.target.value) attach({view:event.target.value as View});}}>
-            <option value="">@ Reference a tab</option>
-            {sourceViews.map(item =>
-              <option value={item} key={item}>{label(item)}</option>)}
-          </select></label>
-          <button type="button" aria-expanded={attachment} onClick={() => setAttachment(!attachment)}>Attach a file</button>
-        </div>
-        {attachments.length > 0 && <div className="button-row">{attachments.map(item => <button type="button" key={item.link.ref}
+      <form className="assistant-composer" onSubmit={event => {event.preventDefault();requestSend();}}>
+        {attachments.length > 0 && <div className="atlas-chat-chips">{attachments.map(item => <button type="button" key={item.link.ref}
+          disabled={loading} aria-label={"Remove reference to " + item.link.label}
           title={item.fact.start + " to " + item.fact.end}
           onClick={() => {if (item.link.view === "Documents") setLinkedDocument(null);
-            else setSources(values => values.filter(x => x.view !== item.link.view));setApproval("");}}>{item.link.label} ×</button>)}</div>}
-        <label>Your question<textarea ref={composer} rows={3} maxLength={1600} value={question} onChange={event => {
+            else setSources(values => values.filter(x => x.view !== item.link.view));setApproval("");}}>{item.link.label}<Icon name="close" /></button>)}</div>}
+        <label><span className="sr-only">Your question</span><Textarea unstyled name="assistantQuestion" autoComplete="off" ref={composer} rows={2} maxLength={1600} value={question} disabled={loading} onChange={event => {
           setQuestion(event.target.value);setApproval("");
-        }} placeholder="How much have I saved in this period?" /></label>
-        {model && rawQuestion && <>
-          <p className="muted">{model.provider} · {model.location} · {model.label} · {reasoning} · estimated up to {usd(estimate)}</p>
-          <details><summary>Review exact question, figures, and previous turns</summary><pre className="atlas-context">{preview}</pre></details>
-          <label className="checkbox"><input type="checkbox" checked={approval === preview} onChange={event => setApproval(event.target.checked ? preview : "")} />
-            Send the reviewed information to {model.provider} for this reply</label>
-        </>}
-        <button className="primary" disabled={!canSend}>{loading ? "Preparing answer…" : "Send question"}</button>
+        }} onKeyDown={event => {if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+          event.preventDefault();requestSend();
+        }}} placeholder="Ask about your finances…" /></label>
+        <div className="atlas-chat-composer-tools">
+          <div className="atlas-chat-attachments"><label><span className="sr-only">Reference another tab</span>
+            <select name="assistantReference" value="" disabled={loading} onChange={event => {if(event.target.value) attach({view:event.target.value as View});}}>
+              <option value="">+ Add context</option>{sourceViews.map(item => <option value={item} key={item}>{label(item)}</option>)}
+            </select></label>
+            {full && <button type="button" aria-expanded={attachment} disabled={loading} onClick={() => setAttachment(!attachment)}><Icon name="file" />Document</button>}
+            {model && turns.length > 0 && <label className="atlas-chat-include-history"><input type="checkbox" name="includeHistory" disabled={loading} checked={includeHistory} onChange={event => {
+              setIncludeHistory(event.target.checked);setApproval("");
+            }} />Recent chat</label>}
+          </div>
+          <Button unstyled type="submit" className="primary assistant-send" aria-label="Send question" title="Send question" disabled={!canSend}><Icon name="send" /></Button>
+        </div>
+        {topic && <label className="atlas-chat-include-history"><input type="checkbox" checked={usePublicSearch} disabled={loading}
+          onChange={event => {setUsePublicSearch(event.target.checked);setApproval("");}} />
+          Search public sources · {publicTopicLabels[topic]} {catalog?.publicSearch ? "" : "· unavailable offline"}</label>}
+        {reviewing && model && <div className="atlas-chat-review" ref={review} tabIndex={-1}>
+          <strong>Review this cloud message</strong>
+          <p>{model.label} · {model.processing || model.location} · estimated up to {usd(estimate)}</p>
+          <p>Your question, the figures below and any selected recent chat will be sent to the cloud provider. Remove personal details you do not want to share.</p>
+          {possibleIdentifiers && <p role="alert">This message may contain an email address or a long number. Check it before sending.</p>}
+          <details open><summary>Question and selected figures</summary><pre className="atlas-context">{preview}</pre></details>
+          <div className="button-row"><button type="button" onClick={() => {setApproval("");composer.current?.focus();}}>Back</button>
+            <button type="button" className="primary" onClick={() => void send()}>Send for analysis</button></div>
+        </div>}
       </form>
-      {attachment && renderDocuments(document => {
+      {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 3).map(item => <button
+        type="button" key={item.label} title={item.text} onClick={() => chooseStarter(item)}>
+        <span><Icon name={item.icon} /></span>{item.label}<Icon name="right" />
+      </button>)}</div>}
+      {full && attachment && renderDocuments(document => {
         const hints = documentHints(document);
         const values: Record<string,number> = {};
         if (document.kind === "Tax evidence") for (const key of ["salary","interest","tds"] as const) {
@@ -270,8 +336,33 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
         setLinkedDocument({id:document.id,label:document.name,fact:{ref,start:dates?.[0] ?? document.date,end:dates?.at(-1) ?? document.date,values}});
         setAttachment(false);setApproval("");setMessage("Extracted figures attached for review.");
       })}
-      {message && <p role="status">{message}</p>}
+      {message && <p className="atlas-chat-status" role="status">{message}</p>}
       </>}
-    </section>}
+    </section>;
+  return <>
+    {full ? chat : <>
+      {view !== "Data & settings" && <Button unstyled ref={fab} className="atlas-assistant-fab assistant-floating" type="button"
+        aria-label="Open Assistant" aria-haspopup="dialog" aria-expanded={floating} onClick={openFloating}>
+        <Icon name="chat" /><span>Assistant</span>
+      </Button>}
+      <Dialog.Root unstyled open={floating} onOpenChange={event => {
+        setFloating(event.open);
+        if (!event.open) requestAnimationFrame(() => fab.current?.focus());
+      }} scrollBehavior="inside"
+        finalFocusEl={() => fab.current} lazyMount unmountOnExit>
+        <Portal><Dialog.Backdrop className="assistant-backdrop" />
+          <Dialog.Positioner className="assistant-positioner"><Dialog.Content className="assistant-sheet">
+            {chat}
+          </Dialog.Content></Dialog.Positioner>
+        </Portal>
+      </Dialog.Root>
+    </>}
+    {confirmClear && !privacy && <Editor title="Clear conversation?" close={() => setConfirmClear(false)} busy={loading}
+      submit="Clear conversation" onSave={async () => {
+        const nextThread = crypto.randomUUID();
+        await deviceRecord(scope,"assistant-history",vaultKey,{version:1,threadId:nextThread,turns:[]} satisfies ChatConversationMemory);
+        setThreadId(nextThread);setTurns([]);setIncludeHistory(true);setApproval("");
+        return true;
+      }}><p>This removes the local conversation history from this device.</p></Editor>}
   </>;
 }

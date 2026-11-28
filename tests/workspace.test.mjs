@@ -2,11 +2,44 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {blank, addAccount} from "../lib/ledger.ts";
 import {estimateTax, portfolio, putFinancialRecord, vehicleCosts} from "../lib/assets.ts";
-import {statementDraft, verifiedStatement, documentHints} from "../lib/documents.ts";
+import {statementDraft, verifiedStatement, documentHints, statementCsvFromText} from "../lib/documents.ts";
+import {decodeStatementFile, importStatement, inferStatementDateOrder, parseStatement, reviewStatement, statementColumns, statementMatches} from "../lib/files.ts";
 import {assistantFact, localAnswer} from "../lib/assistant.ts";
 
 const date = "2026-11-04";
 const empty = () => addAccount(blank(),{id:"bank",name:"Fictional bank",type:"bank",opening:100,openingDate:"2026-04-01"});
+
+test("wrapped bank PDF rows use running balances to prove movement direction", () => {
+  const header = "No.\tDate\tDescription\tChq/Ref. No.\tWithdrawal (Dr.)\tDeposit (Cr.)\tBalance";
+  const text = [header, "-\t-\tOpening Balance\t-\t-\t-\t1,000.00",
+    "1\t03 Nov 2026\tFictional merchant", "purchase", "REF-1\t125.00\t875.00",
+    "2\t04 Nov 2026\tFictional deposit\tREF-2\t200.00\t1,075.00", "Statement generated"].join("\n");
+  const parsed = reviewStatement(statementCsvFromText([text]), empty(), "bank", date);
+  assert.deepEqual(parsed.issues, []);
+  assert.deepEqual(parsed.entries.map(item => item.signed), [-12500, 20000]);
+  assert.equal(statementCsvFromText([text.replace("1,075.00", "1,076.00")]), "");
+  assert.equal(statementCsvFromText([text.replace("125.00\t875.00", "unreadable\t875.00")]), "");
+});
+
+test("HDFC encoded PDF rows preserve dates, amounts and payment review", () => {
+  const encode = value => value.replace(/\d/g, digit => String.fromCharCode(0xe071 + Number(digit)))
+    .replaceAll(",", "\ue093").replaceAll(".", "\ue094").split("").join(" ");
+  const header = "D AT E \0 & \0 T IME\tT RAN SACT IO N \0 D ESCRIP T IO N\tCASH P O IN T S\tAMO U N T";
+  const dateCell = (day, time) => encode(day) + " N ov " + encode("2026") + " \ue093 " + encode(time.slice(0, 2)) + " \uee47 " + encode(time.slice(3));
+  const text = [header, dateCell("04", "12:30") + "\tC AF E\0S H O P\t" + encode("10") + "\t₹ " + encode("1,234.50"),
+    dateCell("03", "10:20") + "\tP ay me n t\0R ec ei ve d\t\uee6a ₹ " + encode("500.00"), "REWARDS SUMMARY"].join("\n");
+  const ledger = addAccount(blank(), {id:"card", name:"Fictional card", type:"credit", opening:0, openingDate:"2026-01-01"});
+  const csv = statementCsvFromText([text]);
+  const result = reviewStatement(csv, ledger, "card", date);
+  assert.deepEqual(result.issues, []);
+  assert.deepEqual(result.entries.map(item => [item.entry.date, item.entry.amount, item.signed]), [
+    ["2026-11-04", 1234.5, -123450], ["2026-11-03", 500, 50000]
+  ]);
+  assert.equal(result.entries[1].entry.note, "Payment Received");
+  assert.equal(result.entries[1].selected, false);
+  assert.equal(result.entries[1].possible, "review");
+  assert.equal(statementCsvFromText([text.replace("₹ " + encode("1,234.50"), "unreadable")]), "");
+});
 
 test("local import only auto-posts verified rows classified by an exact rule", () => {
   const ledger = empty();
@@ -31,6 +64,71 @@ test("tax estimates account for standard deduction, rebate, marginal relief, ces
   assert.equal(estimateTax(2026,128_500_000,0,23456,0).modernAfterTds,1_016_544);
   assert.equal(estimateTax(2025,55_000_000,0,0,0).old,0);
   assert.equal(estimateTax(2026,600_000_000,0,0,0),null);
+});
+
+test("statement mapping preserves card charges, holds ambiguous repayments, and links recorded entries", () => {
+  const ledger = addAccount(empty(), {id:"card", name:"Fictional card", type:"credit", opening:0, openingDate:"2026-04-01"});
+  const source = "Posted,Shop,Value\n11/03/2026,Bakery,22\n11/04/2026,Card payment,-40";
+  const {columns} = statementColumns(source);
+  const mapping = {columns:{...columns,date:0,note:1,amount:2}, debitPositive:true};
+  const draft = parseStatement(source, ledger, "card", date, "month-first", mapping);
+  assert.deepEqual(draft.map(line => [line.signed,line.entry.type,line.selected]), [[-2200,"expense",true],[4000,"refund",false]]);
+  const repayment = {...draft[1].entry,type:"cardPayment",accountId:"bank",toId:"card"};
+  ledger.transactions.push(repayment);
+  const retry = parseStatement(source, ledger, "card", date, "month-first", mapping);
+  assert.equal(retry[1].match, repayment.id);
+  const saved = importStatement(ledger, retry, "card.csv", "", date, false);
+  assert.equal(saved.transactions.length, 2);
+  assert.equal(saved.transactions.filter(entry => entry.type === "cardPayment").length, 1);
+});
+
+test("supported text PDFs retain explicit debit and credit directions", () => {
+  const text = statementCsvFromText(["Date Description Amount\n02 Nov 2026 Cafe 250.00 DR.\n04 Nov 2026 Refund 55.00 CR"]);
+  assert.deepEqual(parseStatement(text, empty(), "bank", date).map(line => line.signed), [-25000,5500]);
+  assert.equal(statementCsvFromText(["Date Description Amount\n02 Nov 2026 Cafe 250.00"]), "");
+});
+
+test("a recorded movement can match only one row per statement account", () => {
+  const ledger = empty();
+  const text = "Date,Description,Debit,Credit\n2026-11-03,Bakery,22,\n2026-11-03,Groceries,22,";
+  const preview = parseStatement(text, ledger, "bank", date);
+  ledger.transactions.push({...preview[0].entry,id:"recorded"});
+  const duplicatedMatch = preview.map(line => ({...line,match:"recorded",selected:false}));
+  assert.throws(() => importStatement(ledger, duplicatedMatch, "bank.csv", "", date, false), /same recorded entry/);
+  assert.equal(ledger.transactions.length, 1);
+});
+
+test("statement review detects a preamble, encoding and date order while surfacing bad rows", () => {
+  const value = "\uFEFFAccount activity\nPeriod to Nov 2026\nDate;Narration;Withdrawal Amount;Deposit Amount\n10/30/2026;Bakery;12;\n11/03/2026;Groceries;;abc\n11/04/2026;Return;;5\nTotal;;12;5";
+  const text = decodeStatementFile(Uint8Array.from(Buffer.from(value, "utf16le")).buffer);
+  const {table, columns} = statementColumns(text);
+  assert.equal(inferStatementDateOrder(table, columns.date), "month-first");
+  const checked = reviewStatement(text, empty(), "bank", date, "month-first");
+  assert.deepEqual(checked.entries.map(line => [line.entry.date,line.signed]), [["2026-10-30",-1200],["2026-11-04",500]]);
+  assert.equal(checked.issues.length,1);
+  assert.match(checked.issues[0], /row 5/);
+  assert.throws(() => parseStatement(text, empty(), "bank", date, "month-first"), /monetary amounts/);
+});
+
+test("text PDF debit and credit columns need explicit values in both positions", () => {
+  const text = statementCsvFromText(["Date  Narration  Debit  Credit  Balance\n02-Nov-26\tCafe\t250.00\t-\t500.00\n04-Nov-26\tReturn\t-\t55.00\t555.00"]);
+  assert.deepEqual(parseStatement(text, empty(), "bank", date).map(line => line.signed), [-25000,5500]);
+  assert.equal(statementCsvFromText(["Date Narration Debit Credit Balance\n02-Nov-26\tCafe\t250.00\t500.00"]), "");
+});
+
+test("next-day postings require explicit matching and cannot be imported twice under a different type", () => {
+  const ledger = empty();
+  const text = "Date,Description,Debit,Credit\n2026-11-03,Bakery,12,";
+  const line = parseStatement(text, ledger, "bank", date)[0];
+  const recorded = {...line.entry,id:"posted",date:"2026-11-04",importRowKey:"previously-imported-row"};
+  ledger.transactions.push(recorded);
+  const review = parseStatement(text, ledger, "bank", date)[0];
+  assert.equal(review.match,"");
+  assert.equal(review.selected,false);
+  assert.deepEqual(statementMatches(ledger, review).map(entry => entry.id), ["posted"]);
+  assert.equal(importStatement(ledger,[{...review,match:"posted"}],"bank.csv","",date,false).transactions.length,1);
+  assert.throws(() => importStatement(ledger,[{...line,entry:{...line.entry,importRowKey:"previously-imported-row"}}],
+    "bank.csv","",date,false), /already been imported/);
 });
 
 test("portfolio sale updates cost basis without repricing earlier holdings; vehicle costs use unique linked entries", () => {

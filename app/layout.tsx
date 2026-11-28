@@ -5,6 +5,11 @@ import "./features.css";
 import "./polish.css";
 import "./workspace.css";
 import "./modern.css";
+import "./workflows.css";
+import "./experience.css";
+import "./money-workspace.css";
+import "./atlas-design.css";
+import "./atlas-surfaces.css";
 
 export const metadata: Metadata = {
   title: "Finance Atlas",

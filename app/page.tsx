@@ -6,15 +6,16 @@ import {
   kinds, money, monthLabel, monthShift, reportPeriod, row, rows, statementAmounts, today, validDate,
   type Account, type EntryKind, type Ledger
 } from "../lib/ledger";
-import { decryptVault, deriveKey, installVault, preference, readVault, saveSnapshot, saveVault, type Envelope } from "../lib/vault";
+import { decryptVault, deriveKey, forgetSession, rememberSession, resumeSession, installVault, preference, readVault, saveSnapshot, saveVault, type Envelope } from "../lib/vault";
 import { cloudConfigured, connectCloud, disconnectCloud } from "../lib/cloud";
 import { fetchSnapshot, readHead, type CloudHead } from "../lib/cloud-sync";
 import { AttentionPanel } from "./attention";
+import {personalReminders, snoozedAttention} from "../lib/attention";
+import {collectionTag} from "../lib/finance-answers";
 import { Icon } from "./icons";
 import { Overview } from "./overview";
-import { BackgroundArt } from "./visuals";
-import {orderedViews, type View} from "../lib/navigation";
-import {PeriodPicker, Sidebar} from "./shell";
+import {orderedViews, views, viewIds, type View} from "../lib/navigation";
+import {CommandMenu, MobileDock, PeriodPicker, SectionNav, Sidebar} from "./shell";
 import { enforceHistory, matchRecordedBills, obligations, reconcileBalance, removeUnusedAccount, saveTransaction, settingsV6, validateFinance } from "../lib/finance";
 import { base64, download as downloadFile, migrateEmiBackup, readLegacyArchive } from "../lib/files";
 import {desktopInvoke, isDesktop} from "../lib/desktop";
@@ -26,7 +27,18 @@ import { useDailyBackup } from "./backup";
 import { LedgerHistory } from "./transactions";
 import { AlertReview } from "./alert-review";
 import type { AlertSuggestion } from "../lib/alert-parser";
+import {isAndroid} from "../lib/android";
+import {matchingMessageAccount, recordedMessageFingerprints, recordMessage, type MessageDraft} from "../lib/message-import";
 import {Assistant, AssistantSettings} from "./assistant";
+import {UiProvider} from "./ui-provider";
+import {Welcome} from "./welcome";
+import {SettingsLayout, type SettingsGroup} from "./settings";
+import {PageBrief} from "./page-brief";
+import {WorkspaceAtmosphere} from "./workspace-atmosphere";
+import {AnimatePresence, useReducedMotion} from "motion/react";
+import {SaveStatus} from "./save-status";
+import {DynamicIsland} from "./dynamic-island";
+import {AccountCard, institutionOptions, networkOptions} from "./accounts";
 import {AutomationSettings, DocumentReviewCount, DocumentsView} from "./documents";
 import {InvestmentsView, PolicyResearch, TaxView, VehiclesView} from "./assets";
 
@@ -44,16 +56,19 @@ function Section({ title, children, action, hidden = false }: { title: string; c
   return <section className="panel" hidden={hidden}><div className="panel-head"><h2>{title}</h2>{action}</div>{children}</section>;
 }
 
-function AccountForm({ save, asOf }: { save: (command: (ledger: Ledger) => Ledger) => Promise<boolean>; asOf: string }) {
+function AccountForm({save, asOf, close, busy, error}: Pick<FeatureProps, "save" | "asOf" | "busy" | "error"> & {close: () => void}) {
   const [type, setType] = useState<Account["type"]>("bank");
-  return <form className="entry-form" onSubmit={async (event: FormEvent<HTMLFormElement>) => {
+  return <form className="atlas-account-form" onSubmit={async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
     const ok = await save(ledger => {
       const account: Account = {
         id: crypto.randomUUID(), name: String(data.get("name")).trim(), type, openingDate: String(data.get("date")),
-        opening: amountFromInput(String(data.get("opening"))),
+        opening: amountFromInput(value(data, "opening") || "0"),
+        institution: type === "cash" ? "" : value(data, "institution"),
+        network: type === "credit" ? value(data, "network") : "",
+        messageEnding: type === "cash" ? "" : value(data, "messageEnding"),
         statementDay: type === "credit" ? Number(data.get("statementDay")) : 15,
         dueDay: type === "credit" ? Number(data.get("dueDay")) : 5,
         dueOffset: type === "credit" ? Number(data.get("dueOffset")) : 1,
@@ -64,86 +79,128 @@ function AccountForm({ save, asOf }: { save: (command: (ledger: Ledger) => Ledge
       if (account.openingDate > asOf) throw new Error("Choose an opening date no later than today.");
       return addAccount(ledger, account);
     });
-    if (ok) form.reset();
+    if (ok) close();
   }}>
     <label>Account name<input name="name" required maxLength={100} /></label>
-    <label>Type<select value={type} onChange={event => setType(event.target.value as Account["type"])}>
+    <label>Type<select name="accountType" value={type} onChange={event => setType(event.target.value as Account["type"])}>
       <option value="bank">Bank</option><option value="cash">Cash</option><option value="credit">Credit card</option>
     </select></label>
-    <label>Opening date<input name="date" type="date" required max={asOf} defaultValue={asOf} /></label>
-    <label>Opening amount ₹<input name="opening" inputMode="decimal" required defaultValue="0" /></label>
+    <details className="atlas-entry-options"><summary>Opening balance and institution</summary><div className="atlas-account-details">
+      <label>Opening amount ₹<input name="opening" inputMode="decimal" defaultValue="0" /></label>
+      <label>Opening date<input name="date" type="date" required max={asOf} defaultValue={asOf} /></label>
+      {type !== "cash" && <Select name="institution" label="Bank or issuer" options={institutionOptions} required={false} placeholder="Detect from account name" />}
+      {type !== "cash" && <label>Last four digits for message matching<input name="messageEnding" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} /></label>}
+      {type === "credit" && <Select name="network" label="Card network" options={networkOptions} required={false} placeholder="Detect from card name" />}
+    </div></details>
     {type === "credit" && <>
       <label>Credit limit ₹<input name="limit" type="number" min="0" step="0.01" required /></label>
       <label>Statement day<input name="statementDay" type="number" min="1" max="31" required /></label>
       <label>Payment due day<input name="dueDay" type="number" min="1" max="31" required /></label>
       <label>Due month<select name="dueOffset"><option value="1">Following month</option><option value="0">Statement month</option></select></label>
     </>}
-    <button className="primary" type="submit">Add account</button>
+    {error && <p className="error atlas-span" role="alert">{error}</p>}
+    <div className="dialog-actions atlas-span"><button type="button" disabled={busy} onClick={close}>Cancel</button>
+      <button className="primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Add account"}</button></div>
   </form>;
 }
 
-function TransactionForm({ ledger, save, asOf, close, busy, error, month }: FeatureProps & {close: () => void}) {
+function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImport }: FeatureProps & {close: () => void; onImport: () => void}) {
+  const [mode, setMode] = useState<"Manual" | "Paste alert" | "Record payment">("Manual");
   const [type, setType] = useState<EntryKind | "">("expense");
   const [templateId, setTemplateId] = useState("");
-  const [alert, setAlert] = useState<AlertSuggestion | null>(null);
+  const [alert, setAlert] = useState<AlertSuggestion | MessageDraft | null>(null);
+  const message = alert && "fingerprint" in alert ? alert : null;
   const [alertRevision, setAlertRevision] = useState(0);
   const [destination, setDestination] = useState(ledger.accounts.find(a => a.type === "credit")?.id || "");
+  const [sourceAccount, setSourceAccount] = useState("");
+  const [transferDestination, setTransferDestination] = useState("");
   const templates = rows(settingsV6(ledger).merchantTemplates);
   const template = templates.find(t => t.id === templateId);
   const accounts = ledger.accounts.filter(account => !["income", "transfer", "cardPayment"].includes(type) || account.type !== "credit");
+  const source = accounts.some(account => account.id === sourceAccount) ? sourceAccount : !message && accounts.length === 1 ? accounts[0].id : "";
+  const transferAccounts = accounts.filter(account => account.id !== source);
+  const receiving = transferAccounts.some(account => account.id === transferDestination) ? transferDestination :
+    source && transferAccounts.length === 1 ? transferAccounts[0].id : "";
   const categories = type === "income" ? ledger.categories.income : ledger.categories.expense;
   const statements = type === "cardPayment" ? rows(ledger.settings.cardStatements).filter(st => st.cardId === destination &&
     field(st, "statementDate") <= asOf && statementAmounts(ledger, st, asOf).due > 0) : [];
   const period = displayPeriod(ledger, month, asOf);
-  return <>
-    <UpcomingChooser ledger={ledger} save={save} asOf={asOf} monthEnd={period.end} busy={busy} error={error} />
-    <AlertReview useSuggestion={suggestion => {setTemplateId("");setType(suggestion.type);setAlert(suggestion);setAlertRevision(i => i + 1);}} />
-    {alert && <p className="editor-note">Verify every field before saving.{alert.accountHint && " The alert mentioned an account ending " + alert.accountHint + "."} Account, category and payment status require your review.</p>}
-    <label className="upcoming-chooser">Quick entry template<select value={templateId} onChange={event => {
+  return <div className="atlas-transaction-composer">
+    <div className="atlas-segments" aria-label="Transaction entry method">
+      {(["Manual", "Paste alert", "Record payment"] as const).map(label => <button key={label} type="button" aria-pressed={mode === label}
+        disabled={busy} onClick={() => setMode(label)}>{label === "Paste alert" && isAndroid() ? "Messages" : label}</button>)}
+    </div>
+    {mode === "Record payment" && <UpcomingChooser ledger={ledger} save={save} asOf={asOf} monthEnd={period.end} busy={busy} error={error} />}
+    {mode === "Paste alert" && <AlertReview recorded={recordedMessageFingerprints(ledger)} useSuggestion={suggestion => {
+      const draft = "fingerprint" in suggestion ? suggestion : null;
+      setTemplateId("");setSourceAccount(draft && !draft.needsTypeReview ? matchingMessageAccount(ledger.accounts, draft)?.id || "" : "");
+      setType(draft?.needsTypeReview ? "" : suggestion.type);setAlert(suggestion);setAlertRevision(i => i + 1);setMode("Manual");
+    }} />}
+    <div hidden={mode !== "Manual"}>
+    {alert && <p className="editor-note">Check the fields from your alert.{alert.accountHint && " Account ending " + alert.accountHint + "."}{message?.needsTypeReview && " Choose a type for the transfer or repayment."}{message?.dateFromInbox && " The suggested date is when the SMS arrived."}</p>}
+    {templates.length > 0 && <label className="upcoming-chooser">Quick entry template<select value={templateId} disabled={busy} onChange={event => {
       const selected = templates.find(t => t.id === event.target.value);setTemplateId(event.target.value);setAlert(null);
-      if (selected) setType(field(selected, "type") as EntryKind);
-    }}><option value="">No template</option>{templates.map(t => <option key={field(t, "id")} value={field(t, "id")}>{field(t, "name")}</option>)}</select></label>
-    <form key={templateId + type + alertRevision} className="entry-form" onSubmit={async event => {
+      if (selected) {setType(field(selected, "type") as EntryKind);setSourceAccount(field(selected, "accountId"));}
+    }}><option value="">No template</option>{templates.map(t => <option key={field(t, "id")} value={field(t, "id")}>{field(t, "name")}</option>)}</select></label>}
+    <form key={templateId + "-" + alertRevision} onSubmit={async event => {
       event.preventDefault();const data = new FormData(event.currentTarget);
       if (!type) return;
       const statement = statements.find(item => item.id === data.get("statement"));
-      if (await save(current => saveTransaction(current, {
+      if (await save(current => {
+        const record = () => saveTransaction(current, {
         id: crypto.randomUUID(), type, date: value(data, "date"), accountId: value(data, "account"),
         toId: type === "transfer" ? value(data, "destination") : type === "cardPayment" ? destination : "",
         category: ["transfer", "cardPayment"].includes(type) ? "" : value(data, "category"), amount: amount(data, "amount"),
         ...(statement ? {cardStatementId: statement.id} : {}), paymentMode: value(data, "mode"),
-        subscription: data.has("subscription"), subscriptionFrequency: value(data, "frequency"), note: value(data, "note"), confirmDuplicate: data.has("confirmDuplicate")
-      }, asOf))) close();
+        subscription: data.has("subscription"), subscriptionFrequency: value(data, "frequency"), note: value(data, "note"), confirmDuplicate: data.has("confirmDuplicate"),
+        person: value(data, "person"), collection: collectionTag(value(data, "collection"))
+        }, asOf);
+        return message ? recordMessage(current, message.fingerprint, record) : record();
+      })) close();
     }}>
+      <fieldset className="atlas-compose-fields" disabled={busy}>
+      <label className="atlas-compose-amount">Amount ₹<input name="amount" placeholder="0.00" inputMode="decimal" defaultValue={alert?.amount || Number(template?.amount) || ""} required /></label>
       <label>Type<select name="type" required value={type} onChange={event => setType(event.target.value as EntryKind | "")}>
         <option value="">Choose transaction type</option>
         {(Object.keys(kinds) as EntryKind[]).map(kind => <option key={kind} value={kind}>{kinds[kind]}</option>)}
       </select></label>
-      <label>Date<input name="date" type="date" required defaultValue={alert ? alert.date : asOf} /></label>
-      <label>Amount ₹<input name="amount" inputMode="decimal" defaultValue={alert?.amount || Number(template?.amount) || ""} required /></label>
-      <label>Account<select name="account" required defaultValue={field(template ?? {}, "accountId")}>
+      <label>{type === "transfer" || type === "cardPayment" ? "Pay from" : "Account"}<select name="account" required value={source} onChange={event => setSourceAccount(event.target.value)}>
         <option value="">Choose account</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
-      {type === "transfer" && <label>Transfer to<select name="destination" required><option value="">Choose destination</option>
-        {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>}
+      {type === "transfer" && <label>Transfer to<select name="destination" required value={receiving} onChange={event => setTransferDestination(event.target.value)}><option value="">Choose destination</option>
+        {transferAccounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>}
       {type === "cardPayment" && <><label>Credit card<select name="repaymentCard" required value={destination} onChange={event => setDestination(event.target.value)}>
+        <option value="">Choose credit card</option>
         {ledger.accounts.filter(a => a.type === "credit").map(card => <option key={card.id} value={card.id}>{card.name}</option>)}</select></label>
-        <label>Card statement paid<select name="statement" defaultValue=""><option value="">Prepayment / no statement link</option>
-          {statements.map(statement => <option key={field(statement, "id")} value={field(statement, "id")}>{formatDate(field(statement, "statementDate"))} ? {money(statementAmounts(ledger, statement, asOf).due)} due</option>)}
+        <label>Card statement paid<select key={destination} name="statement" defaultValue=""><option value="">Prepayment / no statement link</option>
+          {statements.map(statement => <option key={field(statement, "id")} value={field(statement, "id")}>{formatDate(field(statement, "statementDate"))} · {money(statementAmounts(ledger, statement, asOf).due)} due</option>)}
         </select></label></>}
       {type && type !== "transfer" && type !== "cardPayment" && <label>Category<select name="category" required defaultValue={field(template ?? {}, "category")}>
         {categories.map(category => <option key={category}>{category}</option>)}</select></label>}
-      <label>Payment mode<select name="mode"><option>Other</option><option>UPI</option><option>Bank transfer</option><option>Auto-debit</option><option>Cash</option><option>Credit card</option></select></label>
-      <label>Notes / event tags<input name="note" maxLength={1200} defaultValue={field(template ?? {}, "note")} /></label>
+      <label className="atlas-transaction-note">Notes <span>(optional)</span><input name="note" maxLength={1200} defaultValue={field(template ?? {}, "note")} placeholder="Merchant, detail or #tag" /></label>
+      <details className="atlas-entry-options"><summary>Person and collection</summary><div className="filter-row">
+        <label>Person<input name="person" maxLength={80} placeholder="Who was it for?" /></label>
+        <label>Collection<input name="collection" maxLength={60} placeholder="Trip, birthday, or other event" /></label>
+      </div></details>
+      <details className="atlas-entry-options" open={alert && !alert.date ? true : undefined}><summary>Date, payment details & recurring</summary><div className="filter-row">
+      <label>Date<input name="date" type="date" required defaultValue={alert ? alert.date : asOf}
+        onInvalid={event => {const details = event.currentTarget.closest("details");if (details) details.open = true;}} /></label>
+      <label>Payment mode<select name="mode" defaultValue={message?.paymentMode || "Other"}><option>Other</option><option>UPI</option><option>Bank transfer</option><option>Auto-debit</option><option>Cash</option><option>Credit card</option></select></label>
       <label className="checkbox"><input name="confirmDuplicate" type="checkbox" />Confirm this is a separate identical entry</label>
       {type === "expense" && <><label className="checkbox"><input name="subscription" type="checkbox" />This expense is a subscription</label>
         <label>Subscription repeat<select name="frequency"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option><option value="d28">Every 28 days</option></select></label></>}
-      <button className="primary" type="submit">Record transaction</button><button type="button" onClick={close}>Cancel</button>
-      <p className="editor-note">A future date schedules an entry. Balances change on its recorded date. Choose an upcoming payment above to link its bill or installment.</p>
+      </div></details>
+      {error && <p className="error atlas-span" role="alert">{error}</p>}
+      <div className="dialog-actions atlas-span"><button type="button" onClick={close}>Cancel</button>
+        <button className="primary" type="submit">{busy ? "Recording…" : "Record transaction"}</button></div>
+      </fieldset>
     </form>
-  </>;
+    </div>
+    <button type="button" className="atlas-import-shortcut" disabled={busy} onClick={onImport}><Icon name="file" /> Import bank or card statement <Icon name="right" /></button>
+  </div>;
 }
 
 export default function Page() {
+  const systemReducedMotion = useReducedMotion();
   const [desktop, setDesktop] = useState(false);
   useEffect(() => {setDesktop(isDesktop());}, []);
   const [existing, setExisting] = useState<Envelope | null | undefined>();
@@ -161,13 +218,15 @@ export default function Page() {
   }, [selectedTheme]);
   const [view, setView] = useState<View>("Overview");
   const [navDrawer, setNavDrawer] = useState(false);
-  const [settingsSection, setSettingsSection] = useState("Appearance & navigation");
+  const navOpener = useRef<HTMLButtonElement | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsGroup>("Appearance & navigation");
   const [cloudMount, setCloudMount] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!navDrawer) return;
-    const close = (event: KeyboardEvent) => {if (event.key === "Escape") setNavDrawer(false);};
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
+    const desktopLayout = window.matchMedia("(min-width: 901px)");
+    const close = () => {if (desktopLayout.matches) setNavDrawer(false);};
+    desktopLayout.addEventListener("change", close);
+    return () => desktopLayout.removeEventListener("change", close);
   }, [navDrawer]);
   const [month, setMonth] = useState("");
   const [clockDay, setClockDay] = useState(today);
@@ -185,6 +244,9 @@ export default function Page() {
   }, []);
   const [busy, setBusy] = useState(false);
   const [entryOpen, setEntryOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
   const [focusedCard, setFocusedCard] = useState("");
   const navigation = useRef<Route>({view: "Overview", accountId: "", scroll: 0});
   const previousRoutes = useRef<Route[]>([]);
@@ -199,6 +261,21 @@ export default function Page() {
   const backups = useDailyBackup(session?.envelope);
   const idleMinutes = session ? Number(settingsV6(session.ledger).idleLockMinutes) : 0;
   const unlocked = !!session;
+  useEffect(() => {
+    const restoreRoute = () => {
+      const url = new URL(window.location.hash.slice(1) || "/overview", window.location.origin);
+      const destination = views.find(item => "/" + viewIds[item] === url.pathname) ?? "Overview";
+      const accountId = url.searchParams.get("account") ?? "";
+      navigation.current = {view: destination, accountId, scroll: 0};
+      setView(destination);setFocusedCard(accountId);setEntryOpen(false);setAccountOpen(false);setBriefOpen(false);setCommandOpen(false);setNavDrawer(false);
+      setError("");setNotice("");
+      setBackDepth(Number(window.history.state?.atlasDepth) || 0);
+      requestAnimationFrame(() => workspaceScroll().scrollTo({top: 0}));
+    };
+    restoreRoute();
+    window.addEventListener("popstate", restoreRoute);
+    return () => window.removeEventListener("popstate", restoreRoute);
+  }, []);
   useEffect(() => {
     if (!unlocked || ![5, 15, 30, 60].includes(idleMinutes)) return;
     let lastActivity = Date.now(), active = true;
@@ -240,10 +317,13 @@ export default function Page() {
       const day = today(), last = await preference<string>("last-reminder-day");
       if (!live || last === day) return;
       const period = displayPeriod(session.ledger, currentMonth(session.ledger, day), day);
-      const dues = obligations(session.ledger, period.start, day, day).filter(item => item.impact === "out");
-      if (!dues.length) return;
+      const snoozed = snoozedAttention(session.ledger, day);
+      const hasDue = settingsV6(session.ledger).reminders !== false && obligations(session.ledger, period.start, day, day)
+        .some(item => item.impact === "out" && !snoozed.has("due:" + item.id));
+      const hasPersonal = personalReminders(session.ledger).some(item => item.date <= day && !snoozed.has(item.id));
+      if (!hasDue && !hasPersonal) return;
       if (live) {
-        new Notification("Finance Atlas payment reminder", {body: dues.length + " payment(s) are due or unrecorded. Open your workspace to review.", tag: "finance-atlas-dues"});
+        new Notification("Finance Atlas reminder", {body: "Open Atlas Brief to review your due payments and reminders.", tag: "finance-atlas-dues"});
         await preference("last-reminder-day", day);
       }
     };
@@ -254,10 +334,17 @@ export default function Page() {
   useEffect(() => {
     if (!session) return;
     const shortcut = (event: KeyboardEvent) => {
-      if (busyRef.current || event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]") ||
+      if (busyRef.current || document.querySelector("dialog[open], [role=dialog]:not([hidden])")) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();setCommandOpen(true);return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey ||
           (event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable=true]"))) return;
       if (event.key.toLowerCase() === "n") {
-        event.preventDefault();navigate("Transactions");setEntryOpen(true);
+        if (row(session.ledger.settings.appearance).private === true) return;
+        event.preventDefault();
+        if (session.ledger.accounts.length) setEntryOpen(true);
+        else {navigate("Accounts");setAccountOpen(true);}
       }
       if (/^[0-9]$/.test(event.key)) {
         const target = orderedViews(session.ledger)[event.key === "0" ? 9 : Number(event.key) - 1];
@@ -273,7 +360,24 @@ export default function Page() {
 
   useEffect(() => {
     let live = true;
-    readVault().then(value => { if (live) setExisting(value); }).catch(() => {
+    readVault().then(async value => {
+      if (!live) return;
+      setExisting(value);
+      if (value) {
+        const key = await resumeSession(value);
+        if (key) {
+          const ledger = validateFinance(await decryptVault(value, key), today());
+          if (!live) return;
+          const restored = {ledger, key, envelope: value};
+          sessionGeneration.current++;
+          activeSession.current = restored;
+          setSession(restored);
+          setMonth(currentMonth(ledger, today()));
+        }
+      }
+      if (live) setExisting(value);
+    }).catch(() => {
+      void forgetSession().catch(() => {});
       if (live) setError("This browser could not open its encrypted workspace storage.");
     });
     return () => { live = false; };
@@ -331,6 +435,7 @@ export default function Page() {
       setClockDay(today());
       setMonth(currentMonth(ledger, today()));
       const unlocked = {ledger, key, envelope};
+      await rememberSession(passphrase, salt, Number(settingsV6(ledger).idleLockMinutes)).catch(() => {});
       sessionGeneration.current++;
       activeSession.current = unlocked;
       setSession(unlocked);
@@ -400,7 +505,7 @@ export default function Page() {
       sessionGeneration.current++;importRequest.current++;
       const updated = {ledger, key, envelope: remote};
       activeSession.current = updated;
-      setSession(updated);setExisting(remote);setMonth(currentMonth(ledger, today()));setPreview(null);setEntryOpen(false);setAccountEdit(null);
+      setSession(updated);setExisting(remote);setMonth(currentMonth(ledger, today()));setPreview(null);setEntryOpen(false);setAccountOpen(false);setAccountEdit(null);
     } finally {busyRef.current = false;setBusy(false);}
   }
 
@@ -422,31 +527,52 @@ export default function Page() {
     setNavDrawer(false);
     const current = navigation.current;
     if (current.view !== destination || current.accountId !== accountId) {
-      previousRoutes.current.push({...current, scroll: window.scrollY});
+      previousRoutes.current.push({...current, scroll: workspaceScroll().scrollTop});
       if (previousRoutes.current.length > 60) previousRoutes.current.shift();
       setBackDepth(previousRoutes.current.length);
+      const depth = (Number(window.history.state?.atlasDepth) || 0) + 1;
+      window.history.pushState({atlasDepth: depth}, "", "#/" + viewIds[destination] + (accountId ? "?account=" + encodeURIComponent(accountId) : ""));
+      setBackDepth(depth);
     }
     navigation.current = {view: destination, accountId, scroll: 0};
     setView(destination);
     setFocusedCard(accountId);
+    if (destination === "Data & settings" && accountId === "AI & providers") setSettingsSection("AI & providers");
     setEntryOpen(false);
+    setAccountOpen(false);
+    setBriefOpen(false);
+    if (destination !== "Transactions") setSearch("");
     setError("");
     setNotice("");
-    window.scrollTo({top: 0});
+    workspaceScroll().scrollTo({top: 0});
+    if (navDrawer) requestAnimationFrame(() => document.querySelector<HTMLElement>("#workspace-heading")?.focus());
+  }
+
+  function workspaceScroll() {
+    const content = document.querySelector<HTMLElement>(".workspace > .content");
+    return content && getComputedStyle(content).overflowY === "auto" ? content : document.documentElement;
+  }
+
+  function closeNavigation() {
+    setNavDrawer(false);
+    requestAnimationFrame(() => navOpener.current?.focus());
   }
 
   function goBack() {
     if (entryOpen) {setEntryOpen(false);return;}
+    if (backDepth > 0) {window.history.back();return;}
     const previous = previousRoutes.current.pop() ?? {view: "Overview" as View, accountId: "", scroll: 0};
     navigation.current = previous;
     setBackDepth(previousRoutes.current.length);
     setView(previous.view);
     setFocusedCard(previous.accountId);
     setError("");setNotice("");
-    requestAnimationFrame(() => window.scrollTo({top: previous.scroll}));
+    requestAnimationFrame(() => workspaceScroll().scrollTo({top: previous.scroll}));
   }
 
   function lock() {
+    void forgetSession().catch(() => {});
+    window.history.replaceState({atlas: true}, "", "#/overview");
     setNavDrawer(false);
     navigation.current = {view: "Overview", accountId: "", scroll: 0};
     previousRoutes.current = [];
@@ -461,6 +587,7 @@ export default function Page() {
     setError("");
     setView("Overview");
     setEntryOpen(false);
+    setAccountOpen(false);setCommandOpen(false);setBriefOpen(false);
     setAccountEdit(null);
     readVault().then(setExisting).catch(() => setError("Could not refresh the local vault."));
   }
@@ -484,30 +611,9 @@ export default function Page() {
     downloadFile("Finance_Atlas_Backup_" + today() + ".json", JSON.stringify({app: ledger.app, exportedAt: new Date().toISOString(), state: ledger}));
   }
 
-  if (!session) return <main className="login">
-    <section className="login-story"><div className="brand"><span>◈</span> Finance Atlas</div>
-      <div><h1>A clearer view of your money.</h1>
-      <p>See what’s due, where you spend, and how your savings are progressing.</p>
-      <svg className="atlas-login-visual" viewBox="0 0 320 100" aria-hidden="true"><path d="M4 88H316M4 58H316M4 28H316" stroke="currentColor" strokeOpacity=".16" />
-        <path d="M4 83C28 83 40 63 63 64S102 75 125 51S162 65 186 38S222 48 241 27S274 43 313 7" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" /></svg></div>
-      <p className="login-foot">Encrypted storage on this device</p>
-    </section>
-    <section className="login-form"><p className="eyebrow">FINANCE ATLAS {desktop ? "DESKTOP" : "WEB PILOT"}</p><h2>{existing ? "Unlock your workspace" : welcomeHead ? "Unlock your cloud workspace" : welcomeConnected ? "Create your workspace" : "Create a local workspace"}</h2>
-      <p className="muted">Use your vault passphrase on this device. Keep a separate backup and a copy of your passphrase.</p>
-      {cloudConfigured && existing === null && (welcomeConnected
-        ? <button type="button" disabled={busy} onClick={() => {
-          void disconnectCloud().then(() => {setWelcomeHead(null);setWelcomeConnected(false);setError("");}).catch(problem => setError(describe(problem)));
-        }}>Disconnect Google</button>
-        : <button type="button" disabled={busy} onClick={() => void connectWelcome()}>Continue with Google</button>)}
-      {existing === undefined ? <p role="status">{error || "Checking local storage…"}</p> : <form onSubmit={unlock}>
-        <label>Passphrase<input name="passphrase" type="password" required minLength={existing || welcomeHead ? 1 : 12}
-          maxLength={128} autoComplete={existing || welcomeHead ? "current-password" : "new-password"} /></label>
-        {!existing && !welcomeHead && <label>Confirm passphrase<input name="confirm" type="password" required minLength={12} maxLength={128} autoComplete="new-password" /></label>}
-        {error && <p className="error" role="alert">{error}</p>}
-        <button className="primary" disabled={busy}>{busy ? "Working…" : existing || welcomeHead ? "Unlock workspace" : "Create workspace"}</button>
-      </form>}
-    </section>
-  </main>;
+  if (!session) return <Welcome checking={existing === undefined} existing={Boolean(existing)}
+    remoteVault={Boolean(welcomeHead)} connected={welcomeConnected} cloudAvailable={cloudConfigured}
+    desktop={desktop} busy={busy} error={error} connect={() => void connectWelcome()} submit={unlock} />;
 
   const { ledger } = session;
   const asOf = clockDay;
@@ -517,56 +623,74 @@ export default function Page() {
   const placement = field(customization, "navPlacement") || "left";
   const hasSidebar = ["left", "right", "compact"].includes(placement);
   const collapsed = hasSidebar && (customization.sidebarCollapsed === true || placement === "compact" && customization.sidebarCollapsed !== false);
-  const reduceMotion = row(ledger.settings.appearance).reduceMotion === true;
+  const reduceMotion = row(ledger.settings.appearance).reduceMotion === true || systemReducedMotion === true;
   const privacy = row(ledger.settings.appearance).private === true;
   const deviceProps = {vaultKey:session.key, scope:base64(session.envelope.salt)};
+  const availableViews = orderedViews(ledger);
   const openDocuments = () => navigate("Documents");
-  return <div className="workspace" data-nav={placement === "compact" ? "left" : placement} data-collapsed={collapsed} data-motion={reduceMotion ? "reduced" : "full"} data-theme={row(ledger.settings.appearance).theme === "dark" ? "dark" : "light"} data-private={row(ledger.settings.appearance).private === true}>
-    <BackgroundArt />
-    <Sidebar ledger={ledger} view={view} collapsed={collapsed} hasSidebar={hasSidebar} busy={busy} drawer={navDrawer}
-      navigate={navigate} close={() => setNavDrawer(false)} lock={lock} toggle={() => void save(s => ({...s,
+  const openImport = () => navigate("Reconciliation");
+  const openBrief = () => {setNavDrawer(false);setError("");setBriefOpen(true);};
+  const quickEntry = () => {
+    setError("");
+    if (ledger.accounts.length) setEntryOpen(true);
+    else {navigate("Accounts");setAccountOpen(true);}
+  };
+  const showPeriod = !["Data & settings", "Documents", "Accounts", "Assistant"].includes(view);
+  return <UiProvider><div className="workspace" data-view={viewIds[view]} data-nav={placement === "compact" ? "left" : placement} data-collapsed={collapsed} data-motion={reduceMotion ? "reduced" : "full"} data-theme={row(ledger.settings.appearance).theme === "dark" ? "dark" : "light"} data-private={row(ledger.settings.appearance).private === true}>
+    <WorkspaceAtmosphere reduced={reduceMotion} />
+    <Sidebar available={availableViews} view={view} collapsed={collapsed} hasSidebar={hasSidebar} busy={busy} drawer={navDrawer} privacy={privacy}
+      navigate={navigate} close={closeNavigation} lock={lock} brief={openBrief} toggle={() => void save(s => ({...s,
         settings: {...s.settings, uiCustomization: {...row(s.settings.uiCustomization), sidebarCollapsed: !collapsed}}}))} />
-    <main className="content">
+    <main className="content" inert={navDrawer}>
+      <a className="skip-link" href="#workspace-heading">Skip to main content</a>
       <header className="topbar">
-        <div className="topbar-leading">{hasSidebar && <button className="icon-button atlas-nav-trigger" aria-label="Open navigation" aria-expanded={navDrawer} onClick={() => setNavDrawer(!navDrawer)}><Icon name="menu" /></button>}
+        <div className="topbar-leading">
         <button className="back-button" aria-label="Go back" title="Back to the previous section" disabled={!entryOpen && backDepth === 0 && view === "Overview"} onClick={goBack}><Icon name="left" /><span>Back</span></button>
-        <label className="search"><span className="sr-only">Search transactions</span><Icon name="search" /><input type="search" value={search} placeholder="Search"
-          onChange={event => {setSearch(event.target.value); if (view !== "Transactions") navigate("Transactions");}} /></label></div>
-        <div className="topbar-actions"><PeriodPicker key={view}>
+        <button type="button" className="atlas-search-trigger" aria-label="Search workspace" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog" onClick={() => setCommandOpen(true)}>
+          <Icon name="search" /><span>{view === "Transactions" && search ? search : "Search workspace"}</span><kbd>{typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
+        </button></div>
+        <div className="topbar-actions">{showPeriod && <PeriodPicker key={view} label={monthLabel(month)}>
         <span className="eyebrow">REPORTING PERIOD</span><div className="period-control"><button aria-label="Previous period" onClick={() => setMonth(monthShift(month, -1))}>‹</button>
           <strong>{monthLabel(month)}</strong><button aria-label="Next period" onClick={() => setMonth(monthShift(month, 1))}>›</button>
-          </div><button className="quiet" onClick={() => setMonth(currentMonth(ledger, asOf))}>Current period</button></PeriodPicker>
-        <button className="icon-button" aria-label="View card statements and payment dues" onClick={() => navigate("Card statements")}><Icon name="bell" /></button>
+          </div><button className="quiet" onClick={() => setMonth(currentMonth(ledger, asOf))}>Current period</button></PeriodPicker>}
+        {!privacy && <button className="icon-button atlas-bell" aria-label="Reminders and suggestions" aria-haspopup="dialog" onClick={openBrief}><Icon name="bell" /></button>}
         <button className="icon-button" aria-label={row(ledger.settings.appearance).private ? "Show amounts" : "Hide amounts"} aria-pressed={row(ledger.settings.appearance).private === true}
-          disabled={busy} onClick={() => void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), private: !row(s.settings.appearance).private}}}))}><Icon name="eye" /></button>
-        <button className="icon-button" aria-label="Settings" title="Settings" aria-current={view === "Data & settings" ? "page" : undefined} onClick={() => navigate("Data & settings")}><Icon name="settings" /></button></div>
+          disabled={busy} onClick={() => {setSearch("");void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), private: !row(s.settings.appearance).private}}}));}}><Icon name="eye" /></button>
+        <button className="icon-button" aria-label="Settings" title="Settings" aria-current={view === "Data & settings" ? "page" : undefined} onClick={() => navigate("Data & settings")}><Icon name="settings" /></button>
+        </div>
       </header>
-      <div className="page-title atlas-content-enter" key={view}><div><h1>{view === "Overview" ? "Dashboard" : view === "Data & settings" ? "Settings" : view}</h1>
-        <p className="muted">{period.basis} · {formatDate(period.start)} to {formatDate(period.end)}</p></div>
-        {!["Data & settings", "Assistant", "Documents", "Tax", "Vehicles", "Investments"].includes(view) && <button className="primary" disabled={busy} onClick={() => {navigate(ledger.accounts.length ? "Transactions" : "Accounts");setEntryOpen(Boolean(ledger.accounts.length));}}>
-          {ledger.accounts.length ? "+ New transaction" : "Set up an account"}
-        </button>}</div>
-      {error && <p className="error" role="alert">{error}</p>}
-      {notice && <p className="notice" role="status">{notice}</p>}
-      <div hidden={view !== "Overview"}><Overview ledger={ledger} month={month} asOf={asOf} navigate={navigate} selectMonth={setMonth} attention={<>
-        <AttentionPanel {...featureProps} visible={view === "Overview"} privacy={privacy} cloudMount={cloudMount}
-          envelope={session.envelope} navigate={navigate} restore={restoreCloud} reissue={reissueCloudRevision} />
-        {view === "Overview" && <DocumentReviewCount {...deviceProps} onOpen={openDocuments} />}
-      </>} /></div>
+      <div className={view === "Assistant" ? "sr-only" : "page-title atlas-content-enter"} key={view}><div><h1 id="workspace-heading" tabIndex={-1}>{view === "Overview" ? "Dashboard" : view === "Data & settings" ? "Settings" : view}</h1>
+        {showPeriod && <p className="muted">{period.basis} · {formatDate(period.start)} to {formatDate(period.end)}</p>}</div>
+        {!privacy && !["Data & settings", "Assistant"].includes(view) && <div className="atlas-page-actions">
+          {view === "Overview" && <button type="button" className="atlas-hero-import" onClick={openImport}><Icon name="file" /> Import statement</button>}
+          {view !== "Accounts" && <button className="primary atlas-quick-add" disabled={busy} onClick={quickEntry}>
+            {ledger.accounts.length ? "+ New transaction" : "Set up an account"}</button>}
+          {view === "Accounts" && <button className="primary atlas-quick-add" disabled={busy} onClick={() => {setError("");setAccountOpen(true);}}>+ Add account</button>}
+        </div>}</div>
+      {!privacy && <SectionNav ledger={ledger} view={view} navigate={navigate} />}
+      {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} />}
+      {error && !entryOpen && !accountOpen && !briefOpen && <p className="error" role="alert">{privacy ? "The action could not be completed. Show amounts to see details." : error}</p>}
+      <AnimatePresence>{notice && !privacy && <DynamicIsland key={notice} reduced={reduceMotion}>
+        <SaveStatus message={notice} reduced={reduceMotion} /></DynamicIsland>}</AnimatePresence>
+      <div className="atlas-dashboard-wrap" hidden={view !== "Overview"}><Overview ledger={ledger} month={month} asOf={asOf} privacy={privacy} navigate={navigate} onImport={openImport}
+        documentReview={view === "Overview" && !privacy && <DocumentReviewCount {...deviceProps} onOpen={openDocuments} />} attention={
+        <AttentionPanel {...featureProps} visible={view === "Overview"} open={briefOpen} onOpen={openBrief} onClose={() => setBriefOpen(false)}
+          privacy={privacy} cloudMount={cloudMount}
+          envelope={session.envelope} vaultKey={session.key} navigate={navigate} restore={restoreCloud} reissue={reissueCloudRevision} />
+      } /></div>
+      {privacy ? view !== "Overview" && view !== "Assistant" && <section className="panel">
+        <h2>Workspace details are hidden</h2><p>Use Show amounts in the toolbar to view details, or lock the workspace to end the session.</p>
+      </section> : <>
       {view === "Transactions" && <div className="stack">
-        {entryOpen && <Section title="New transaction"><fieldset disabled={busy}><TransactionForm {...featureProps} close={() => setEntryOpen(false)} /></fieldset></Section>}
-        <LedgerHistory {...featureProps} search={search} openReceipts={() => navigate("Receipts")} />
+        <LedgerHistory key={search} {...featureProps} search={search} clearSearch={() => setSearch("")} openReceipts={() => navigate("Receipts")} />
       </div>}
       {view === "Accounts" && <div className="stack">
-        <Section title="Recorded balances"><p className="muted">As of {formatDate(asOf)}</p><div className="account-grid">{ledger.accounts.map(account => <article className="account" key={account.id}>
-          <small>{account.type === "credit" ? "Credit card" : account.type === "cash" ? "Cash" : "Bank account"}</small><h3>{account.name}</h3>
-          <strong>{money(balance(ledger, account, asOf))}</strong>
-          <div className="button-row section-gap"><button onClick={() => setAccountEdit(account)}>Edit / confirm balance</button>
-            {account.type === "credit" && <button onClick={() => navigate("Card statements", account.id)}>Statements</button>}</div></article>)}</div>
-          {!ledger.accounts.length && <p className="muted">Add an account below or import an existing backup.</p>}</Section>
-        <Section title="Add an account"><fieldset disabled={busy}><AccountForm save={save} asOf={asOf} /></fieldset></Section>
+        <Section title="Banks, cash & cards"><p className="muted">Balances recorded as of {formatDate(asOf)}</p><div className="account-grid">{ledger.accounts.map(account =>
+          <AccountCard key={account.id} account={account} ledger={ledger} asOf={asOf} amount={balance(ledger, account, asOf)}
+            edit={() => setAccountEdit(account)} statements={() => navigate("Card statements", account.id)} />)}</div>
+          {!ledger.accounts.length && <p className="muted">Add your first bank, cash or credit account to track its balance.</p>}</Section>
       </div>}
-      {view === "Card statements" && <StatementsView key={focusedCard} {...featureProps} focusedCard={focusedCard} />}
+      {view === "Card statements" && <StatementsView key={focusedCard} {...featureProps} focusedCard={focusedCard} onImport={account => navigate("Reconciliation", account)} />}
       {view === "Daily hub" && <DailyView {...featureProps} />}
       {view === "Bills & policies" && <div className="stack"><BillsView {...featureProps} /><PolicyResearch {...deviceProps} /></div>}
       {view === "EMIs & recoveries" && <EmiView {...featureProps} />}
@@ -577,7 +701,7 @@ export default function Page() {
       {view === "12-month plan" && <ForecastView {...featureProps} />}
       {view === "Insights" && <InsightsView {...featureProps} />}
       {view === "Debt & credit" && <DebtView {...featureProps} />}
-      {view === "Reconciliation" && <div className="stack"><DocumentsView {...featureProps} {...deviceProps} /><ReconcileView {...featureProps} {...deviceProps} /></div>}
+      {view === "Reconciliation" && <ReconcileView key={focusedCard} {...featureProps} {...deviceProps} initialAccount={focusedCard} />}
       {view === "Cashback" && <RewardsView {...featureProps} />}
       {view === "Receipts" && <ReceiptsView {...featureProps} />}
       {view === "Monthly report" && <ReportView {...featureProps} />}
@@ -585,38 +709,39 @@ export default function Page() {
       {view === "Tax" && <TaxView {...featureProps} {...deviceProps} openDocuments={openDocuments} />}
       {view === "Investments" && <InvestmentsView {...featureProps} openDocuments={openDocuments} />}
       {view === "Vehicles" && <VehiclesView {...featureProps} />}
-      {view === "Data & settings" && <div className="stack"><div className="settings-sections" role="group" aria-label="Settings sections">
-        {(["Appearance & navigation","Finance & automation","AI & providers","Data, backup & security"] as const).map((name,index) =>
-          <button key={name} aria-pressed={settingsSection === name} onClick={() => setSettingsSection(name)}>
-            <Icon name={index === 0 ? "dashboard" : index === 1 ? "wallet" : index === 2 ? "chat" : "shield"} />{name}</button>)}
-      </div>
+      {view === "Data & settings" && <SettingsLayout selected={settingsSection} onSelect={section => {setSettingsSection(section);setNotice("");}}>
       {settingsSection === "AI & providers" && <AssistantSettings {...featureProps} cloudControls={<div ref={setCloudMount} />} />}
-      {settingsSection === "Finance & automation" && <AutomationSettings {...featureProps} />}
-      {settingsSection === "Data, backup & security" && <Section title="Local workspace">
-        <p className="muted">Import a Finance Atlas version 1 JSON ledger to create a local working copy.</p>
-        <label className="upload">Preview JSON backup<input type="file" accept=".json,.zip,application/json,application/zip" disabled={busy}
-          onChange={event => {const file = event.target.files?.[0]; if (file) void readImport(file); event.target.value = "";}} /></label>
-        {preview && <div className="import-preview"><strong>Ready to import</strong><p>{preview.accounts.length} accounts · {preview.transactions.length} transactions · {preview.loans.length} loans</p>
+      {settingsSection === "Data, backup & security" && preview && <Section title="Review workspace restore"><div className="import-preview"><strong>Ready to import</strong><p>{preview.accounts.length} accounts · {preview.transactions.length} transactions · {preview.loans.length} loans</p>
           <p>This replaces this browser’s workspace. Download its backup first if it has records you need.</p>
           <div className="button-row"><button className="primary" disabled={busy} onClick={async () => {
             if (await save(() => preview, true)) {setMonth(currentMonth(preview, today()));setPreview(null);}
           }}>Replace local workspace</button><button disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div>
-        </div>}
-        <button onClick={() => download(ledger)}>Download JSON backup</button>
-        <p className="muted">Downloaded JSON is readable. Store it in a folder you control.</p>
-      </Section>}<SettingsExtras {...featureProps} section={settingsSection} envelope={session.envelope} backups={backups} previewRestore={restored => {
+      </div></Section>}
+      <SettingsExtras {...featureProps} section={settingsSection} envelope={session.envelope} vaultKey={session.key} backups={backups} previewRestore={restored => {
         if (activeSession.current?.key === session.key && renderGeneration === sessionGeneration.current) setPreview(validateFinance(restored, today()));
-      }} /></div>}
+      }} />
+      {settingsSection === "Transaction tools" && <AutomationSettings {...featureProps} />}
+      {settingsSection === "Data, backup & security" && <details className="panel atlas-legacy-settings"><summary>Legacy ledger import and export</summary>
+        <p className="muted">Move a Finance Atlas version 1 ledger into this vault, or export a readable JSON file.</p>
+        <label className="upload">Preview JSON backup<input type="file" name="localBackup" accept=".json,.zip,application/json,application/zip" disabled={busy}
+          onChange={event => {const file = event.target.files?.[0]; if (file) void readImport(file); event.target.value = "";}} /></label>
+        <button onClick={() => download(ledger)}>Download unencrypted JSON</button>
+      </details>}
+      </SettingsLayout>}
       {accountEdit && <Editor title={"Account & balance · " + accountEdit.name} {...featureProps} close={() => setAccountEdit(null)}
         onSave={data => save(s => {
           const old = s.accounts.find(a => a.id === accountEdit.id)!;
           const next = {...s, accounts: s.accounts.map(a => a.id === old.id ? {...a, name: value(data, "name"),
-            ...(old.type === "credit" ? {limit: amount(data, "limit"), statementDay: Number(value(data, "statementDay")), dueDay: Number(value(data, "dueDay")), dueOffset: Number(value(data, "dueOffset"))} : {})} : a)};
+            ...(old.type !== "cash" ? {institution: value(data, "institution")} : {}),
+            ...(old.type !== "cash" ? {messageEnding: value(data, "messageEnding")} : {}),
+            ...(old.type === "credit" ? {network: value(data, "network"), limit: amount(data, "limit"), statementDay: Number(value(data, "statementDay")), dueDay: Number(value(data, "dueDay")), dueOffset: Number(value(data, "dueOffset"))} : {})} : a)};
           return value(data, "current") ? reconcileBalance(next, old.id, amount(data, "current"), value(data, "date"), asOf) : next;
         })}><Input name="name" label="Account name" initial={accountEdit.name} maxLength={100} />
+        {accountEdit.type !== "cash" && <Select name="institution" label="Bank or issuer" initial={field(accountEdit, "institution")} options={institutionOptions} required={false} placeholder="Detect from account name" />}
+        {accountEdit.type !== "cash" && <label>Last four digits for message matching<input name="messageEnding" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} defaultValue={field(accountEdit, "messageEnding")} /></label>}
         <Input name="current" label="Confirmed current balance ₹" initial={balance(ledger, accountEdit, asOf) / 100} />
         <Input name="date" label="Current balance date" type="date" initial={asOf} max={asOf} />
-        {accountEdit.type === "credit" && <><Input name="limit" label="Credit limit ₹" initial={Number(accountEdit.limit) || 0} />
+        {accountEdit.type === "credit" && <><Select name="network" label="Card network" initial={field(accountEdit, "network")} options={networkOptions} required={false} placeholder="Detect from card name" /><Input name="limit" label="Credit limit ₹" initial={Number(accountEdit.limit) || 0} />
           <Input name="statementDay" label="Statement day" type="number" min={1} max={31} initial={Number(accountEdit.statementDay) || 15} />
           <Input name="dueDay" label="Due day" type="number" min={1} max={31} initial={Number(accountEdit.dueDay) || 5} />
           <Select name="dueOffset" label="Due month" initial={Number(accountEdit.dueOffset ?? 1)} options={[{id: "0", name: "Same month"}, {id: "1", name: "Following month"}]} /></>}
@@ -625,10 +750,28 @@ export default function Page() {
           if (await save(s => removeUnusedAccount(s, accountEdit.id), false, true)) setAccountEdit(null);
         }}>Remove unused account</button>
       </Editor>}
+      </>}
+      {!privacy && entryOpen && !accountOpen && <Editor title="New transaction" close={() => {setEntryOpen(false);setError("");}} busy={busy}
+        className="atlas-quick-dialog" initialFocus='[name="amount"]'>
+        <TransactionForm {...featureProps} close={() => {setEntryOpen(false);setError("");}} onImport={openImport} />
+      </Editor>}
+      {!privacy && accountOpen && <Editor title="Add an account" close={() => {setAccountOpen(false);setError("");}} busy={busy}
+        className="atlas-quick-dialog" initialFocus='[name="name"]'>
+        <AccountForm {...featureProps} close={() => {setAccountOpen(false);setError("");}} />
+      </Editor>}
+      {commandOpen && <CommandMenu ledger={ledger} privacy={privacy} query={view === "Transactions" ? search : ""} close={() => setCommandOpen(false)}
+        navigate={view => {setSearch("");navigate(view);}} search={query => {navigate("Transactions");setSearch(query);}}
+        add={quickEntry} brief={openBrief} />}
       <Assistant key={deviceProps.scope} {...featureProps} {...deviceProps} view={view} target={focusedCard}
         privacy={privacy} navigate={navigate} renderDocuments={onReference => view === "Documents" || view === "Reconciliation" ?
           <p>Open the full Assistant to reference an extracted document.</p> : <DocumentsView {...featureProps} {...deviceProps} onReference={onReference} />} />
     </main>
-  </div>;
+    <MobileDock available={availableViews} view={view} drawer={navDrawer} privacy={privacy} busy={busy} navigate={destination => {
+      navigate(destination);
+      requestAnimationFrame(() => document.getElementById("workspace-heading")?.focus({preventScroll: true}));
+    }}
+      action={privacy ? () => setCommandOpen(true) : quickEntry}
+      browse={trigger => {navOpener.current = trigger;setNavDrawer(true);}} />
+  </div></UiProvider>;
 }
 

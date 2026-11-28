@@ -1,6 +1,7 @@
 import { field, importLedger, minor, row, rows, validDate, type Entry, type Ledger, type Row } from "./ledger.ts";
 import {desktopDownload, isDesktop} from "./desktop.ts";
 import { matchRecordedBills, validateFinance } from "./finance.ts";
+import {downloadOnAndroid, isAndroid} from "./android.ts";
 
 export function csvEncode(table: unknown[][]) {
   return "\uFEFF" + table.map(line => line.map(value => {
@@ -10,7 +11,7 @@ export function csvEncode(table: unknown[][]) {
   }).join(",")).join("\r\n");
 }
 
-export function csvParse(text: string): string[][] {
+export function csvParse(text: string, delimiter: "," | ";" | "\t" = ","): string[][] {
   if (text.length > 3_000_000) throw new Error("Choose a statement CSV smaller than 3 MB.");
   const result: string[][] = [];
   let cell = "", line: string[] = [], quoted = false, closed = false;
@@ -24,7 +25,7 @@ export function csvParse(text: string): string[][] {
     } else if (c === '"') {
       if (cell || closed) throw new Error("Malformed CSV quotes.");
       quoted = true;
-    } else if (c === ",") {line.push(cell);cell = "";closed = false;}
+    } else if (c === delimiter) {line.push(cell);cell = "";closed = false;}
     else if (c === "\n" || c === "\r") {
       if (c === "\r" && text[i + 1] === "\n") i++;
       line.push(cell); if (line.some(c => c.trim())) result.push(line);
@@ -39,20 +40,29 @@ export function csvParse(text: string): string[][] {
   return result;
 }
 
+export function decodeStatementFile(bytes: ArrayBuffer) {
+  const [a, b] = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
+  if (a === 0xff && b === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (a === 0xfe && b === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  try { return new TextDecoder("utf-8", {fatal:true}).decode(bytes); }
+  catch { return new TextDecoder("windows-1252").decode(bytes); }
+}
+
 function bankDate(text: string, dateOrder: "day-first" | "month-first") {
   text = text.trim();
   const iso = /^(\d{4}-\d{2}-\d{2})(?:$|[ T])/.exec(text);
   if (iso && validDate(iso[1])) return iso[1];
-  const match = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4}|\d{2})(?:$|\s)/.exec(text);
+  const match = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?:$|\s)/.exec(text);
   if (match) {
     const year = match[3].length === 2 ? String(2000 + Number(match[3])) : match[3];
     const date = year + "-" + (dateOrder === "day-first" ? match[2] : match[1]).padStart(2, "0") + "-" + (dateOrder === "day-first" ? match[1] : match[2]).padStart(2, "0");
     if (validDate(date)) return date;
   }
-  const named = /^(\d{1,2})[\s\/-]+([A-Za-z]{3,9})[\s,\/-]+(\d{4})(?:$|\s)/.exec(text);
+  const named = /^(\d{1,2})[\s\/-]+([A-Za-z]{3,9})[\s,\/-]+(\d{4}|\d{2})(?:$|\s)/.exec(text);
   if (named) {
     const month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(named[2].slice(0, 3).toLowerCase()) + 1;
-    const date = named[3] + "-" + String(month).padStart(2, "0") + "-" + named[1].padStart(2, "0");
+    const year = named[3].length === 2 ? String(2000 + Number(named[3])) : named[3];
+    const date = year + "-" + String(month).padStart(2, "0") + "-" + named[1].padStart(2, "0");
     if (month && validDate(date)) return date;
   }
   throw new Error("Use YYYY-MM-DD, DD/MM/YYYY, DD/MM/YY or DD Mon YYYY dates.");
@@ -61,43 +71,125 @@ function numeric(text: string) {
   text = text.trim();
   if (!text || text === "-" || text === "—") return 0;
   const negative = /dr\.?$/i.test(text) || /^\(/.test(text);
-  const cleaned = text.replace(/(?:cr|dr)\.?$/i, "").replace(/[₹,\s()]/g, "");
+  const cleaned = text.replace(/(?:cr|dr)\.?$/i, "").replace(/^(?:inr|rs\.?)\s*/i, "").replace(/[₹,\s()]/g, "");
   if (!/^[+-]?(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(cleaned)) throw new Error("Review the statement's monetary amounts.");
   return negative ? -Math.abs(Number(cleaned)) : Number(cleaned);
 }
 const signature = (entry: Row) => [entry.date, entry.type, minor(entry.amount), entry.accountId, entry.toId ?? "", field(entry, "note").trim().toLowerCase()].join("|");
 export type Staged = {entry: Entry; match: string; possible: string; selected: boolean; statementAccountId: string; signed: number};
+const normalizeDescription = (value?: string) => (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 
 export function statementMovement(entry: Entry, accountId: string) {
   if (entry.accountId === accountId) return minor(entry.amount) * (entry.type === "income" || entry.type === "refund" ? 1 : -1);
   return entry.toId === accountId && (entry.type === "transfer" || entry.type === "cardPayment") ? minor(entry.amount) : 0;
 }
 export function statementMatches(ledger: Ledger, item: Staged) {
-  return ledger.transactions.filter(t => t.date === item.entry.date && statementMovement(t, item.statementAccountId) === item.signed);
+  return ledger.transactions.filter(t => withinPostingDay(t.date, item.entry.date) && statementMovement(t, item.statementAccountId) === item.signed)
+    .sort((a,b) => Number(b.date === item.entry.date) - Number(a.date === item.entry.date) || a.date.localeCompare(b.date));
 }
+const withinPostingDay = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 86_400_000;
 
-export function parseStatement(text: string, ledger: Ledger, accountId: string, asOf: string, dateOrder: "day-first" | "month-first" = "day-first"): Staged[] {
-  const account = ledger.accounts.find(a => a.id === accountId);
-  if (!account) throw new Error("Choose an account first.");
-  const table = csvParse(text), headers = table.shift()?.map(text => text.toLowerCase().replace(/[^a-z]/g, "")) ?? [];
+export const statementFields = {
+  date: ["transactiondate", "txndate", "date", "postingdate", "valuedate", "bookingdate"],
+  note: ["description", "narration", "particulars", "particular", "details", "note", "merchant", "remarks", "transactiondetails"],
+  debit: ["debit", "withdrawal", "withdrawalamt", "debitamount", "moneyout", "paidout"],
+  credit: ["credit", "deposit", "depositamt", "creditamount", "moneyin", "paidin"],
+  amount: ["transactionamount", "txnamount", "amount"],
+  direction: ["transactiontype", "type", "direction", "drcr", "crdr"]
+} as const;
+export type StatementColumns = Record<keyof typeof statementFields, number>;
+
+function mapStatementColumns(labels: string[]) {
+  const headers = labels.map(text => text.toLowerCase().replace(/[^a-z]/g, ""));
   const col = (...names: string[]) => {
     for (const name of names) {const exact = headers.indexOf(name);if (exact >= 0) return exact;}
     return headers.findIndex(h => !h.includes("balance") && names.some(name => h.startsWith(name) || h.endsWith(name)));
   };
-  const date = col("transactiondate", "txndate", "date", "valuedate", "postingdate"), note = col("description", "narration", "particulars", "particular", "details", "note", "merchant", "remarks");
-  const debit = col("debit", "withdrawal", "withdrawalamt", "debitamount"), credit = col("credit", "deposit", "depositamt", "creditamount");
-  const amount = col("transactionamount", "txnamount", "amount"), direction = col("transactiontype", "type", "direction", "drcr", "crdr");
+  const columns = Object.fromEntries(Object.entries(statementFields).map(([name, values]) => [name, col(...values)])) as StatementColumns;
+  if (columns.amount === columns.debit || columns.amount === columns.credit) columns.amount = -1;
+  return columns;
+}
+
+export function statementColumns(text: string) {
+  const lines = text.split(/\r?\n/, 28).join("\n");
+  const delimiters = ([",", ";", "\t"] as const).filter(delimiter => delimiter === "," || lines.includes(delimiter));
+  let fallback: {table:string[][]; labels:string[]; columns:StatementColumns; headerRow:number} | undefined;
+  let firstError: unknown;
+  for (const delimiter of delimiters) {
+    try {
+      const parsed = csvParse(text, delimiter);
+      const headerRow = parsed.slice(0, 25).findIndex(labels => {
+        if (labels.length < 2) return false;
+        const fields = mapStatementColumns(labels);
+        return fields.date >= 0 && [fields.amount, fields.debit, fields.credit].some(index => index >= 0);
+      });
+      if (headerRow >= 0) {
+        const labels = parsed[headerRow];
+        const table = parsed.slice(headerRow + 1);
+        while (table.length && /^(?:grand total|total(?:s| debit| credit)?|end of statement)$/i.test(table.at(-1)?.[0].trim() ?? "")) table.pop();
+        return {table, labels, columns: mapStatementColumns(labels), headerRow};
+      }
+      const labels = parsed[0] ?? [];
+      if (!fallback || labels.length > fallback.labels.length)
+        fallback = {table:parsed.slice(1), labels, columns:mapStatementColumns(labels), headerRow:0};
+    } catch (error) {firstError ??= error;}
+  }
+  if (fallback) return fallback;
+  throw firstError;
+}
+
+export function inferStatementDateOrder(table: string[][], index: number) {
+  if (index < 0) return undefined;
+  let dayFirst = false, monthFirst = false;
+  for (const line of table) {
+    const match = /^(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}(?:\s|$)/.exec(line[index]?.trim() ?? "");
+    if (!match) continue;
+    const a = Number(match[1]), b = Number(match[2]);
+    if (a > 12 && a <= 31 && b >= 1 && b <= 12) dayFirst = true;
+    if (b > 12 && b <= 31 && a >= 1 && a <= 12) monthFirst = true;
+  }
+  return dayFirst === monthFirst ? undefined : dayFirst ? "day-first" : "month-first";
+}
+
+type StatementOptions = {columns?: StatementColumns; debitPositive?: boolean};
+
+export function reviewStatement(text: string, ledger: Ledger, accountId: string, asOf: string,
+  dateOrder: "day-first" | "month-first" = "day-first", options?: StatementOptions) {
+  const account = ledger.accounts.find(a => a.id === accountId);
+  if (!account) throw new Error("Choose an account first.");
+  const {table, columns, labels, headerRow} = statementColumns(text);
+  const {date, note, debit, credit, amount, direction} = options?.columns ?? columns;
+  const selectedColumns = [date, note, debit, credit, amount, direction].filter(index => index >= 0);
+  if (selectedColumns.some(index => !Number.isInteger(index) || index >= labels.length) || new Set(selectedColumns).size !== selectedColumns.length)
+    throw new Error("Map each statement field to a different column.");
   if (date < 0 || (amount < 0 && debit < 0 && credit < 0)) throw new Error("CSV needs a Date column and Amount or Debit / Credit columns.");
+  if (!table.length) throw new Error("This statement contains no transaction rows.");
   if (table.length > 5000) throw new Error("Import no more than 5,000 statement rows at a time.");
-  const exact = new Map(ledger.transactions.map(t => [signature(t), t.id]));
+  const byMovement = new Map<number, Entry[]>(), categoriesByDescription = new Map<string, Set<string>>();
+  const categoryKey = (type: string, description?: string) => type + ":" + normalizeDescription(description);
+  for (const recorded of ledger.transactions) {
+    const movement = statementMovement(recorded, accountId);
+    if (!movement) continue;
+    const neighbors = byMovement.get(movement) ?? [];
+    neighbors.push(recorded);
+    byMovement.set(movement, neighbors);
+    if (recorded.category && normalizeDescription(recorded.note)) {
+      const key = categoryKey(recorded.type, recorded.note);
+      const common = categoriesByDescription.get(key) ?? new Set<string>();
+      common.add(recorded.category);
+      categoriesByDescription.set(key, common);
+    }
+  }
   const seen = new Set<string>();
-  return table.map((line, i) => {
+  const entries: Staged[] = [], issues: string[] = [];
+  for (const [i, line] of table.entries()) {
     try {
       const posted = bankDate(line[date] ?? "", dateOrder);
       if (posted < account.openingDate || posted > asOf) throw new Error("The date must be within the account's recorded history.");
       const dr = debit >= 0 ? Math.abs(numeric(line[debit] ?? "")) : 0, cr = credit >= 0 ? Math.abs(numeric(line[credit] ?? "")) : 0;
       if (dr && cr) throw new Error("The row contains both a debit and a credit.");
       let signed = amount >= 0 ? numeric(line[amount] ?? "") : 0;
+      if (options?.debitPositive && !/(?:cr|dr)\.?$/i.test((line[amount] ?? "").trim())) signed = -signed;
       const mode = direction >= 0 ? (line[direction] ?? "").toLowerCase().trim().replace(/^(dr|cr)\.$/, "$1") : "";
       if (/^(dr|debit|expense|withdrawal)$/.test(mode)) signed = -Math.abs(signed);
       else if (/^(cr|credit|income|deposit|refund)$/.test(mode)) signed = Math.abs(signed);
@@ -109,38 +201,60 @@ export function parseStatement(text: string, ledger: Ledger, accountId: string, 
       const incoming = cr > 0 || (!dr && signed > 0);
       const type = incoming ? account.type === "credit" ? "refund" : "income" : "expense";
       const categories = type === "income" ? ledger.categories.income : ledger.categories.expense;
-      const category = categories.find(c => c === (type === "income" ? "Other" : "Other Expenses")) || categories[0];
+      const description = (note >= 0 ? line[note] : "")?.trim().slice(0, 1200) || "";
+      const remembered = categoriesByDescription.get(categoryKey(type, description));
+      const category = (remembered?.size === 1 ? categories.find(value => remembered.has(value)) : undefined) ||
+        categories.find(c => c === (type === "income" ? "Other" : "Other Expenses")) || categories[0];
       const entry: Entry = {id: crypto.randomUUID(), type, date: posted, amount: dr || cr || Math.abs(signed), accountId,
-        category, toId: "", note: (note >= 0 ? line[note] : "Statement entry")?.trim().slice(0, 1200) || "Statement entry", source: "statement"};
+        category, toId: "", note: description || "Statement entry", source: "statement"};
       if (minor(entry.amount) <= 0) throw new Error("The transaction amount must be positive.");
       const key = signature(entry);
       if (seen.has(key)) throw new Error("The file contains a duplicate transaction. Review it before importing.");
       seen.add(key);
       const signedAmount = minor(entry.amount) * (incoming ? 1 : -1);
-      const possible = ledger.transactions.filter(t => statementMovement(t, accountId) === signedAmount &&
-        Math.abs(Date.parse(t.date) - Date.parse(entry.date)) <= 86400000);
-      const sameDescription = possible.filter(t => t.date === entry.date && (t.note ?? "").trim().toLowerCase() === entry.note?.toLowerCase());
-      const match = exact.get(key) || (sameDescription.length === 1 ? sameDescription[0].id : "");
-      return {entry, match, possible: !match && possible.length ? possible.length === 1 ? possible[0].id : "review" : "",
-        selected: !match && possible.length === 0, statementAccountId: accountId, signed: signedAmount};
-    } catch (error) {throw new Error("CSV row " + (i + 2) + " · " + (error instanceof Error ? error.message : "Invalid row."));}
-  });
+      const possible = (byMovement.get(signedAmount) ?? []).filter(t => withinPostingDay(t.date, entry.date));
+      const sameDescription = possible.filter(t => t.date === entry.date && normalizeDescription(t.note) === normalizeDescription(entry.note));
+      const match = sameDescription.length === 1 ? sameDescription[0].id : "";
+      const needsClassification = /\b(?:neft|imps|rtgs|self transfer|funds? transfer|card payment|payment received|payment thank you|card repayment|card settlement)\b/i.test(entry.note ?? "");
+      entries.push({entry, match, possible: !match && (possible.length || needsClassification) ? possible.length === 1 ? possible[0].id : "review" : "",
+        selected: !match && possible.length === 0 && !needsClassification, statementAccountId: accountId, signed: signedAmount});
+    } catch (error) {issues.push("Statement row " + (i + headerRow + 2) + " · " + (error instanceof Error ? error.message : "Invalid row."));}
+  }
+  return {entries, issues};
+}
+
+export function parseStatement(text: string, ledger: Ledger, accountId: string, asOf: string,
+  dateOrder: "day-first" | "month-first" = "day-first", options?: StatementOptions) {
+  const {entries, issues} = reviewStatement(text, ledger, accountId, asOf, dateOrder, options);
+  if (issues.length) throw new Error(issues[0]);
+  return entries;
 }
 
 export function importStatement(ledger: Ledger, staged: Staged[], filename: string, text: string, asOf: string, archive = true): Ledger {
   let next = structuredClone(ledger);
   const reconciled = {...row(row(next.settings.dailyV6).reconciled)};
   const signatures = new Set(next.transactions.map(signature));
+  const importedRows = new Set(next.transactions.map(entry => field(entry, "importRowKey")).filter(Boolean));
+  const matchedMovements = new Set<string>();
   for (const item of staged) {
     if (!item.selected && !item.match) continue;
     const target = item.match && next.transactions.find(t => t.id === item.match);
-    if (item.match && (!target || target.date !== item.entry.date || statementMovement(target, item.statementAccountId) !== item.signed))
+    if (item.match && (!target || !withinPostingDay(target.date, item.entry.date) || statementMovement(target, item.statementAccountId) !== item.signed))
       throw new Error("A reconciliation match changed. Review the preview.");
-    if (target) {reconciled[target.id] = {at: asOf, source: filename};continue;}
+    if (target) {
+      const movement = JSON.stringify([item.statementAccountId, target.id]);
+      if (matchedMovements.has(movement)) throw new Error("Two statement rows match the same recorded entry. Choose a different match for one of the rows.");
+      matchedMovements.add(movement);
+      reconciled[target.id] = {at: asOf, source: filename};
+      continue;
+    }
     if (statementMovement(item.entry, item.statementAccountId) !== item.signed) throw new Error("The classified transfer direction does not agree with the statement.");
     const key = signature(item.entry);
+    const importedKey = field(item.entry, "importRowKey");
+    if (importedKey && importedRows.has(importedKey)) throw new Error("This statement row has already been imported. Match the recorded entry or exclude the row.");
     if (signatures.has(key)) throw new Error("A matching transaction now exists. Preview the file again.");
     signatures.add(key);
+    if (importedKey) importedRows.add(importedKey);
     next.transactions.push(item.entry);
     reconciled[item.entry.id] = {at: asOf, source: filename};
   }
@@ -162,6 +276,11 @@ export function unbase64(text: string) {
   return Uint8Array.from(decoded, char => char.charCodeAt(0));
 }
 export function download(name: string, content: string | Blob) {
+  if (isAndroid()) {
+    void downloadOnAndroid(name, typeof content === "string" ? new Blob([content], {type:"application/json"}) : content)
+      .catch(error => window.dispatchEvent(new CustomEvent("atlas-export-status", {detail:{error:String(error)}})));
+    return;
+  }
   if (isDesktop()) {
     void desktopDownload(name, typeof content === "string" ? new Blob([content], {type: "application/json"}) : content)
       .catch(error => window.dispatchEvent(new CustomEvent("atlas-export-status", {detail: {error: String(error)}})));
