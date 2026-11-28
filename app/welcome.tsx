@@ -33,24 +33,23 @@ export function Welcome(props: WelcomeProps) {
   const description = checking ? "Checking for an encrypted vault on this device." : unlocking
     ? "Enter your vault passphrase to open your accounts and transactions."
     : "Choose a vault passphrase to encrypt your accounts and transactions on this device.";
-  return <main className="atlas-welcome">
+  return <main className="atlas-welcome" data-state={checking ? "checking" : unlocking ? "unlock" : "create"}>
+    <div className="atlas-login-lights" aria-hidden="true"><i /><i /><i /></div>
     <section className="atlas-welcome-story" aria-label="Finance Atlas overview">
-      <div className="atlas-welcome-brand"><span><Icon name="wallet" /></span>Finance Atlas</div>
+      <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
       <div className="atlas-welcome-editorial">
-        <h2>Your money,<br />in focus.</h2>
-        <p>Track what you spend, what’s due, and what you’re saving in one private workspace.</p>
+        <h2>See where your money stands.</h2>
+        <p>Your accounts, spending and plans in one private workspace.</p>
         <div className="atlas-welcome-art" aria-hidden="true">
           <div className="atlas-welcome-orbit" />
-          <div className="atlas-welcome-mini atlas-welcome-mini-back"><Icon name="bank" /><span /><span /></div>
-          <div className="atlas-welcome-mini atlas-welcome-mini-front"><Icon name="card" /><i /><span /><span /></div>
+          <div className="atlas-welcome-globe" />
         </div>
       </div>
       <p className="atlas-welcome-security"><Icon name="shield" /> Encrypted on your device</p>
     </section>
     <section className="atlas-welcome-entry" aria-labelledby="atlas-welcome-title">
-      <div className="atlas-welcome-brand atlas-welcome-mobile"><span><Icon name="wallet" /></span>Finance Atlas</div>
+      <div className="atlas-welcome-brand atlas-welcome-mobile"><span><Icon name="compass" /></span>Finance Atlas</div>
       <div className="atlas-welcome-card">
-        <div className="atlas-welcome-lock"><Icon name="lock" /></div>
         <h1 id="atlas-welcome-title">{title}</h1>
         <p id="atlas-welcome-note">{description}</p>
         {checking ? <p role={error ? "alert" : "status"} className={error ? "error" : "muted"}>{error || "Checking local storage…"}</p> : <>
@@ -65,7 +64,7 @@ export function Welcome(props: WelcomeProps) {
                 <button type="button" aria-label={revealed ? "Hide passphrase" : "Show passphrase"} aria-pressed={revealed}
                   onClick={() => setRevealed(value => !value)}><Icon name="eye" /></button>
               </div>
-              {!unlocking && <small id="atlas-passphrase-hint">Use at least 12 characters. Keep a copy somewhere safe.</small>}
+              {!unlocking && <small id="atlas-passphrase-hint">12 characters minimum</small>}
             </div>
             {!unlocking && <div className="atlas-welcome-field"><label htmlFor="vault-confirm">Confirm passphrase</label>
               <input id="vault-confirm" name="confirm" type="password" required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} /></div>}
@@ -76,7 +75,6 @@ export function Welcome(props: WelcomeProps) {
           </form>
           {cloudAvailable && !existing && !connected && <div className="atlas-welcome-cloud">
             <button type="button" disabled={busy} onClick={connect}><GoogleMark /> Continue with Google</button>
-            <small>Connect optional cloud services or restore an existing cloud workspace.</small>
           </div>}
         </>}
         {desktop && <p className="atlas-welcome-desktop"><Icon name="shield" /> Finance Atlas for Windows</p>}
