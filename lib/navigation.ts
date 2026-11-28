@@ -6,10 +6,10 @@ export const views = ["Overview", "Daily hub", "Transactions", "Accounts", "Card
   "Reconciliation", "Cashback", "Receipts", "Monthly report", "Documents", "Tax", "Investments", "Vehicles", "Assistant", "Data & settings"] as const;
 export type View = typeof views[number];
 export const viewIcons: Record<View, IconName> = {
-  Overview: "dashboard", "Daily hub": "activity", Transactions: "transfer", Accounts: "wallet", "Card statements": "card",
-  "Bills & policies": "calendar", "EMIs & recoveries": "activity", "Monthly budget": "wallet", "Payment calendar": "calendar",
-  "Salary & transfers": "transfer", Goals: "goals", "12-month plan": "activity", Insights: "activity", "Debt & credit": "card",
-  Reconciliation: "shield", Cashback: "income", Receipts: "card", "Monthly report": "activity", "Data & settings": "settings",
+  Overview: "overview", "Daily hub": "activity", Transactions: "movement", Accounts: "vault", "Card statements": "card",
+  "Bills & policies": "schedule", "EMIs & recoveries": "activity", "Monthly budget": "wallet", "Payment calendar": "schedule",
+  "Salary & transfers": "transfer", Goals: "target", "12-month plan": "chart", Insights: "chart", "Debt & credit": "card",
+  Reconciliation: "shield", Cashback: "income", Receipts: "receipt", "Monthly report": "chart", "Data & settings": "sliders",
   Documents: "file", Tax: "file", Investments: "activity", Vehicles: "vehicle", Assistant: "chat"
 };
 export const viewIds: Record<View, string> = {
@@ -19,11 +19,13 @@ export const viewIds: Record<View, string> = {
   Reconciliation: "reconcile", Cashback: "rewards", Receipts: "receipts", "Monthly report": "report", "Data & settings": "settings",
   Documents: "documents", Tax: "tax", Investments: "investments", Vehicles: "vehicles", Assistant: "assistant"
 };
-export const navGroups: {label: string; views: View[]}[] = [
-  {label: "Money overview", views: ["Overview", "Accounts", "Transactions", "Documents", "Reconciliation", "Investments"]},
-  {label: "Payments", views: ["Daily hub", "Card statements", "Bills & policies", "EMIs & recoveries", "Cashback"]},
-  {label: "Planning", views: ["Monthly budget", "Payment calendar", "Salary & transfers", "Goals", "12-month plan", "Insights", "Debt & credit", "Monthly report", "Tax"]},
-  {label: "Records", views: ["Vehicles", "Receipts"]}
+export const primaryViews: View[] = ["Overview", "Transactions", "Payment calendar", "Accounts", "Goals"];
+export const navGroups: {label: string; icon: IconName; views: View[]}[] = [
+  {label: "Activity", icon: "transfer", views: ["Transactions", "Reconciliation", "Daily hub", "Cashback"]},
+  {label: "Net worth", icon: "wallet", views: ["Accounts", "Card statements", "Investments", "Debt & credit"]},
+  {label: "Payments", icon: "calendar", views: ["Payment calendar", "Bills & policies", "EMIs & recoveries", "Salary & transfers"]},
+  {label: "Planning", icon: "target", views: ["Monthly budget", "Goals", "12-month plan", "Insights", "Monthly report"]},
+  {label: "Records", icon: "layers", views: ["Documents", "Receipts", "Tax", "Vehicles"]}
 ];
 export const layouts = [
   {id: "left", name: "Left sidebar"}, {id: "right", name: "Right sidebar"}, {id: "compact", name: "Compact rail"},

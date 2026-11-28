@@ -66,7 +66,7 @@ test("HTTP API to FastAPI and ADK", {timeout:90_000}, async t => {
         },
         finish:async (metadata,_month,outcome) => {runs.set(metadata.id,{...metadata,...outcome});}
       },
-      invoke:invoke("/chat"),research:{model,invoke:invoke("/policy")}
+      invoke:invoke("/chat"),research:{model,invoke:invoke("/policy")},publicSearch:{model,invoke:invoke("/public-search")}
     }
   });
   t.after(() => api.close());
@@ -120,6 +120,25 @@ test("HTTP API to FastAPI and ADK", {timeout:90_000}, async t => {
     const result = await response.json();
     assert.deepEqual(result.sources,[{title:"Fictional policy wording",url:"https://example.test/policy"}]);
     assert.equal(result.usage.search,1);
+  });
+  await t.test("public search rejects private fields at both boundaries and grounds only a fixed public question", async () => {
+    const before = calls;
+    const input = {id: randomUUID(), topic: "trip-savings"};
+    assert.equal((await post("/v1/ai/public-search", input, {})).status, 401);
+    assert.equal((await post("/v1/ai/public-search", {...input, question: "canary account-123 save 20000"})).status, 400);
+    assert.equal((await post("/v1/ai/public-search", {...input, topic: "canary account-123"})).status, 400);
+    assert.equal(calls, before);
+    const direct = await fetch(worker + "/public-search", {method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({topic:input.topic, model, location:"global",reasoning:"low",maxOutput:768,context:[overview]})});
+    assert.equal(direct.status, 400);
+    const response = await post("/v1/ai/public-search", input);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(result.sources, [{title:"Fictional savings guidance",url:"https://example.test/savings"}]);
+    assert.equal(result.usage.search, 1);
+    assert.equal(result.usage.cost, 14_360);
+    assert.doesNotMatch(JSON.stringify(runs.get(input.id)), /trip-savings|account-123|20000/);
+    assert.equal((await post("/v1/ai/public-search", input)).status, 409);
   });
   await t.test("budget exhaustion stops dispatch", async () => {
     const before = calls;

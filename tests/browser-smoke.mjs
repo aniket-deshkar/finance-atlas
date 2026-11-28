@@ -96,8 +96,9 @@ async function main() {
     await send("Input.dispatchKeyEvent", {type:key === "Enter" ? "keyDown" : "rawKeyDown", ...options, ...(key === "Enter" ? {text:"\r"} : {})});
     await send("Input.dispatchKeyEvent", {type:"keyUp", ...options});
   };
-  const set = (selector, value) => evaluate("document.querySelector(" + JSON.stringify(selector) + ").value = " + JSON.stringify(value));
-  const submit = () => evaluate("document.querySelector('form').requestSubmit()");
+  const set = (selector, value) => evaluate("(document.querySelector('dialog[open]')?.querySelector(" + JSON.stringify(selector) +
+    ") ?? document.querySelector(" + JSON.stringify(selector) + ")).value = " + JSON.stringify(value));
+  const submit = () => evaluate("(document.querySelector('dialog[open] form') ?? document.querySelector('form')).requestSubmit()");
   const reload = async () => {
     const loaded = new Promise(resolve => {
       const listener = event => {
@@ -118,6 +119,12 @@ async function main() {
   await send("Page.navigate", {url: origin});
   await until("!!document.querySelector('[name=confirm]')");
   assert.equal(await evaluate("document.querySelector('.atlas-welcome h1').textContent"), "Create a workspace");
+  for (const [width, height] of [[1440,900], [1024,500], [800,400], [390,540], [320,360], [740,360]]) {
+    await send("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:false});
+    const fit = await evaluate("(() => {const bounds = [...document.querySelectorAll('.atlas-welcome-entry input, .atlas-welcome-submit, .atlas-welcome-cloud button')].map(el => el.getBoundingClientRect());return document.documentElement.scrollHeight <= innerHeight + 1 && bounds.every(rect => rect.top >= 0 && rect.bottom <= innerHeight);})()");
+    assert.ok(fit, `Create workspace fits ${width} × ${height}`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", {width:1440,height:900,deviceScaleFactor:1,mobile:false});
   if (process.env.ATLAS_SCREENSHOT_LOGIN) {
     const shot = await send("Page.captureScreenshot", {format:"png"});
     writeFileSync(process.env.ATLAS_SCREENSHOT_LOGIN, Buffer.from(shot.data, "base64"));
@@ -140,7 +147,15 @@ async function main() {
     const shot = await send("Page.captureScreenshot", {format:"png"});
     writeFileSync(process.env.ATLAS_SCREENSHOT_SETTINGS, Buffer.from(shot.data, "base64"));
   }
-  await click("Data, backup & security");
+  await click("Reporting & budgets");
+  await until("!!document.querySelector('[name=rolloverMonths]') && !document.querySelector('[name=idleMinutes]')");
+  await click("Reminders");
+  await until("document.querySelector('[role=tabpanel]')?.textContent.includes('In-app due reminders')");
+  await click("Transaction tools");
+  await until("document.querySelector('[role=tabpanel]')?.textContent.includes('Statement automation')");
+  await click("Reports & exports");
+  await until("document.querySelector('[role=tabpanel]')?.textContent.includes('Export transactions CSV')");
+  await click("Security & backups");
   await evaluate("document.querySelector('.atlas-legacy-settings summary').click()");
   const sampleDate = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"}).format(new Date());
   const sample = {state: {
@@ -177,10 +192,9 @@ async function main() {
   await click("Open Assistant");
   await until("document.querySelector('[role=dialog]')?.innerText.includes('Dashboard')");
   assert.equal(await evaluate("(() => {const dialog=document.querySelector('[role=dialog]');const send=dialog.querySelector('[aria-label=\"Send question\"]');return dialog.getBoundingClientRect().top >= 0 && send.getBoundingClientRect().bottom <= innerHeight && document.querySelector('aside nav').offsetWidth === document.querySelector('aside nav').clientWidth;})()"), true);
-  await click("Choose AI model");
-  await until("!!document.querySelector('[name=assistantModel]') && document.querySelector('[name=assistantModel]').getBoundingClientRect().height > 0");
-  await key("Escape", "Escape", 27);
-  await until("!document.querySelector('[name=assistantModel]') || document.querySelector('[name=assistantModel]').getBoundingClientRect().height === 0");
+  await click("Plan a trip");
+  await until("document.querySelector('[name=assistantQuestion]')?.value.includes('international trip')");
+  assert.equal(await evaluate("!!document.querySelector('[name=assistantModel]')"), false);
   assert.equal(await evaluate("Boolean(document.querySelector('[role=dialog]'))"), true);
   await key("Escape", "Escape", 27);
   await until("!document.querySelector('[role=dialog]')");
@@ -211,16 +225,60 @@ async function main() {
   await until("document.querySelector('.atlas-document-preview')?.textContent.includes('Synthetic Atlas statement')");
   assert.equal(await evaluate("!!document.querySelector('[name=password]')"), false);
   await click("Dashboard");
-  const attention = "document.querySelector('[aria-label=\"Needs your attention\"]')";
-  await until(attention + ".textContent.includes('Confirm outstanding loan balances')");
-  await evaluate(attention + ".querySelector('.attention-items button:nth-child(2)').click()");
-  await until("!" + attention + ".textContent.includes('Confirm outstanding loan balances')");
+  await click("Reminders and suggestions");
+  await until("document.querySelector('dialog[open]')?.textContent.includes('Confirm outstanding loan balances')");
+  await evaluate("Array.from(document.querySelectorAll('dialog[open] .atlas-brief-item')).find(item => item.textContent.includes('Confirm outstanding loan balances')).querySelector('button:nth-child(2)').click()");
+  await until("!document.querySelector('dialog[open]').textContent.includes('Confirm outstanding loan balances')");
+  await click("Reminder");
+  await set("[name=reminderTitle]", "Synthetic renewal reminder");
+  await click("Save reminder");
+  await until("document.querySelector('dialog[open]')?.textContent.includes('Synthetic renewal reminder')");
+  await click("Close editor");
+  await reload();
+  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
+  await click("Reminders and suggestions");
+  await until("document.querySelector('dialog[open]')?.textContent.includes('Synthetic renewal reminder')");
+  await evaluate("Array.from(document.querySelectorAll('dialog[open] .atlas-brief-item')).find(item => item.textContent.includes('Synthetic renewal reminder')).querySelector('button:last-child').click()");
+  await until("!document.querySelector('dialog[open]').textContent.includes('Synthetic renewal reminder')");
+  await click("Close editor");
   await click("+ New transaction");
   await set("[name=account]", "bank");
   await set("[name=amount]", "18.75");
   await set("[name=note]", "Fictional receipt");
+  await set("[name=person]", "Synthetic person");
+  await set("[name=collection]", "Birthday test");
   await submit();
-  await until("document.body.innerText.includes('Fictional receipt')");
+  await until("!document.querySelector('dialog[open]')");
+  await click("Transactions");
+  await until("document.querySelector('tbody')?.textContent.includes('Fictional receipt')");
+  assert.equal(await evaluate("document.querySelector('.atlas-filter-disclosure')?.open"), false);
+  await click("Expense");
+  await until("document.querySelector('[aria-label=\"Filter transactions by type\"] button[aria-pressed=true]')?.textContent === 'Expense'");
+  await click("All activity");
+  await click("Payment calendar");
+  await until("!!document.querySelector('[aria-label=\"Calendar event status\"]')");
+  await click("Everything");
+  await until("document.querySelector('[aria-label=\"Calendar event status\"] button[aria-pressed=true]')?.textContent === 'Everything'");
+  assert.equal(await evaluate("!!document.querySelector('.calendar-day[aria-label]')"), true);
+  await click("Assistant");
+  const ask = async question => {
+    await evaluate("(() => {const input=document.querySelector('[name=assistantQuestion]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input," +
+      JSON.stringify(question) + ");input.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await click("Send question");
+  };
+  await ask("How much did I spend on #birthday-test this month?");
+  await until("document.querySelector('[role=log]')?.textContent.includes('#birthday-test net spending') && document.querySelector('[role=log]')?.textContent.includes('18.75')");
+  await ask("Can I save ₹20,000 monthly for my international trip?");
+  await until("document.querySelector('[role=log]')?.textContent.includes('recent completed months') && document.querySelector('[role=log]')?.textContent.includes('Synthetic cash')");
+  await reload();
+  await until("document.querySelector('h1')?.textContent === 'Assistant' && document.querySelector('[role=log]')?.textContent.includes('#birthday-test net spending')");
+  await until("document.querySelector('.atlas-memory-badge')?.textContent.includes('messages')");
+  assert.equal(await evaluate("new Promise((resolve,reject)=>{const r=indexedDB.open('finance-atlas-web-v1');r.onsuccess=()=>{const db=r.result;const tx=db.transaction(['workspace','deviceRecords']);const vault=tx.objectStore('workspace').get('ledger'), records=tx.objectStore('deviceRecords').getAll();tx.oncomplete=()=>{db.close();const sealed=records.result;resolve(vault.result.ciphertext instanceof ArrayBuffer && sealed.length>=3 && sealed.every(item=>item.iv.length===12 && item.data instanceof ArrayBuffer && !('text' in item) && !('name' in item)));};tx.onerror=()=>reject(tx.error);};r.onerror=()=>reject(r.error);})"), true);
+  await click("Search workspace");
+  await evaluate("(() => {const el=document.querySelector('.atlas-command input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'Fictional receipt');el.dispatchEvent(new Event('input',{bubbles:true}));})()");
+  await key("Enter", "Enter", 13);
+  await until("document.querySelector('h1')?.textContent === 'Transactions' && document.querySelector('tbody')?.textContent.includes('Fictional receipt')");
+  await click("Clear search");
   await click("Card statements");
   await set("[name=due]", await evaluate("document.querySelector('[name=issued]').value"));
   await set("[name=billed]", "80.00");
@@ -288,6 +346,7 @@ async function main() {
   await until("!document.querySelector('dialog[open]')");
   await click("Monthly budget");
   assert.match(await evaluate("Array.from(document.querySelectorAll('.feature-stat')).find(el => el.innerText.startsWith('Bank EMIs paid')).innerText"), /1,000\.00/);
+  await click("Edit budget");
   await set("[name=expense-0]", "30000");
   await click("Save budget");
   await until("document.body.innerText.includes('Saved to this device')");
@@ -326,7 +385,9 @@ async function main() {
   await submit();
   await until("document.querySelector('h1')?.textContent === 'Dashboard'");
   await click("Monthly budget");
+  await click("Edit budget");
   assert.equal(await evaluate("document.querySelector('[name=expense-0]').value"), "30000.00");
+  await click("Close editor");
   await click("Receipts");
   await evaluate("(() => {const original=File.prototype.arrayBuffer;window.__originalFileRead=original;File.prototype.arrayBuffer=function(){if(this.name==='deferred.pdf'){window.__attachmentStarted=true;return new Promise(resolve=>{window.__finishAttachment=()=>resolve(new Uint8Array([1,2,3]).buffer)})}return original.call(this)};const d=new DataTransfer();d.items.add(new File([new Uint8Array([1,2,3])],'deferred.pdf',{type:'application/pdf'}));const input=document.querySelector('input[type=file]');input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
   await until("window.__attachmentStarted === true");
@@ -338,7 +399,7 @@ async function main() {
   await submit();
   await until("document.querySelector('h1')?.textContent === 'Dashboard'");
   await click("Settings");
-  await click("Data, backup & security");
+  await click("Security & backups");
   const portable = await evaluate("new Promise((resolve,reject)=>{const r=indexedDB.open('finance-atlas-web-v1');r.onsuccess=()=>{const db=r.result,q=db.transaction('workspace').objectStore('workspace').get('ledger');q.onsuccess=()=>{const e=q.result,b64=a=>btoa(String.fromCharCode(...new Uint8Array(a)));db.close();resolve(JSON.stringify({format:'finance-atlas-web-enc-v1',version:1,revision:e.revision,salt:b64(e.salt),iv:b64(e.iv),ciphertext:b64(e.ciphertext)}))};q.onerror=()=>reject(q.error)}})");
   await click("Settings");
   await evaluate("(() => {const d=new DataTransfer();d.items.add(new File([" + JSON.stringify(portable) + "], 'restore.atlasenc',{type:'application/json'}));const input=Array.from(document.querySelectorAll('input[type=file]')).find(i=>i.accept.startsWith('.atlasenc'));input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
@@ -349,7 +410,9 @@ async function main() {
   await click("Replace local workspace");
   await until("!document.body.innerText.includes('Ready to import')");
   await click("Monthly budget");
+  await click("Edit budget");
   assert.equal(await evaluate("document.querySelector('[name=expense-0]').value"), "30000.00");
+  await click("Close editor");
   await click("Transactions");
   assert.equal(await evaluate("Array.from(document.querySelectorAll('tr')).some(el=>el.innerText.includes('Stale write must fail'))"), false);
   await click("Dashboard");
@@ -364,13 +427,23 @@ async function main() {
       writeFileSync(process.env.ATLAS_SCREENSHOT, Buffer.from(shot.data, "base64"));
     }
     if (width === 390 && process.env.ATLAS_SCREENSHOT_MOBILE) {
-      await until("document.querySelector('.atlas-kpi:last-child').getAnimations().every(a => a.playState === 'finished')");
+      await until("document.querySelector('.atlas-mobile-dock').getAnimations().every(a => a.playState === 'finished')");
       const shot = await send("Page.captureScreenshot", {format: "png"});
       writeFileSync(process.env.ATLAS_SCREENSHOT_MOBILE, Buffer.from(shot.data, "base64"));
     }
     if (width === 390) {
+      const dock = "document.querySelector('.atlas-mobile-dock')";
+      assert.equal(await evaluate(dock + ".querySelector('[aria-current=page]').textContent"), "Home");
+      assert.equal(await evaluate(dock + ".getBoundingClientRect().bottom <= innerHeight"), true);
       assert.equal(await evaluate("getComputedStyle(document.querySelector('.assistant-floating')).position"), "fixed");
-      assert.equal(await evaluate("document.querySelector('main').getBoundingClientRect().bottom < document.querySelector('.assistant-floating').getBoundingClientRect().top"), true);
+      assert.equal(await evaluate("document.querySelector('.assistant-floating').getBoundingClientRect().bottom < " + dock + ".getBoundingClientRect().top"), true);
+      await evaluate("document.querySelector('main.content').scrollTop = 240");
+      await until("parseFloat(document.querySelector('.atlas-atmosphere').style.getPropertyValue('--atlas-drift')) > 0");
+      await evaluate("document.querySelector('main.content').scrollTop = 0");
+      await click("Quick add");
+      await until("document.activeElement === document.querySelector('dialog[open] [name=amount]')");
+      await key("Escape", "Escape", 27);
+      await until("!document.querySelector('dialog[open]')");
       await click("Open Assistant");
       await until("!!document.querySelector('[role=dialog] .assistant-composer')");
       assert.equal(await evaluate("(() => {const box=document.querySelector('[role=dialog]').getBoundingClientRect(), send=document.querySelector('[aria-label=\"Send question\"]').getBoundingClientRect();return box.top>=0 && box.left>=0 && box.right<=innerWidth && send.bottom<=innerHeight;})()"), true);
@@ -378,43 +451,59 @@ async function main() {
       await until("!document.querySelector('[role=dialog]')");
       await evaluate("document.querySelector('[aria-label=\"Open navigation\"]').focus()");
       await key("Enter", "Enter", 13);
-      await until("document.activeElement.textContent === 'Close navigation' && document.querySelector('main').inert");
+      await until("document.activeElement.getAttribute('aria-label') === 'Close navigation' && document.querySelector('main').inert && " + dock + ".inert");
       await key("Tab", "Tab", 9);
       assert.equal(await evaluate("document.activeElement.closest('#workspace-sidebar') !== null"), true);
       await key("Escape", "Escape", 27);
       await until("document.activeElement.getAttribute('aria-label') === 'Open navigation' && !document.querySelector('main').inert");
       await click("Hide amounts");
       await until("document.querySelector('.workspace').dataset.private === 'true'");
-      assert.equal(await evaluate("document.querySelector('.cash-bars') === null && !document.querySelector('.atlas-overview').textContent.includes('₹')"), true);
+      assert.equal(await evaluate("document.querySelector('.atlas-history') === null && !document.querySelector('.atlas-overview').textContent.includes('₹')"), true);
+      await click("Find a page");
+      await until("document.querySelector('.atlas-command input')?.placeholder === 'Find a page…'");
+      await key("Escape", "Escape", 27);
       await click("Show amounts");
-      await until("document.querySelector('.workspace').dataset.private === 'false' && !!document.querySelector('.cash-bars')");
-      assert.equal(await evaluate("document.querySelector('.topbar .search').getBoundingClientRect().width <= 40"), true, "Mobile search starts as an icon");
-      await evaluate("document.querySelector('.topbar .search input').focus()");
-      const mobileSearchWidth = await evaluate("document.querySelector('.topbar .search').getBoundingClientRect().width");
-      assert.ok(mobileSearchWidth >= 240, `Mobile search expands when focused; got ${mobileSearchWidth}px`);
-      await evaluate("document.querySelector('.topbar .search input').blur()");
+      await until("document.querySelector('.workspace').dataset.private === 'false' && !!document.querySelector('.atlas-history')");
+      await click("Open navigation");
+      await click("Payments tools");
+      await until("(() => {const child=document.querySelector('#atlas-nav-payments button:last-child'), nav=document.querySelector('#workspace-navigation');return child.getClientRects().length > 0 && child.getBoundingClientRect().bottom <= nav.getBoundingClientRect().bottom + 1;})()");
+      if (process.env.ATLAS_DRAWER_SCREENSHOT) {
+        await until("document.querySelector('#workspace-sidebar').getAnimations({subtree:true}).every(a => a.playState === 'finished')");
+        const shot = await send("Page.captureScreenshot", {format: "png"});
+        writeFileSync(process.env.ATLAS_DRAWER_SCREENSHOT, Buffer.from(shot.data, "base64"));
+      }
+      await click("Close navigation");
+      assert.equal(await evaluate("document.querySelector('.atlas-search-trigger').getBoundingClientRect().width <= 41"), true, "Mobile search starts as an icon");
+      await click("Search workspace");
+      await until("document.activeElement === document.querySelector('.atlas-command input')");
+      assert.ok(await evaluate("document.querySelector('.atlas-command input').getBoundingClientRect().width >= 240"));
+      await key("Escape", "Escape", 27);
+      await until("!document.querySelector('dialog[open]')");
     }
   }
   await send("Emulation.setDeviceMetricsOverride", {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
   await send("Emulation.setEmulatedMedia", {features: [{name: "prefers-reduced-motion", value: "no-preference"}]});
-  await until("innerWidth === 1440 && document.querySelector('.atlas-panel').getAnimations().every(a=>a.playState === 'finished')");
-  if (await evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches")) {
-    await evaluate("document.querySelector('.atlas-panel').scrollIntoView({block:'center', behavior:'instant'})");
-    const panelPoint = await evaluate("(() => {const r=document.querySelector('.atlas-panel').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()");
-    await send("Input.dispatchMouseEvent", {type: "mouseMoved", ...panelPoint});
-    await until("new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.atlas-panel')).transform).m42 < -2");
-    await send("Input.dispatchMouseEvent", {type: "mouseMoved", x: 0, y: 0});
-  } else {
-    assert.equal(await evaluate("getComputedStyle(document.querySelector('.atlas-panel')).transform"), "none", "The panel stays flat without a fine pointer");
-  }
+  await send("Input.dispatchKeyEvent", {type:"rawKeyDown", key:"k", code:"KeyK", modifiers:2, windowsVirtualKeyCode:75});
+  await until("document.activeElement === document.querySelector('.atlas-command input')");
+  await key("Escape", "Escape", 27);
+  await until("innerWidth === 1440 && document.querySelector('.atlas-chart-draw').getAnimations().every(a=>a.playState === 'finished')");
+  await click("3-month balance history");
+  await until("document.querySelectorAll('.atlas-chart-hit button').length === 3");
+  await evaluate("document.querySelector('.atlas-chart-hit button').focus()");
+  assert.equal(await evaluate("document.querySelector('.atlas-chart-hit button').getAttribute('aria-pressed')"), "true");
+  await click("12-month balance history");
+  await until("document.querySelectorAll('.atlas-chart-hit button').length === 12");
   await click("Accounts");
+  await until("document.querySelector('.atlas-nav-group button[aria-current=page]')?.getAttribute('aria-label') === 'Accounts'");
+  await until("document.querySelector('.atlas-nav-selection').getAnimations().length === 0");
+  assert.equal(await evaluate("Math.abs(document.querySelector('.atlas-nav-selection').getBoundingClientRect().top - document.querySelector('.atlas-nav-group button[aria-current=page]').getBoundingClientRect().top) < 1"), true);
   await click("Go back");
   await until("document.querySelector('h1')?.textContent === 'Dashboard'");
   await click("Collapse sidebar");
   await until("document.querySelector('.workspace').dataset.collapsed === 'true'");
   assert.equal(await evaluate("document.querySelector('[aria-label=\"Accounts\"]').getAttribute('title')"), "Accounts");
   await click("Settings");
-  await click("Appearance & navigation");
+  await click("Display & navigation");
   await evaluate("document.querySelector('.atlas-setting-switch input').click()");
   await until("document.querySelector('.workspace').dataset.motion === 'reduced'");
   await evaluate("document.querySelector('.atlas-setting-switch input').click()");
@@ -422,7 +511,7 @@ async function main() {
   await click("Use dark theme");
   await until("document.documentElement.dataset.theme === 'dark'");
   await click("Dashboard");
-  await until("getComputedStyle(document.querySelector('.atlas-panel')).backgroundColor === 'rgb(28, 40, 36)'");
+  await until("getComputedStyle(document.querySelector('.atlas-brief')).backgroundColor === 'rgb(32, 45, 81)'");
   if (process.env.ATLAS_DARK_SCREENSHOT) {
     await send("Emulation.setDeviceMetricsOverride", {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
     await evaluate("new Promise(resolve=>setTimeout(resolve, 650))");
@@ -430,7 +519,8 @@ async function main() {
     writeFileSync(process.env.ATLAS_DARK_SCREENSHOT, Buffer.from(shot.data, "base64"));
   }
   await send("Emulation.setEmulatedMedia", {features: [{name: "prefers-reduced-motion", value: "reduce"}]});
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('.atlas-kpi')).animationName"), "none");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.atlas-chart-draw')).animationName"), "none");
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.atlas-nav-selection')).transitionDuration"), "0s");
   await click("Expand sidebar");
   await until("document.querySelector('.workspace').dataset.collapsed === 'false'");
   for (const width of [1440, 390]) {
@@ -459,11 +549,29 @@ async function main() {
   await click("Expand sidebar");
   await until("document.querySelector('.workspace').dataset.collapsed === 'false'");
   await click("Settings");
-  await click("Appearance & navigation");
+  await click("Display & navigation");
   await click("Use light theme");
   await until("document.documentElement.dataset.theme === 'light'");
+  for (const placement of ["right", "top-centered", "bottom-wide", "left"]) {
+    await set("[name=layout]", placement);
+    await click("Save navigation preferences");
+    await until("document.querySelector('.workspace').dataset.nav === " + JSON.stringify(placement));
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= innerWidth"), true, placement + " navigation fits desktop");
+    if (placement === "bottom-wide") {
+      await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+      await until("document.querySelector('.atlas-mobile-dock').getClientRects().length === 1 && !document.querySelector('#workspace-sidebar').getClientRects().length");
+      await click("Open navigation");
+      await until("document.activeElement.getAttribute('aria-label') === 'Close navigation'");
+      await click("Close navigation");
+      await send("Emulation.setDeviceMetricsOverride", {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
+    }
+  }
   await click("Dashboard");
   await send("Emulation.setEmulatedMedia", {features: []});
+  await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: false});
+  await send("Emulation.setEmulatedMedia", {media: "print"});
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.atlas-mobile-dock')).display === 'none' && getComputedStyle(document.querySelector('main')).overflowY === 'visible'"), true);
+  await send("Emulation.setEmulatedMedia", {media: ""});
   await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 790, deviceScaleFactor: 1, mobile: false});
   for (const [width, height] of [[1440, 900], [390, 790]]) {
     await send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor: 1, mobile: false});
@@ -487,18 +595,20 @@ async function main() {
     JSON.stringify(await evaluate("Array.from(document.querySelectorAll('body *')).filter(el => el.getBoundingClientRect().right > innerWidth + 1).map(el => [el.tagName, el.className, Math.round(el.getBoundingClientRect().width)]).slice(0, 10)")));
   await click("Dashboard");
   await click("+ New transaction");
-  await evaluate("document.querySelector('.settings-disclosure summary').click()");
-  await evaluate("(() => {const e=document.querySelector('.settings-disclosure textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'INR 1,234.50 debited from A/c XX1234 on 10-11-2026. Available balance INR 9,000.00');e.dispatchEvent(new Event('input',{bubbles:true}));})()");
+  await click("Paste alert");
+  await evaluate("(() => {const e=document.querySelector('.atlas-alert-review textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'INR 1,234.50 debited from A/c XX1234 on 10-11-2026. Available balance INR 9,000.00');e.dispatchEvent(new Event('input',{bubbles:true}));})()");
   await click("Review alert");
   await until("document.body.innerText.includes('1234.50')");
   await click("Use these suggestions");
   assert.equal(await evaluate("document.querySelector('[name=amount]').value"), "1234.50");
-  assert.equal(await evaluate("document.querySelector('.settings-disclosure textarea').value"), "");
+  await click("Paste alert");
+  assert.equal(await evaluate("document.querySelector('.atlas-alert-review textarea').value"), "");
+  await click("Close editor");
   await click("Settings");
-  await click("Data, backup & security");
+  await click("Security & backups");
   await set("[name=idleMinutes]", "5");
   await click("Save vault preferences");
-  await until("document.querySelector('.atlas-preference-notice')?.textContent.includes('Saved to this device')");
+  await until("document.querySelector('.atlas-status-island')?.textContent.includes('Saved to this device')");
   await evaluate("window.__realNow = Date.now; Date.now = () => window.__realNow() + 360001; document.dispatchEvent(new Event('visibilitychange'))");
   await until("document.querySelector('.atlas-welcome h1')?.textContent === 'Unlock your workspace'");
   await evaluate("Date.now = window.__realNow");
@@ -516,7 +626,7 @@ async function main() {
 
   await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:scratch});
   await click("Settings");
-  await click("Data, backup & security");
+  await click("Security & backups");
   await click("Download device backup");
   const deviceFile = resolve(scratch, "Finance_Atlas_Device_" + sampleDate + ".atlasdevice");
   for (let attempt = 0; attempt < 80 && !existsSync(deviceFile); attempt++)
@@ -535,14 +645,35 @@ async function main() {
     input.files = data.files;
     input.dispatchEvent(new Event('input', {bubbles:true}));
   })()`);
-  await until("document.querySelector('legend')?.textContent === 'card.csv'");
+  await until("document.querySelector('.atlas-mapping strong')?.textContent === 'card.csv'");
   await until("!!document.querySelector('[aria-label=\"Include row 2\"]')");
+  assert.equal(await evaluate("document.querySelector('.atlas-mapping details').open"), false, "Confident mappings keep advanced inputs out of the way");
   assert.match(await evaluate("document.querySelector('.statement-row-issues summary').textContent"), /1 row was skipped/);
   assert.equal(await evaluate("document.querySelector('[aria-label=\"Include row 2\"]').checked"), false);
   await click("Import reviewed statement");
   await until("document.body.innerText.includes('1 row imported or matched')");
   await click("Transactions");
   await until("document.body.innerText.includes('Synthetic card purchase')");
+  await click("Documents");
+  await evaluate(`(() => {
+    const bank = Array.from(document.querySelectorAll('.atlas-intake-options select')).find(select => select.querySelector('option[value=bank]'));
+    bank.value = 'bank';
+    bank.dispatchEvent(new Event('change', {bubbles:true}));
+  })()`);
+  await evaluate(`(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([${JSON.stringify("Date,Description,Debit,Credit\n" + sampleDate + ",Synthetic birthday party,29.50,0")}], 'birthday.csv'));
+    const input = document.querySelector('[aria-label="Add financial documents"]');
+    input.files = data.files;
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+  })()`);
+  await until("[...document.querySelectorAll('button')].some(button=>button.textContent === 'Add to #birthday')");
+  await click("Add to #birthday");
+  await click("Select ready rows");
+  await click("Post selected rows");
+  await until("document.body.innerText.includes('Reconciliation finished')");
+  await click("Transactions");
+  await until("[...document.querySelectorAll('tbody tr')].some(row=>row.textContent.includes('Synthetic birthday party') && row.textContent.includes('#birthday'))");
   assert.deepEqual(errors, []);
   assert.deepEqual(remote, []);
 
@@ -555,7 +686,7 @@ async function main() {
   await submit();
   await until("document.querySelector('h1')?.textContent === 'Dashboard'");
   await click("Settings");
-  await click("Data, backup & security");
+  await click("Security & backups");
   await evaluate("(() => {const data = new DataTransfer();data.items.add(new File([" +
     JSON.stringify(backup) + "], 'test.atlasdevice'));const input = document.querySelector('[name=deviceBackup]');input.files = data.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
   await until("!!document.querySelector('dialog[open]')");
