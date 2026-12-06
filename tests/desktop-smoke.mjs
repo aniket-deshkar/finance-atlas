@@ -129,14 +129,14 @@ try {
   await send("Page.reload");
   await until("document.documentElement.dataset.reloadCheck !== 'before' && document.querySelector('h1')?.textContent === 'Dashboard'");
   assert.equal(await evaluate("document.documentElement.dataset.theme"), "dark");
-  assert.equal(await evaluate("document.querySelector('.liquid-value').textContent.includes('12,345.67')"), true);
+  assert.equal(await evaluate("document.querySelector('.atlas-balance-total').textContent.includes('12,345.67')"), true);
   await closeApp();
   await connect();
   await until("document.querySelector('.atlas-welcome h1')?.textContent === 'Unlock your workspace'");
   await set("[name=passphrase]", "fictional-native-check-12345");
   await evaluate("document.querySelector('form').requestSubmit()");
   await until("document.querySelector('h1')?.textContent === 'Dashboard'");
-  assert.equal(await evaluate("document.querySelector('.liquid-value').textContent.includes('12,345.67')"), true, "Vault survives a complete native app restart");
+  assert.equal(await evaluate("document.querySelector('.atlas-balance-total').textContent.includes('12,345.67')"), true, "Vault survives a complete native app restart");
   assert.deepEqual(errors, []);
   console.log("Native Tauri webview passed: secure local origin, encrypted vault, persistence, theme, native command validation, and dashboard, using an isolated synthetic vault.");
 } finally {
