@@ -328,7 +328,7 @@ export function cardUsage(s: Ledger, card: Account, asOf: string) {
 }
 
 export function debtRows(s: Ledger, asOf: string) {
-  const principal = row(settingsV6(s).loanPrincipal), used = new Set<unknown>();
+  const principal = row(settingsV6(s).loanPrincipal), principalDates = row(settingsV6(s).loanPrincipalDates), used = new Set<unknown>();
   const manual = rows(s.debts), result: Row[] = [];
   for (const card of s.accounts.filter(a => a.type === "credit")) {
     const extra = manual.find(d => d.accountId === card.id || (!d.accountId && !d.loanId && normalize(field(d, "name")) === normalize(card.name)));
@@ -340,8 +340,11 @@ export function debtRows(s: Ledger, asOf: string) {
     const extra = manual.find(d => d.loanId === loan.id || (!d.accountId && !d.loanId && normalize(field(d, "name")) === normalize(loan.title)));
     if (extra) used.add(extra.id);
     if (loan.kind !== "bank" || !personal(loan)) continue;
-    const known = typeof principal[loan.id] === "number";
-    result.push({id: "loan:" + loan.id, name: loan.title, source: "Bank loan", loanId: loan.id, known,
+    const date = typeof principalDates[loan.id] === "string" ? principalDates[loan.id] as string : "";
+    const snapshotDate = validDate(date) ? date : "";
+    const hasPrincipal = typeof principal[loan.id] === "number";
+    const known = hasPrincipal && Boolean(snapshotDate) && snapshotDate <= asOf;
+    result.push({id: "loan:" + loan.id, name: loan.title, source: "Bank loan", loanId: loan.id, known, snapshotDate, hasPrincipal,
       balance: known ? minor(principal[loan.id]) : null, apr: extra?.apr ?? null, minPay: loan.emi,
       remainingInstallments: sum(schedule(s, loan, asOf).filter(item => !item.recorded).map(item => item.amount))});
   }
