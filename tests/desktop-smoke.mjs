@@ -90,7 +90,7 @@ try {
   await set("[name=confirm]", "fictional-native-check-12345");
   await evaluate("document.querySelector('form').requestSubmit()");
   await until("document.querySelector('h1')?.textContent === 'Dashboard'");
-  await until("document.querySelector('[aria-label=\"Needs your attention\"]')?.textContent.includes('No open review items')");
+  await until("document.querySelector('[aria-label=\"Needs your attention\"] .atlas-brief-empty')?.textContent.includes('You’re all caught up.')");
   const repeated = spawn(executable, [], {cwd: root, env, stdio: "ignore", windowsHide: false});
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {repeated.kill();reject(Error("Second launch did not focus the existing instance."));}, 5000);
