@@ -101,7 +101,7 @@ try {
   await click("+ Add account");
   await set("[name=name]", "Synthetic desktop bank");
   await set("[name=opening]", "12345.67");
-  await evaluate("document.querySelector('.entry-form').requestSubmit()");
+  await evaluate("document.querySelector('dialog[open] form').requestSubmit()");
   await until("document.body.innerText.includes('Synthetic desktop bank') && !document.querySelector('.error')");
   await click("Documents");
   await evaluate(selectLockedPdf);
