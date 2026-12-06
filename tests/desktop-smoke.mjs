@@ -98,6 +98,7 @@ try {
   });
   assert.equal(app.exitCode, null, "Original window stays running on repeated launch");
   await click("Accounts");
+  await click("+ Add account");
   await set("[name=name]", "Synthetic desktop bank");
   await set("[name=opening]", "12345.67");
   await evaluate("document.querySelector('.entry-form').requestSubmit()");
