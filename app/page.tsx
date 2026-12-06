@@ -733,9 +733,9 @@ export default function Page() {
       {view === "Data & settings" && <SettingsLayout selected={settingsSection} onSelect={section => {setSettingsSection(section);setNotice("");}}>
       {settingsSection === "AI & providers" && <AssistantSettings {...featureProps} cloudControls={<div ref={setCloudMount} />} />}
       {settingsSection === "Data, backup & security" && preview && <Section title="Review workspace restore"><div className="import-preview"><strong>Ready to import</strong><p>{preview.accounts.length} accounts · {preview.transactions.length} transactions · {preview.loans.length} loans</p>
-          <p>This replaces this browser’s workspace. Download its backup first if it has records you need.</p>
+          <p>This replaces this browser’s ledger. Existing documents and Assistant history remain in this vault and may belong to a different ledger. Export the current ledger and device library first if you need them. A device-library restore requires an empty destination library.</p>
           <div className="button-row"><button className="primary" disabled={busy} onClick={async () => {
-            if (await save(() => preview, true)) {setMonth(currentMonth(preview, today()));setPreview(null);}
+            if (await save(() => preview, true)) {setMonth(currentMonth(preview, today()));setPreview(null);window.dispatchEvent(new Event("atlas-ledger-backup-restored"));}
           }}>Replace local workspace</button><button disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div>
       </div></Section>}
       <SettingsExtras {...featureProps} section={settingsSection} envelope={session.envelope} vaultKey={session.key} backups={backups} previewRestore={restored => {

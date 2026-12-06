@@ -176,6 +176,11 @@
   .atlas-welcome-cloud { margin-top: .25rem; padding-top: .25rem; }
   #atlas-welcome-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+@media (max-height: 450px) {
+  .atlas-welcome[data-state="create"] .atlas-welcome-card form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .atlas-welcome[data-state="create"] .atlas-welcome-card form > :is(button, .atlas-welcome-error) { grid-column: 1 / -1; }
+  #atlas-welcome-note, .atlas-welcome-cloud small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 @media (min-width: 300px) and (max-width: 720px) and (max-height: 380px) {
   .atlas-welcome-field { position: relative; }
   .atlas-welcome-field small { position: absolute; inset: .12rem 0 auto auto; font-size: .68rem; }
@@ -389,11 +394,13 @@
 @media (prefers-reduced-motion: reduce) { .workspace tbody tr { transition: none; } }
 
 .atlas-login-lights { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.atlas-login-lights::before { content: ""; position: absolute; inset: -20%; background: repeating-radial-gradient(ellipse at 72% 40%, transparent 0 22px, var(--atlas-contour, #5c948529) 23px 24px, transparent 25px 39px); mask-image: radial-gradient(ellipse at 70% 42%, #000 12%, transparent 70%); animation: atlas-login-drift 42s ease-in-out infinite alternate; }
 .atlas-login-lights i { position: absolute; width: min(45vw, 32rem); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, #8e7df735, transparent 65%); animation: atlas-login-arrive 3s ease-out both; }
 .atlas-login-lights i:nth-child(1) { left: -8%; top: -20%; }
 .atlas-login-lights i:nth-child(2) { right: -10%; bottom: -25%; background: radial-gradient(circle, #71d9ba35, transparent 65%); animation-delay: .2s; }
 .atlas-login-lights i:nth-child(3) { left: 35%; top: 15%; width: 20vw; animation-delay: .4s; }
 @keyframes atlas-login-arrive { from { opacity: 0; transform: translateY(45px) scale(.8); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes atlas-login-drift { from { transform: translate3d(-1.5%, -1%, 0) rotate(-5deg); } to { transform: translate3d(1.5%, 1%, 0) rotate(5deg); } }
 .atlas-welcome { position: relative; isolation: isolate; }
 .atlas-welcome > :not(.atlas-login-lights) { z-index: 1; }
 .workspace .atlas-page-brief { width: min(100%, 91rem); margin: .65rem auto 1rem; padding: .8rem 1rem; display: flex; align-items: flex-start; gap: .8rem; border: 1px solid var(--atlas-glass-edge); border-radius: 1.1rem; background: var(--atlas-glass); }
@@ -413,7 +420,68 @@
 .workspace .atlas-chat-history .atlas-message[data-role="user"] { border-radius: 1rem 1rem .25rem 1rem; }
 .workspace[data-collapsed="true"] .atlas-nav-caption { display: none; }
 @media (max-width: 760px) { .atlas-page-brief summary span { display: block; margin: .2rem 0; } .workspace .atlas-page-brief { flex-wrap: wrap; } .atlas-page-brief button { margin-left: auto; } .atlas-memory-badge { display: none; } }
-@media (prefers-reduced-motion: reduce) { .atlas-login-lights i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .atlas-login-lights i, .atlas-login-lights::before { animation: none; } }
+
+/* Keep scrolling available while giving the workspace a cleaner edge. */
+html, body, * { scrollbar-width: none; }
+html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display: none; }
+
+/* Suggestions and status precede the composer, so the input stays at the bottom. */
+.workspace > .content > .atlas-chat.assistant-workspace[data-mode="page"] {
+  display: flex; flex-direction: column; min-height: min(70dvh, 46rem);
+}
+.atlas-chat.assistant-workspace[data-mode="page"] > .atlas-chat-bar { order: 0; }
+.atlas-chat.assistant-workspace[data-mode="page"] > .atlas-chat-history { order: 1; flex: 1 1 auto; }
+.atlas-chat.assistant-workspace[data-mode="page"] > .atlas-chat-starters { order: 2; margin: .5rem .8rem; }
+.atlas-chat.assistant-workspace[data-mode="page"] > :not(.atlas-chat-bar, .atlas-chat-history, .atlas-chat-starters, .assistant-composer) { order: 3; }
+.atlas-chat.assistant-workspace[data-mode="page"] > form.assistant-composer { order: 4; flex: 0 0 auto; }
+
+/* A quiet, single-purpose entry point. */
+.atlas-welcome { display: grid; grid-template-columns: minmax(0, 1fr); max-inline-size: none; padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom)); }
+.atlas-welcome-entry { width: 100%; min-width: 0; padding: 0; }
+.atlas-welcome-card { width: min(100%, 27rem); padding: clamp(1.25rem, 4vw, 2.25rem); border-radius: 1.1rem; }
+.atlas-welcome-card .atlas-welcome-brand { margin-bottom: 2rem; }
+.atlas-welcome-card h1 { font-size: clamp(1.7rem, 4vw, 2.15rem); letter-spacing: -.04em; }
+.atlas-welcome-card form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; margin-top: 1.4rem; }
+.atlas-welcome-cloud small { color: var(--muted); font-size: .8rem; line-height: 1.45; }
+@media (max-height: 600px) {
+  .atlas-welcome { align-items: start; padding-block: .4rem; }
+  .atlas-welcome-card { padding-block: .65rem; }
+  .atlas-welcome-card .atlas-welcome-brand { margin-bottom: .45rem; }
+  .atlas-welcome-card form { margin-top: .45rem; gap: .35rem; }
+  .atlas-welcome-card .atlas-welcome-cloud { margin-top: .4rem; padding-top: .4rem; }
+}
+@media (min-width: 721px) and (max-height: 600px) {
+  .atlas-welcome[data-state="create"] .atlas-welcome-card form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .atlas-welcome[data-state="create"] .atlas-welcome-card form > :is(button, .atlas-welcome-error) { grid-column: 1 / -1; }
+}
+@media (max-height: 380px) {
+  .atlas-welcome { padding-block: .25rem; }
+  .atlas-welcome-card { padding-block: .5rem; }
+  .atlas-welcome-card .atlas-welcome-brand { margin-bottom: .4rem; font-size: 1rem; }
+  .atlas-welcome-card .atlas-welcome-brand > span { width: 1.8rem; height: 1.8rem; }
+  .atlas-welcome-card form { gap: .35rem; margin-top: .4rem; }
+}
+
+/* Before a saved workspace theme is available, follow the device theme. */
+@media (prefers-color-scheme: dark) {
+  body:has(.atlas-welcome) {
+    color-scheme: dark;
+    --paper: #111b1a;
+    --white: #1b2927;
+    --ink: #edf5f0;
+    --muted: #afc3ba;
+    --line: #374b43;
+    --purple: #286b59;
+    --green: #a6e2c9;
+    --atlas-glass: #1d2d29ed;
+    --atlas-glass-edge: #87ad9845;
+    --atlas-contour: #82ba9b2e;
+    --shadow: 0 18px 50px #07141055;
+  }
+  body:has(.atlas-welcome) .atlas-welcome-cloud button { color: #edf5f0; background: #1b2927; border-color: #71877d; }
+  body:has(.atlas-welcome) .atlas-welcome-cloud button:hover { background: #263b34; }
+}
 
 /* A quieter chat canvas and a distinct destination rail. */
 .workspace > aside[data-layout="rail"] { border-radius: 1.8rem; background: linear-gradient(165deg, #19253deF, #141e31f5); box-shadow: 0 20px 60px #07102230; }
@@ -426,3 +494,37 @@
 @media (prefers-reduced-transparency: reduce) { .workspace .atlas-chat.assistant-workspace[data-mode="page"] { background: var(--white); } }
 .atlas-demo-notice { width:min(100%,91rem); margin:0 auto 1rem; padding:.8rem 1rem; display:flex; align-items:center; flex-wrap:wrap; gap:.65rem 1rem; border:1px solid #8ad4b1; border-radius:1rem; background:#dcfce7; color:#123e31; font-size:.82rem; }
 .atlas-demo-notice span { flex:1 1 24rem; line-height:1.4; }.atlas-demo-notice a { color:#104e3b; font-weight:700; }.atlas-demo-notice button { color:#123e31; background:#fff; border:1px solid #8ad4b1; border-radius:.6rem; padding:.5rem .8rem; }
+
+/* Shared reading surfaces: use spacing and dividers to group information. */
+.workspace[data-theme="light"] {
+  --paper: #f3f6f4; --white: #ffffff; --ink: #192b28; --muted: #546963;
+  --line: #d9e3de; --purple: #235f51; --green: #236957; --blue: #285f73;
+  --mint: #e4f3eb; --sky: #e4f0f2; --lilac: #e3f0e9; --hover: #e8f0ec;
+  --atlas-action: #195e4d; --atlas-glass: #ffffffdf; --atlas-glass-edge: #859d913d;
+  --atlas-aura-violet: #bcded466; --atlas-aura-mint: #d2ebe066;
+  --atlas-contour: #5c948529; --atlas-secondary-contour: #699c8e28;
+}
+.workspace[data-theme="dark"] {
+  --paper: #111b1a; --white: #1b2927; --ink: #edf5f0; --muted: #afc3ba;
+  --line: #374b43; --purple: #a6e2c9; --green: #a6e2c9; --blue: #abd8e0;
+  --mint: #28483b; --sky: #243f42; --lilac: #2a4539; --hover: #2b4038;
+  --atlas-glass: #1d2d29ed; --atlas-glass-edge: #87ad9845;
+  --atlas-aura-violet: #3b76644a; --atlas-aura-mint: #447a6440;
+  --atlas-contour: #82ba9b2e; --atlas-secondary-contour: #82ba9b24;
+}
+.workspace > aside#workspace-sidebar { background: linear-gradient(160deg, #1d3932, #142b28); border-color: #a1c5b63d; }
+.workspace .panel:not(.atlas-chat) { background: var(--white); border-color: var(--line); border-radius: .9rem; box-shadow: none; }
+.workspace .panel-head { border-bottom: 1px solid var(--line); padding-bottom: .9rem; }
+.workspace .feature-stat { background: transparent; border-color: var(--line); border-radius: .75rem; }
+.workspace .atlas-section-nav { background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; padding: .15rem 0 .5rem; }
+.workspace .atlas-section-nav button { border-radius: .65rem; }
+.workspace .calendar-workspace .calendar-grid { gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: .8rem; overflow: hidden; }
+.workspace .calendar-workspace .calendar-day { border-radius: 0; transform: none; }
+.workspace .calendar-workspace .calendar-day:hover { transform: none; }
+.workspace .calendar-workspace .day-agenda { border-radius: .8rem; background: var(--white); }
+.workspace .table-scroll { max-width: 100%; }
+.workspace table { font-variant-numeric: tabular-nums; }
+.workspace :is(button, summary, input, select, textarea):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace :is(button, .calendar-day) { transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
+}

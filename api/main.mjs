@@ -4,6 +4,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import { Storage } from "@google-cloud/storage";
 import { GoogleAuth } from "google-auth-library";
 import { randomUUID } from "node:crypto";
+import { createFirestoreRateLimitStore } from "./rate-limit-store.mjs";
 import { createApi, resolveUpdate } from "./app.mjs";
 import { createCloud } from "./cloud-store.mjs";
 import { assistantCatalog, createUsage } from "./assistant.mjs";
@@ -17,6 +18,7 @@ if (process.env.K_SERVICE && (process.env.FIREBASE_AUTH_EMULATOR_HOST || process
 
 const firebase = initializeApp({projectId});
 const db = getFirestore(firebase);
+const rateLimitStore = createFirestoreRateLimitStore({db, secret: process.env.ATLAS_RATE_LIMIT_SECRET});
 const ref = db.collection("atlasVaults").doc(ownerUid);
 const storage = {
   async read() {
@@ -78,6 +80,7 @@ const assistant = cloudAi ? {
 const market = cloud ? {dhanToken: process.env.ATLAS_DHAN_DATA_TOKEN} : undefined;
 const app = await createApi({
   ownerUid, verifyToken: token => auth.verifyIdToken(token, true), storage, cloud, assistant, market,
+  rateLimitStore,
   releaseRevision: release,
   auditLog: process.env.ATLAS_HTTP_LOGGING === "true" ? event => process.stdout.write(JSON.stringify(event) + "\n") : undefined
 });
