@@ -128,7 +128,10 @@ async function main() {
   await send("Page.navigate", {url: origin});
   await until("!!document.querySelector('[name=confirm]')");
   assert.equal(await evaluate("document.querySelector('.atlas-welcome h1').textContent"), "Create a workspace");
-  assert.equal(await evaluate("document.querySelector('.atlas-welcome-cloud button')?.textContent.includes('Continue with Google')"), true, "Google cloud connection is offered separately from the local passphrase");
+  const cloudConfigured = Boolean(process.env.NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY && process.env.NEXT_PUBLIC_ATLAS_FIREBASE_AUTH_DOMAIN &&
+    process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT && process.env.NEXT_PUBLIC_ATLAS_ORIGIN);
+  if (cloudConfigured) assert.equal(await evaluate("document.querySelector('.atlas-welcome-cloud button')?.textContent.includes('Continue with Google')"), true,
+    "Google sign-in is offered separately from the local passphrase when the private cloud is configured");
   await send("Emulation.setEmulatedMedia", {features:[{name:"prefers-color-scheme", value:"dark"}]});
   assert.equal(await evaluate("getComputedStyle(document.body).colorScheme === 'dark' && getComputedStyle(document.body).backgroundColor === 'rgb(17, 27, 26)'"), true, "Entry follows a dark system theme before workspace unlock");
   if (process.env.ATLAS_SCREENSHOT_LOGIN_DARK) {
