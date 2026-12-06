@@ -55,6 +55,8 @@ test("HTTP API to FastAPI and ADK", {timeout:90_000}, async t => {
   };
   const api = await createApi({
     ownerUid:"fixture-owner", storage:{}, verifyToken:async token => ({uid:token === auth.authorization.slice(7) ? "fixture-owner" : "another-user"}),
+    // This integration harness isolates API-to-worker behavior; distributed rate limiting is covered by API tests.
+    rateLimitEnabled:false,
     assistant:{catalog:assistantCatalog({[model]:{location:"global",input:1.5,output:7.5}}),
       usage:{
         read:async () => ({runs:[...runs.values()]}),

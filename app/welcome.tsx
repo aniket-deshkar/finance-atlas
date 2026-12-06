@@ -1,6 +1,6 @@
 "use client";
 
-import {useState, type FormEvent} from "react";
+import {useEffect, useState, type FormEvent} from "react";
 import {Icon} from "./icons";
 
 export function GoogleMark() {
@@ -28,33 +28,22 @@ type WelcomeProps = {
 export function Welcome(props: WelcomeProps) {
   const {checking, existing, remoteVault, connected, cloudAvailable, desktop, busy, error, connect, submit} = props;
   const [revealed, setRevealed] = useState(false);
+  useEffect(() => { setRevealed(false); }, [existing, remoteVault, checking]);
   const unlocking = existing || remoteVault;
   const title = checking ? "Open Finance Atlas" : remoteVault ? "Unlock your cloud workspace" : existing ? "Unlock your workspace" : "Create a workspace";
   const description = checking ? "Checking for an encrypted vault on this device." : unlocking
-    ? "Enter your vault passphrase to open your accounts and transactions."
-    : "Choose a vault passphrase to encrypt your accounts and transactions on this device.";
+    ? "Enter the passphrase you chose for this vault."
+    : "Choose a passphrase to encrypt your workspace on this device.";
   return <main className="atlas-welcome" data-state={checking ? "checking" : unlocking ? "unlock" : "create"}>
     <div className="atlas-login-lights" aria-hidden="true"><i /><i /><i /></div>
-    <section className="atlas-welcome-story" aria-label="Finance Atlas overview">
-      <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
-      <div className="atlas-welcome-editorial">
-        <h2>See where your money stands.</h2>
-        <p>Your accounts, spending and plans in one private workspace.</p>
-        <div className="atlas-welcome-art" aria-hidden="true">
-          <div className="atlas-welcome-orbit" />
-          <div className="atlas-welcome-globe" />
-        </div>
-      </div>
-      <p className="atlas-welcome-security"><Icon name="shield" /> Encrypted on your device</p>
-    </section>
     <section className="atlas-welcome-entry" aria-labelledby="atlas-welcome-title">
-      <div className="atlas-welcome-brand atlas-welcome-mobile"><span><Icon name="compass" /></span>Finance Atlas</div>
       <div className="atlas-welcome-card">
+        <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
         <h1 id="atlas-welcome-title">{title}</h1>
         <p id="atlas-welcome-note">{description}</p>
         {checking ? <p role={error ? "alert" : "status"} className={error ? "error" : "muted"}>{error || "Checking local storage…"}</p> : <>
-          {connected && !existing && <p className="atlas-welcome-connected" role="status"><GoogleMark /> Google connected</p>}
-          <form onSubmit={submit} aria-describedby="atlas-welcome-note">
+          {connected && !existing && <p className="atlas-welcome-connected" role="status"><GoogleMark /> Google connected. Enter your vault passphrase to continue.</p>}
+          <form onSubmit={event => {setRevealed(false); submit(event);}} aria-describedby="atlas-welcome-note">
             <div className="atlas-welcome-field">
               <label htmlFor="vault-passphrase">Vault passphrase</label>
               <div className="atlas-welcome-password">
@@ -75,6 +64,7 @@ export function Welcome(props: WelcomeProps) {
           </form>
           {cloudAvailable && !existing && !connected && <div className="atlas-welcome-cloud">
             <button type="button" disabled={busy} onClick={connect}><GoogleMark /> Continue with Google</button>
+            <small>Google connects cloud features. You still need your vault passphrase.</small>
           </div>}
         </>}
         {desktop && <p className="atlas-welcome-desktop"><Icon name="shield" /> Finance Atlas for Windows</p>}
