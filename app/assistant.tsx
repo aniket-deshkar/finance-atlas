@@ -278,6 +278,10 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
         {loading && <><article className="atlas-message" data-role="user"><small>You</small><p>{rawQuestion}</p></article>
           <article className="atlas-message" data-role="assistant"><small>Assistant</small><p><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Preparing your answer…</p></article></>}
       </div>
+      {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 3).map(item => <button
+        type="button" key={item.label} title={item.text} onClick={() => chooseStarter(item)}>
+        <span><Icon name={item.icon} /></span>{item.label}<Icon name="right" />
+      </button>)}</div>}
       <form className="assistant-composer" onSubmit={event => {event.preventDefault();requestSend();}}>
         {attachments.length > 0 && <div className="atlas-chat-chips">{attachments.map(item => <button type="button" key={item.link.ref}
           disabled={loading} aria-label={"Remove reference to " + item.link.label}

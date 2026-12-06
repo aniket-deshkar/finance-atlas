@@ -6,8 +6,8 @@ import { addEntry, balance, field, hasReversal, minor, money, monthLabel, monthS
 import { cardCycle, cardUsage, cashMetrics, categoryActual, debtRows, matchRecordedBills, netPosition, reconcileBalance,
   repeatingPayments, settingsV6, simulateDebt, sum } from "../lib/finance";
 import { attachReceipt, base64, csvEncode, decodeStatementFile, download, importStatement, inferStatementDateOrder, receiptArchive, reviewStatement, statementColumns, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
-import { accountName, amount, Check, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
-import { deriveKey, deviceBackupLimit, deviceRecord, exportDeviceRecords, openEncryptedBackup, restoreDeviceRecords, serializeEnvelope, snapshots, type Envelope } from "../lib/vault";
+import { accountName, amount, Check, dateText, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
+import { deriveKey, deviceBackupLimit, deviceRecord, exportDeviceRecords, hasDeviceRecords, openEncryptedBackup, restoreDeviceRecords, serializeEnvelope, snapshots, type Envelope } from "../lib/vault";
 import { documentDigest, saveDocumentIndex } from "./documents";
 import { readPdf, rowKey, statementCsvFromText } from "../lib/documents";
 import type { BackupControls } from "./backup";
@@ -30,7 +30,8 @@ export function DebtView(props: FeatureProps) {
     </Table><p className="muted">Future card EMI principal is an estimate of blocked credit limit. Card repayments reduce actual outstanding. Card interest varies and is excluded from fixed-rate payoff simulations.</p></Panel>
     <Panel title="Bank loans & manual debts" action={<button className="primary" onClick={() => setEditing({})}>+ Add manual debt</button>}>
       <Table headers={["Debt", "Outstanding principal", "Remaining installments", "APR / minimum", ""]}>{debts.filter(d => d.source !== "Credit card").map(d =>
-        <tr key={field(d, "id")}><td>{field(d, "name")}<small>{field(d, "source")}</small></td><td>{d.known ? money(Number(d.balance)) : "Principal not entered"}</td>
+        <tr key={field(d, "id")}><td>{field(d, "name")}<small>{field(d, "source")}</small></td><td>{d.known ? money(Number(d.balance)) : d.hasPrincipal ? (d.snapshotDate ? "Not available for this date" : "Date unknown — refresh balance") : "Principal not entered"}
+          {typeof d.snapshotDate === "string" && d.snapshotDate && <small>Balance recorded {dateText(d.snapshotDate)}</small>}</td>
           <td>{typeof d.remainingInstallments === "number" ? money(d.remainingInstallments) : "—"}</td><td>{d.apr === null || d.apr === undefined ? "APR unset" : String(d.apr) + "%"}
             <small>{typeof d.minPay === "number" ? money(minor(d.minPay)) + " / month" : ""}</small></td><td><button onClick={() => setEditing(d)}>Update balance / terms</button></td></tr>)}
       </Table>
@@ -361,8 +362,39 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
   const [pastDevice, setPastDevice] = useState<Envelope | null>(null);
   const [deviceMessage, setDeviceMessage] = useState("");
   const [deviceBusy, setDeviceBusy] = useState(false);
+  const [libraryStatus, setLibraryStatus] = useState<"checking" | "empty" | "available" | "unknown">("checking");
+  const [ledgerPrepared, setLedgerPrepared] = useState(false);
+  const [ledgerBackupError, setLedgerBackupError] = useState("");
+  const [libraryPrepared, setLibraryPrepared] = useState(false);
+  const [ledgerAcknowledged, setLedgerAcknowledged] = useState(false);
+  const [libraryAcknowledged, setLibraryAcknowledged] = useState(false);
+  const [ledgerRestore, setLedgerRestore] = useState("Not confirmed in this session. If a previous restore was interrupted, inspect the workspace before trying again.");
+  const [libraryRestore, setLibraryRestore] = useState("Not confirmed in this session. If a previous restore was interrupted, inspect the device library before trying again.");
   const deviceOperation = useRef<AbortController | null>(null);
   useEffect(() => () => {deviceOperation.current?.abort();}, [section, vaultKey]);
+  useEffect(() => {
+    let active = true, request = 0;
+    setLibraryStatus("checking");setLedgerPrepared(false);setLedgerBackupError("");setLibraryPrepared(false);
+    setLedgerAcknowledged(false);setLibraryAcknowledged(false);
+    const refresh = () => {
+      if (section !== "Data, backup & security") return;
+      const current = ++request;
+      setLibraryPrepared(false);setLibraryAcknowledged(false);
+      setLibraryStatus("checking");
+      void hasDeviceRecords(envelope.salt)
+        .then(present => {if (active && current === request) setLibraryStatus(present ? "available" : "empty");})
+        .catch(() => {if (active && current === request) setLibraryStatus("unknown");});
+    };
+    const restored = () => setLedgerRestore("Ledger restored. Review the ledger and restore the device library separately if needed.");
+    refresh();
+    window.addEventListener("atlas-documents-changed", refresh);
+    window.addEventListener("atlas-device-records-changed", refresh);
+    window.addEventListener("atlas-device-library-restored", refresh);
+    window.addEventListener("atlas-ledger-backup-restored", restored);
+    return () => {active = false;window.removeEventListener("atlas-documents-changed", refresh);window.removeEventListener("atlas-device-records-changed", refresh);window.removeEventListener("atlas-device-library-restored", refresh);window.removeEventListener("atlas-ledger-backup-restored", restored);};
+  }, [section, vaultKey, envelope.salt]);
+  useEffect(() => {setLedgerPrepared(false);setLedgerBackupError("");setLedgerAcknowledged(false);}, [envelope.revision]);
+  useEffect(() => {setLedgerRestore("Not confirmed in this session. If a previous restore was interrupted, inspect the workspace before trying again.");setLibraryRestore("Not confirmed in this session. If a previous restore was interrupted, inspect the device library before trying again.");}, [section, vaultKey]);
 
   async function useDeviceBackup(action: (signal: AbortSignal) => Promise<string>) {
     if (deviceOperation.current) return false;
@@ -398,6 +430,18 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
         <button disabled={busy}>Save vault preferences</button>
       </form>
       <p className="muted">Unlock with your vault passphrase after inactivity. Unsaved form edits are discarded when the vault locks.</p>
+    </Panel><Panel title="Back up this workspace" subtitle="Two separate encrypted files cover different parts of this device.">
+      <p>The ledger file contains transactions and attached receipts. The device library file contains document originals, extracted records and Assistant history. Cloud ledger sync does not include the device library.</p>
+      <p className="muted">These files are separate snapshots and may contain data from different times. Other devices may have their own documents and chat history.</p>
+      <div className="stack">
+        <div><strong>1. Ledger and receipts</strong><p role="status">{ledgerBackupError || (ledgerPrepared ? "Download prepared. Check that your browser saved the file." : "Not prepared in this session.")}</p>
+          <button type="button" disabled={busy} onClick={() => {setLedgerPrepared(false);setLedgerAcknowledged(false);setLedgerBackupError("");try {download("Finance_Atlas_" + asOf + ".atlasenc", serializeEnvelope(envelope));setLedgerPrepared(true);} catch {setLedgerBackupError("The ledger backup could not be prepared. Try again.");}}}>Prepare ledger backup</button>
+          {ledgerPrepared && <label className="checkbox"><input type="checkbox" checked={ledgerAcknowledged} onChange={e => setLedgerAcknowledged(e.currentTarget.checked)} />I have saved the ledger file</label>}</div>
+        <div><strong>2. Documents and Assistant history</strong><p role="status">{deviceBusy ? "Preparing device library…" : libraryPrepared ? "Download prepared. Check that your browser saved the file." : libraryStatus === "checking" ? "Checking this vault’s device library…" : libraryStatus === "empty" ? "No device library records were found for this vault on this device." : libraryStatus === "unknown" ? "Could not check this device library. Try the individual export below." : "A separate device library backup is needed."}</p>
+          <button type="button" disabled={busy || deviceBusy || libraryStatus === "checking" || libraryStatus === "empty"} onClick={() => {setLibraryPrepared(false);setLibraryAcknowledged(false);void useDeviceBackup(async signal => {const message = await downloadDevice(envelope, vaultKey, signal);setLibraryPrepared(true);return message;});}}>Prepare device library backup</button>
+          {libraryPrepared && <label className="checkbox"><input type="checkbox" checked={libraryAcknowledged} onChange={e => setLibraryAcknowledged(e.currentTarget.checked)} />I have saved the device library file</label>}
+          {deviceMessage && <p role="status">{deviceMessage}</p>}</div>
+      </div>
     </Panel><Panel title="Encrypted ledger backups">
       <div className="backup-summary"><strong>Automatic recovery on this device</strong><span role="status">{backups.localStatus}</span></div>
       <p className="muted">Finance Atlas keeps an encrypted recovery copy when you unlock the workspace or save changes. Clearing app storage also clears these copies.</p>
@@ -422,8 +466,13 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
       </div>
       {deviceMessage && <p role="status">{deviceMessage}</p>}
     </Panel>
-    <Panel title="Encrypted restore & recovery">
-      <label>Restore encrypted backup<input type="file" accept=".atlasenc,application/json" onChange={async e => {const file = e.target.files?.[0];e.target.value = "";if (file && file.size <= 42_000_000) setEncrypted(await file.text());}} /></label>
+    <Panel title="Restore this workspace" subtitle="Restore each part separately; neither operation restores the other.">
+      <p>Files may come from different devices or points in time. Their contents cannot be automatically matched. A completed step is not rolled back if the other step fails.</p>
+      <p><strong>1. Ledger and receipts:</strong> select an encrypted ledger backup, unlock it, review the preview and confirm replacement.</p>
+      <p role="status">{ledgerRestore}</p>
+      <p><strong>2. Documents and Assistant history:</strong> use the device-library restore above after reviewing the ledger. The destination library must be empty; export its records first if needed.</p>
+      <p role="status">{libraryRestore}</p>
+      <label>Restore encrypted backup<input type="file" accept=".atlasenc,application/json" onChange={async e => {const file = e.target.files?.[0];e.target.value = "";if (!file) return;if (file.size > 42_000_000) {setLedgerRestore("Choose an encrypted ledger backup no larger than 42 MB.");return;}try {setEncrypted(await file.text());} catch {setLedgerRestore("The selected backup could not be read. Choose it again.");}}} /></label>
       <button className="section-gap" onClick={async () => setRecovery(await snapshots())}>Browse local recovery snapshots</button>
       <p className="muted">Restores are previewed before replacing the workspace. Browser recovery copies can be erased when site data is cleared.</p>
     </Panel></>}
@@ -551,11 +600,16 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
       <Select name="category" label="Category" options={[...new Set([...ledger.categories.expense, ...ledger.categories.income])].map(c => ({id: c, name: c}))} /><Input name="note" label="Notes / tags" required={false} />
     </Editor>}
     {encrypted && <Editor title="Unlock backup for preview" {...props} close={() => setEncrypted("")} submit="Preview restore" onSave={async data => {
-      const restored = await openEncryptedBackup(encrypted, String(data.get("passphrase") ?? ""));previewRestore(restored);return true;
+      try {const restored = await openEncryptedBackup(encrypted, String(data.get("passphrase") ?? ""));previewRestore(restored);return true;}
+      catch (error) {if (error instanceof DOMException && error.name === "OperationError") throw Error("The backup passphrase is incorrect or the file was damaged.");throw error;}
     }}><Input name="passphrase" label="Backup passphrase" type="password" /></Editor>}
     {deviceBackup && <Editor title="Restore device backup" {...props} busy={busy || deviceBusy}
       close={() => setDeviceBackup(null)} submit="Restore device library" onSave={data => useDeviceBackup(async signal => {
-        const count = await restoreDeviceRecords(await deviceBackup.text(), String(data.get("passphrase") ?? ""), envelope, vaultKey, signal);
+        setLibraryRestore("Restoring device library. If interrupted, inspect the destination before trying again.");
+        let count: number;
+        try {count = await restoreDeviceRecords(await deviceBackup.text(), String(data.get("passphrase") ?? ""), envelope, vaultKey, signal);signal.throwIfAborted();}
+        catch (error) {if (!signal.aborted) setLibraryRestore("Restore not confirmed. Inspect the device library before retrying; a previously completed ledger restore remains in place.");throw error;}
+        setLibraryRestore(count + " encrypted device records restored. Check the restored documents and Assistant history.");
         window.dispatchEvent(new Event("atlas-documents-changed"));
         window.dispatchEvent(new Event("atlas-device-library-restored"));
         return count + " encrypted device records restored.";

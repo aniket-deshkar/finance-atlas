@@ -25,10 +25,17 @@ function parseUpdate(body) {
   return { expectedRevision, envelope: {version, revision, salt, iv, ciphertext} };
 }
 
-export async function createApi({ ownerUid, verifyToken, storage, cloud, assistant, market, rateLimitEnabled = true, auditLog, releaseRevision }) {
+export async function createApi({ ownerUid, verifyToken, storage, cloud, assistant, market, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision }) {
   if (!ownerUid || !verifyToken || !storage) throw new Error("Configure the owner identity and encrypted vault store.");
+  if (rateLimitEnabled && !rateLimitStore) throw new Error("Configure the shared API rate-limit store.");
   const app = Fastify({bodyLimit: 710_000, requestTimeout: 40_000, logger: false, requestIdHeader: false, genReqId: () => randomUUID()});
-  if (rateLimitEnabled) await app.register(rateLimit, {max: 90, timeWindow: "1 minute"});
+  if (rateLimitEnabled) await app.register(rateLimit, {
+    max: 90,
+    timeWindow: "1 minute",
+    store: rateLimitStore,
+    skipOnError: false,
+    keyGenerator: request => `${request.ip}\0${request.routeOptions.url || "unmatched"}`
+  });
   app.addHook("onRequest", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     reply.header("X-Request-Id", request.id);
@@ -51,8 +58,8 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
   });
   if (cloud || assistant) app.options("/v1/*", async (_request, reply) => reply.code(403).send());
   const health = async () => ({status: "ok", ...(releaseRevision ? {revision: releaseRevision} : {})});
-  app.get("/health", health);
-  app.get("/healthz", health);
+  app.get("/health", {config: {rateLimit: false}}, health);
+  app.get("/healthz", {config: {rateLimit: false}}, health);
 
   async function owner(request, reply) {
     const match = /^Bearer ([A-Za-z0-9_.-]{20,8192})$/.exec(request.headers.authorization ?? "");
@@ -87,8 +94,9 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
   }
 
   app.setErrorHandler((error, _request, reply) => {
-    const status = error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
-    reply.code(status).send({error: status === 500 ? "Vault service unavailable." : "The request could not be accepted."});
+    const status = error.code === "ATLAS_RATE_LIMIT_STORE_UNAVAILABLE" ? 503
+      : error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
+    reply.code(status).send({error: status === 500 || status === 503 ? "Vault service unavailable." : "The request could not be accepted."});
   });
   return app;
 }

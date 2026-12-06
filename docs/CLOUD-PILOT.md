@@ -36,7 +36,11 @@ the pilot.
    signer identity for custom tokens, with no downloaded JSON key. Give the worker
    identity Vertex AI User and keep it out of the database and bucket. Grant the API
    identity Cloud Run Invoker on the worker. Configure source deployment permissions
-   for the deployer and Cloud Build separately from those runtime identities.
+   for the deployer and Cloud Build separately from those runtime identities. The API
+  also requires its own Secret Manager `atlas-rate-limit-hmac` key and the
+  `atlasRateLimits.expiresAt` Firestore TTL policy. Follow the [rate-limit setup,
+  rotation and rollback guide](RATE-LIMITING.md); never share the production key
+  with staging or the worker.
 5. Configure a monthly ₹1,000 alert budget and check current region prices and
    Vertex AI model availability. Use a GA model that supports structured
    output in your project and chosen Vertex region. Pin that model ID in the worker
@@ -78,7 +82,7 @@ gcloud run deploy finance-atlas-agent --project $atlasProject --region asia-sout
 
 $atlasAgentUrl = gcloud run services describe finance-atlas-agent --project $atlasProject --region asia-south1 --format 'value(status.url)'
 gcloud run services add-iam-policy-binding finance-atlas-agent --project $atlasProject --region asia-south1 --member "serviceAccount:$atlasApiAccount" --role roles/run.invoker
-gcloud run deploy finance-atlas-api --project $atlasProject --region asia-south1 --source api --service-account $atlasApiAccount --no-invoker-iam-check --min 0 --max 1 --timeout 55 --set-env-vars "ATLAS_FIREBASE_PROJECT=$atlasProject,ATLAS_OWNER_UID=$atlasOwner,ATLAS_SYNC_BUCKET=$atlasBucket,ATLAS_AGENT_URL=$atlasAgentUrl,ATLAS_ENABLE_AI=false"
+gcloud run deploy finance-atlas-api --project $atlasProject --region asia-south1 --source api --service-account $atlasApiAccount --update-secrets 'ATLAS_RATE_LIMIT_SECRET=atlas-rate-limit-hmac:1' --no-invoker-iam-check --min 0 --max 1 --timeout 55 --set-env-vars "ATLAS_FIREBASE_PROJECT=$atlasProject,ATLAS_OWNER_UID=$atlasOwner,ATLAS_SYNC_BUCKET=$atlasBucket,ATLAS_AGENT_URL=$atlasAgentUrl,ATLAS_ENABLE_AI=false"
 
 $env:NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY = 'your-firebase-browser-api-key'
 $env:NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT = $atlasProject

@@ -22,6 +22,36 @@ const loan = {id: "loan", title: "Bank loan", kind: "bank", emi: 21700, financed
 const statement = {id: "statement", cardId: "card", statementDate: "2026-11-05", dueDate: "2026-11-20", billAmount: 2000, minimumDue: 100, reference: ""};
 function fixture() {return validateFinance({...blank(), accounts: [structuredClone(bank), structuredClone(target), structuredClone(card)]}, now);}
 
+test("loan principal snapshots apply only from their valid effective date", () => {
+  const s = upsertLoan(fixture(), loan, now);
+  s.settings.dailyV6 = {...s.settings.dailyV6, loanPrincipal: {loan: 5000}, loanPrincipalDates: {loan: "2026-12-01"}};
+  const original = structuredClone(s);
+  const getLoan = date => debtRows(s, date).find(d => d.loanId === "loan");
+  const before = getLoan("2026-11-30");
+  assert.equal(before.known, false);
+  assert.equal(before.balance, null);
+  assert.equal(before.snapshotDate, "2026-12-01");
+  assert.equal(netPosition(s, "2026-11-30").unknown, 1);
+  assert.equal(netPosition(s, "2026-11-30").debt, 0);
+  for (const date of ["2026-12-01", "2026-12-02"]) {
+    assert.equal(getLoan(date).known, true);
+    assert.equal(getLoan(date).balance, 500000);
+    assert.equal(netPosition(s, date).debt, 500000);
+    assert.equal(netPosition(s, date).unknown, 0);
+  }
+  assert.deepEqual(s, original, "calculation must not mutate the saved ledger");
+  for (const date of [undefined, "2026-02-30", "not-a-date"]) {
+    s.settings.dailyV6.loanPrincipalDates = date === undefined ? {} : {loan: date};
+    const preserved = structuredClone(s);
+    assert.equal(getLoan("2026-12-02").known, false);
+    assert.equal(getLoan("2026-12-02").balance, null);
+    assert.equal(netPosition(s, "2026-12-02").unknown, 1);
+    assert.deepEqual(s, preserved);
+  }
+  delete s.settings.dailyV6.loanPrincipal.loan;
+  assert.equal(getLoan("2026-12-02").hasPrincipal, false);
+});
+
 test("legacy monthly plans migrate without changing payment history or short-month due days", () => {
   let s = fixture();
   const rule = {id: "old", name: "Utility", amount: 250, dueDay: 31, startMonth: "2026-02", category: "Utilities", accountId: "bank", active: true, extension: {keep: true}};
@@ -301,6 +331,16 @@ test("encrypted portable snapshots round-trip with a passphrase and reject the w
   assert.equal(text.includes("Salary bank"), false);
   assert.deepEqual(await openEncryptedBackup(text, password), s);
   await assert.rejects(openEncryptedBackup(text, "different password"));
+});
+
+test("legacy encrypted ledger backups remain readable and reject incorrect passphrases", async () => {
+  const password = "fictional-legacy-passphrase", salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name:"PBKDF2", salt, iterations:250000, hash:"SHA-256"}, material, {name:"AES-GCM", length:256}, false, ["encrypt"]);
+  const ledger = blank(), ciphertext = await crypto.subtle.encrypt({name:"AES-GCM", iv}, key, new TextEncoder().encode(JSON.stringify(ledger)));
+  const archive = JSON.stringify({format:"finance-atlas-enc-v1", iterations:250000, cipher:"AES-256-GCM", salt:base64(salt), iv:base64(iv), data:base64(new Uint8Array(ciphertext))});
+  assert.deepEqual(await openEncryptedBackup(archive, password), ledger);
+  await assert.rejects(openEncryptedBackup(archive, "wrong-fictional-passphrase"));
 });
 
 test("CSV reconciliation matches both sides of transfers and card payments without duplication", () => {

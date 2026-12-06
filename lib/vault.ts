@@ -84,6 +84,19 @@ function database(): Promise<IDBDatabase> {
   });
 }
 
+// Report only whether this vault has local device records; never read their contents.
+export async function hasDeviceRecords(salt: Uint8Array<ArrayBuffer>): Promise<boolean> {
+  const db = await database();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(recordsStore, "readonly");
+      const request = tx.objectStore(recordsStore).count(scopeRange(base64(salt)));
+      tx.oncomplete = () => resolve(request.result > 0);
+      tx.onabort = tx.onerror = () => reject(tx.error ?? Error("The device library status could not be checked."));
+    });
+  } finally { db.close(); }
+}
+
 export async function deviceRecord<T>(scope: string, id: string, key: CryptoKey, value?: T): Promise<T | undefined> {
   const db = await database();
   const recordId = scope + "/" + id;
@@ -100,6 +113,7 @@ export async function deviceRecord<T>(scope: string, id: string, key: CryptoKey,
       tx.oncomplete = () => resolve(sealed ? undefined : request.result);
       tx.onabort = tx.onerror = () => reject(tx.error ?? Error("Local storage could not be updated."));
     });
+    if (sealed && typeof window !== "undefined") window.dispatchEvent(new Event("atlas-device-records-changed"));
     if (!result) return value;
     const clear = await crypto.subtle.decrypt({name: "AES-GCM", iv: result.iv, additionalData}, key, result.data);
     try {return JSON.parse(decoder.decode(clear)) as T;}
