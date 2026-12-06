@@ -318,6 +318,10 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
             <button type="button" className="primary" onClick={() => void send()}>Send for analysis</button></div>
         </div>}
       </form>
+      {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 3).map(item => <button
+        type="button" key={item.label} title={item.text} onClick={() => chooseStarter(item)}>
+        <span><Icon name={item.icon} /></span>{item.label}<Icon name="right" />
+      </button>)}</div>}
       {full && attachment && renderDocuments(document => {
         const hints = documentHints(document);
         const values: Record<string,number> = {};
