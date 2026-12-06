@@ -14,7 +14,7 @@ npm.cmd ci --prefix api
 npm.cmd test --prefix api
 ```
 
-`npm run build` creates `out/release.json` and `firebase.release.json`. Supply `ATLAS_RELEASE_SHA` with the full commit ID for a release. Use the generated Firebase configuration for Hosting deploys and emulators. It authorizes the inline scripts in the static export by hash. It also pins Hosting rewrites to the ready API revision and leaves hashed assets immutable.
+`npm run build` creates `out/release.json` and `firebase.release.json`. Supply `ATLAS_RELEASE_SHA` with the full commit ID for a release. Use the generated Firebase configuration for Hosting deploys and emulators. It authorizes the inline scripts in the static export by hash. It pins `/v1/**` to the ready API revision and leaves hashed assets immutable. `/health` follows the service's current default revision; keeping it unpinned avoids duplicate Cloud Run tag updates for the API service during Hosting finalization.
 
 The worker installs the hash-locked dependencies in `agent/requirements.txt`. To change them, edit `agent/requirements.in`, regenerate with `uv pip compile --python-version 3.12 --universal --generate-hashes --output-file agent/requirements.txt agent/requirements.in`, then run the tests from `agent/` using Python 3.12. The ADK tests substitute a model fixture while exercising the real runner.
 
