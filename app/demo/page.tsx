@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 import {useEffect} from "react";
 const demo = "https://finance-atlas-demo-28fd15da.web.app/";
 export default function DemoRedirect() {
