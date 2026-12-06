@@ -60,11 +60,20 @@ jobs:
           set -euo pipefail
           project="$NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT"
           region=asia-south1
+          api_account="atlas-api@$project.iam.gserviceaccount.com"
+          # Staging must have its own 256-bit atlas-rate-limit-hmac secret (version 1),
+          # accessible only to this API runtime identity, and the TTL policy enabled.
+          gcloud firestore fields ttls update expiresAt --collection-group atlasRateLimits \
+            --enable-ttl --project "$project"
           gcloud run deploy finance-atlas-agent --project "$project" --region "$region" --source agent \
             --invoker-iam-check --no-allow-unauthenticated --timeout 45 --concurrency 4
           gcloud run deploy finance-atlas-api --project "$project" --region "$region" --source api \
+            --service-account "$api_account" --update-secrets 'ATLAS_RATE_LIMIT_SECRET=atlas-rate-limit-hmac:1' \
             --no-invoker-iam-check --timeout 55 --concurrency 4 \
             --update-env-vars "ATLAS_RELEASE_SHA=$ATLAS_RELEASE_SHA,ATLAS_HTTP_LOGGING=true"
+          ttl_state="$(gcloud firestore fields ttls list --collection-group atlasRateLimits --project "$project" \
+            --format='value(state)' --filter='field=expiresAt')"
+          [[ "$ttl_state" == ACTIVE ]]
           worker_url="$(gcloud run services describe finance-atlas-agent --project "$project" --region "$region" --format 'value(status.url)')"
           status="$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' "$worker_url/")"
           [[ "$status" == 401 || "$status" == 403 ]]
