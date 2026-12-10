@@ -43,6 +43,7 @@ export function orderedViews(s: Ledger): View[] {
     const aIndex = order.indexOf(viewIds[a]), bIndex = order.indexOf(viewIds[b]);
     return (aIndex < 0 ? 1000 + views.indexOf(a) : aIndex) - (bIndex < 0 ? 1000 + views.indexOf(b) : bIndex);
   });
-  return sorted.filter(view => view === "Overview" || view === "Assistant" || view === "Data & settings" || !hidden.includes(viewIds[view]));
+  const assistantEnabled = process.env.NEXT_PUBLIC_ATLAS_DEMO !== "true";
+  return sorted.filter(view => view === "Overview" || view === "Data & settings" || (view === "Assistant" ? assistantEnabled : !hidden.includes(viewIds[view])));
 }
 export const widgetVisible = (s: Ledger, id: string) => !((row(s.settings.uiCustomization).hiddenWidgets as string[] | undefined) ?? []).includes(id);

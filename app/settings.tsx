@@ -20,15 +20,17 @@ function watchViewport(update: () => void) {
   return () => query.removeEventListener("change", update);
 }
 
-export function SettingsLayout({selected, onSelect, children}: {
-  selected: SettingsGroup; onSelect: (group: SettingsGroup) => void; children: ReactNode;
+export function SettingsLayout({selected, onSelect, hideAi = false, children}: {
+  selected: SettingsGroup; onSelect: (group: SettingsGroup) => void; hideAi?: boolean; children: ReactNode;
 }) {
-  const group = settingGroups[selected];
+  const effective = hideAi && selected === "AI & providers" ? "Appearance & navigation" : selected;
+  const group = settingGroups[effective];
   const narrow = useSyncExternalStore(watchViewport, isNarrow, () => false);
-  return <Tabs.Root className="atlas-preferences" value={selected} orientation={narrow ? "horizontal" : "vertical"}
-    onValueChange={({value}) => {if (Object.hasOwn(settingGroups, value)) onSelect(value as SettingsGroup);}}>
+  const keys = (Object.keys(settingGroups) as SettingsGroup[]).filter(key => !hideAi || key !== "AI & providers");
+  return <Tabs.Root className="atlas-preferences" value={effective} orientation={narrow ? "horizontal" : "vertical"}
+    onValueChange={({value}) => {if (Object.hasOwn(settingGroups, value) && (!hideAi || value !== "AI & providers")) onSelect(value as SettingsGroup);}}>
     <Tabs.List className="atlas-preference-list" aria-label="Settings sections">
-      {(Object.keys(settingGroups) as SettingsGroup[]).map(key => {
+      {keys.map(key => {
         const entry = settingGroups[key];
         return <Tabs.Trigger key={key} value={key} className="atlas-preference-tab" aria-label={entry.label} title={entry.detail}>
           <Icon name={entry.icon} /><span className="atlas-preference-label">{entry.label}</span>

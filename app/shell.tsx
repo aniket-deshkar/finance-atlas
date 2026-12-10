@@ -168,7 +168,7 @@ export function Sidebar({available, view, collapsed, hasSidebar, busy, drawer, p
         {!privacy && <button type="button" className="atlas-rail-brief" aria-label="Open brief" aria-haspopup="dialog" title="Atlas Brief" onClick={brief}>
           <span className="atlas-nav-icon"><Icon name="sparkle" /></span><span className="nav-label">Atlas Brief</span><Icon className="atlas-nav-chevron" name="expand" />
         </button>}
-        {button("Assistant")}
+        {available.includes("Assistant") && button("Assistant")}
         {button("Data & settings")}
         <button className="lock" aria-label="Lock workspace" title="Lock workspace" disabled={busy} onClick={lock}>
           <Icon name="lock" /><span className="nav-label">Lock workspace</span></button>

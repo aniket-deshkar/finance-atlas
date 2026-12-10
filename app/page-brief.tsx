@@ -18,17 +18,17 @@ const prompts: Partial<Record<View,string>> = {
   "Data & settings":"Explain how my local vault, cloud backup and AI privacy controls work."
 };
 
-export function PageBrief({ledger,view,month,asOf,target}: {ledger:Ledger;view:View;month:string;asOf:string;target?:string}) {
+export function PageBrief({ledger,view,month,asOf,target,allowAssistant = true}: {ledger:Ledger;view:View;month:string;asOf:string;target?:string;allowAssistant?:boolean}) {
   if (view === "Assistant" || view === "Overview") return null;
   const fact = assistantFact(ledger,view,viewIds[view],month,asOf,target);
   const prompt = prompts[view] || `Help me review ${view.toLowerCase()} using the attached figures. Identify missing information and suggest a next step.`;
-  return <aside className="atlas-page-brief" aria-label="Page summary and assistant suggestions">
+  return <aside className="atlas-page-brief" aria-label={allowAssistant ? "Page summary and assistant suggestions" : "Page summary"}>
     <span className="atlas-brief-emblem"><Icon name="sparkle" /></span>
     <details key={view}><summary><strong>Your page brief</strong><span>{fact ? "Recorded figures and a suggested next step" : "Get help with this workflow"}</span><Icon name="down" className="atlas-brief-caret" /></summary>
       <p className="muted">On-device summary · {asOf}</p>
-      <p className="atlas-brief-figures">{fact ? formatFact(fact,false) : "No supported numeric context is available for this page. Attach a document or another page in Assistant when needed."}</p>
+      <p className="atlas-brief-figures">{fact ? formatFact(fact,false) : allowAssistant ? "No supported numeric context is available for this page. Attach a document or another page in Assistant when needed." : "No supported numeric context is available for this page."}</p>
       <p>{prompt}</p>
     </details>
-    <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("atlas-ask-page",{detail:{view,prompt,id:target}}))}>Ask Assistant <Icon name="right" /></button>
+    {allowAssistant && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("atlas-ask-page",{detail:{view,prompt,id:target}}))}>Ask Assistant <Icon name="right" /></button>}
   </aside>;
 }

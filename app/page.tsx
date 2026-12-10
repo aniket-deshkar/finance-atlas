@@ -276,7 +276,8 @@ export default function Page() {
   useEffect(() => {
     const restoreRoute = () => {
       const url = new URL(window.location.hash.slice(1) || "/overview", window.location.origin);
-      const destination = views.find(item => "/" + viewIds[item] === url.pathname) ?? "Overview";
+      const resolved = views.find(item => "/" + viewIds[item] === url.pathname) ?? "Overview";
+      const destination = demoMode && resolved === "Assistant" ? "Overview" : resolved;
       const accountId = url.searchParams.get("account") ?? "";
       navigation.current = {view: destination, accountId, scroll: 0};
       setView(destination);setFocusedCard(accountId);setEntryOpen(false);setAccountOpen(false);setBriefOpen(false);setCommandOpen(false);setNavDrawer(false);
@@ -564,6 +565,7 @@ export default function Page() {
   }
 
   function navigate(destination: View, accountId = "") {
+    if (demoMode && destination === "Assistant") destination = "Overview";
     setNavDrawer(false);
     const current = navigation.current;
     if (current.view !== destination || current.accountId !== accountId) {
@@ -577,7 +579,7 @@ export default function Page() {
     navigation.current = {view: destination, accountId, scroll: 0};
     setView(destination);
     setFocusedCard(accountId);
-    if (destination === "Data & settings" && accountId === "AI & providers") setSettingsSection("AI & providers");
+    if (!demoMode && destination === "Data & settings" && accountId === "AI & providers") setSettingsSection("AI & providers");
     setEntryOpen(false);
     setAccountOpen(false);
     setBriefOpen(false);
@@ -711,7 +713,7 @@ export default function Page() {
             {ledger.accounts.length ? "+ New transaction" : "Set up an account"}</button>}
           {view === "Accounts" && <button className="primary atlas-quick-add" disabled={busy} onClick={() => {setError("");setAccountOpen(true);}}>+ Add account</button>}
         </div>}</div>
-      {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><strong>Fictional demo workspace</strong><span>Explore the real screens, add sample transactions, or ask the on-device Assistant. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents and chat.</span><button type="button" disabled={busy} onClick={() => void save(() => demoLedger(),true)}>Reset sample ledger</button></aside>}
+      {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><strong>Fictional demo workspace</strong><span>Explore the real screens and add sample transactions. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents.</span><button type="button" disabled={busy} onClick={() => void save(() => demoLedger(),true)}>Reset sample ledger</button></aside>}
       {!privacy && <SectionNav ledger={ledger} view={view} navigate={navigate} />}
       {error && !entryOpen && !accountOpen && !briefOpen && <p className="error" role="alert">{privacy ? "The action could not be completed. Show amounts to see details." : error}</p>}
       <AnimatePresence>{notice && !privacy && <DynamicIsland key={notice} reduced={reduceMotion}>
@@ -736,7 +738,7 @@ export default function Page() {
       </div>}
       {view === "Card statements" && <StatementsView key={focusedCard} {...featureProps} focusedCard={focusedCard} onImport={account => navigate("Reconciliation", account)} />}
       {view === "Daily hub" && <DailyView {...featureProps} />}
-      {view === "Bills & policies" && <div className="stack"><BillsView {...featureProps} /><PolicyResearch {...deviceProps} /></div>}
+      {view === "Bills & policies" && <div className="stack"><BillsView {...featureProps} />{!demoMode && <PolicyResearch {...deviceProps} />}</div>}
       {view === "EMIs & recoveries" && <EmiView {...featureProps} />}
       {view === "Monthly budget" && <BudgetView {...featureProps} />}
       {view === "Payment calendar" && <CalendarView {...featureProps} />}
@@ -753,8 +755,8 @@ export default function Page() {
       {view === "Tax" && <TaxView {...featureProps} {...deviceProps} openDocuments={openDocuments} />}
       {view === "Investments" && <InvestmentsView {...featureProps} openDocuments={openDocuments} />}
       {view === "Vehicles" && <VehiclesView {...featureProps} />}
-      {view === "Data & settings" && <SettingsLayout selected={settingsSection} onSelect={section => {setSettingsSection(section);setNotice("");}}>
-      {settingsSection === "AI & providers" && <AssistantSettings {...featureProps} cloudControls={<div ref={setCloudMount} />} />}
+      {view === "Data & settings" && <SettingsLayout selected={settingsSection} hideAi={demoMode} onSelect={section => {setSettingsSection(section);setNotice("");}}>
+      {!demoMode && settingsSection === "AI & providers" && <AssistantSettings {...featureProps} cloudControls={<div ref={setCloudMount} />} />}
       {settingsSection === "Data, backup & security" && preview && <Section title="Review workspace restore"><div className="import-preview"><strong>Ready to import</strong><p>{preview.accounts.length} accounts · {preview.transactions.length} transactions · {preview.loans.length} loans</p>
           <p>This replaces this browser’s ledger. Existing documents and Assistant history remain in this vault and may belong to a different ledger. Export the current ledger and device library first if you need them. A device-library restore requires an empty destination library.</p>
           <div className="button-row"><button className="primary" disabled={busy} onClick={async () => {
@@ -795,7 +797,7 @@ export default function Page() {
         }}>Remove unused account</button>
       </Editor>}
       </ViewStage>}
-      {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} />}
+      {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} allowAssistant={!demoMode} />}
       {!privacy && entryOpen && !accountOpen && <Editor title="New transaction" close={() => {setEntryOpen(false);setError("");}} busy={busy}
         className="atlas-quick-dialog" initialFocus='[name="amount"]'>
         <TransactionForm {...featureProps} close={() => {setEntryOpen(false);setError("");}} onImport={openImport} />
@@ -807,9 +809,9 @@ export default function Page() {
       {commandOpen && <CommandMenu ledger={ledger} privacy={privacy} query={view === "Transactions" ? search : ""} close={() => setCommandOpen(false)}
         navigate={view => {setSearch("");navigate(view);}} search={query => {navigate("Transactions");setSearch(query);}}
         add={quickEntry} brief={openBrief} />}
-      <Assistant key={deviceProps.scope} {...featureProps} {...deviceProps} view={view} target={focusedCard}
+      {!demoMode && <Assistant key={deviceProps.scope} {...featureProps} {...deviceProps} view={view} target={focusedCard}
         privacy={privacy} navigate={navigate} renderDocuments={onReference => view === "Documents" || view === "Reconciliation" ?
-          <p>Open the full Assistant to reference an extracted document.</p> : <DocumentsView {...featureProps} {...deviceProps} onReference={onReference} />} />
+          <p>Open the full Assistant to reference an extracted document.</p> : <DocumentsView {...featureProps} {...deviceProps} onReference={onReference} />} />}
     </main>
     <MobileDock available={availableViews} view={view} drawer={navDrawer} privacy={privacy} busy={busy} navigate={destination => {
       navigate(destination);

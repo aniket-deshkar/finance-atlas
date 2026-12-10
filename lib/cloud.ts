@@ -6,7 +6,7 @@ const apiKey = process.env.NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY;
 const authDomain = process.env.NEXT_PUBLIC_ATLAS_FIREBASE_AUTH_DOMAIN;
 const projectId = process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT;
 const origin = process.env.NEXT_PUBLIC_ATLAS_ORIGIN;
-export const cloudConfigured = Boolean(apiKey && authDomain && projectId && origin && /^https:\/\/[a-z0-9-]+\.web\.app$/.test(origin));
+export const cloudConfigured = process.env.NEXT_PUBLIC_ATLAS_DEMO !== "true" && Boolean(apiKey && authDomain && projectId && origin && /^https:\/\/[a-z0-9-]+\.web\.app$/.test(origin));
 let auth: Auth | undefined;
 let sdk: Promise<{client: Auth; firebase: typeof import("firebase/auth")}> | undefined;
 
