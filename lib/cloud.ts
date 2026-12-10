@@ -100,6 +100,12 @@ export async function checkedJson<T = unknown>(response: Response): Promise<T> {
       throw Error("Google sign-in succeeded. Copy your User UID from Firebase Authentication → Users, set ATLAS_OWNER_UID on the Finance Atlas API, then connect again.");
     }
     if (response.status === 401 || response.status === 403) throw Error("Cloud access denied. Sign in with the configured owner account.");
+    if (response.status === 429) {
+      const retry = Number(response.headers.get("Retry-After"));
+      const wait = Number.isFinite(retry) && retry > 0 ? ` Retry after ${Math.ceil(retry)}s.` : " Wait a moment before trying again.";
+      throw Error((typeof data?.error === "string" && data.error !== "Too Many Requests" ? data.error : "Too many cloud requests.") + wait);
+    }
+    if (response.status === 503) throw Error(typeof data?.error === "string" ? data.error : "Finance Atlas Cloud is temporarily busy. Your local vault remains available.");
     throw Error(typeof data?.error === "string" ? data.error : "Finance Atlas Cloud is unavailable.");
   }
   return response.json() as Promise<T>;

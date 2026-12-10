@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {blank, addAccount} from "../lib/ledger.ts";
 import {estimateTax, portfolio, putFinancialRecord, vehicleCosts} from "../lib/assets.ts";
 import {statementDraft, verifiedStatement, documentHints, statementCsvFromText} from "../lib/documents.ts";
-import {decodeStatementFile, importStatement, inferStatementDateOrder, parseStatement, reviewStatement, statementColumns, statementMatches} from "../lib/files.ts";
+import {decodeStatementFile, detectStatementAccount, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, parseStatement, reviewStatement, statementColumns, statementMatches, suggestStatementCategory} from "../lib/files.ts";
 import {assistantFact, localAnswer} from "../lib/assistant.ts";
 
 const date = "2026-11-04";
@@ -156,4 +156,104 @@ test("Assistant references only numeric facts, and document hints are read witho
   assert.equal(clues.salary,1200000);
   assert.equal(clues.tds,4000);
   assert.equal(clues.uin,"123A045V012026");
+});
+
+test("statement upload auto-detects accounts, categories, and card repayments", () => {
+  let ledger = empty();
+  ledger = addAccount(ledger, {id: "card1", name: "HDFC Regalia Card", type: "credit", opening: 0, openingDate: "2026-01-01", institution: "hdfc", messageEnding: "8842"});
+  const bankDetection = detectStatementAccount("fictional_bank_nov.csv", "Date,Description,Withdrawal (Dr.),Deposit (Cr.)\n01 Nov 2026,Opening,0,100", ledger);
+  assert.equal(bankDetection?.accountId, "bank");
+  const cardDetection = detectStatementAccount("HDFC_Card_8842.pdf", "Credit Card Statement · Card ending 8842 · Minimum Amount Due", ledger);
+  assert.equal(cardDetection?.accountId, "card1");
+  assert.equal(cardDetection?.detectedKind, "credit");
+
+  const csv = "Date,Description,Debit,Credit\n2026-11-02,SWIGGY INSTAMART,450,\n2026-11-03,BBPS PAYMENT RECEIVED,,5000\n2026-11-04,HDFC CARD PAYMENT,5000,";
+  const cardStaged = reviewStatement(csv, ledger, "card1", date).entries;
+  assert.equal(cardStaged[0].entry.category, "Food");
+  const cardRepayHint = inferStatementRowSuggestion(cardStaged[1], ledger);
+  assert.equal(cardRepayHint?.type, "cardPayment");
+  assert.equal(cardRepayHint?.accountId, "bank");
+  assert.equal(cardRepayHint?.toId, "card1");
+
+  const bankStaged = reviewStatement(csv, ledger, "bank", date).entries;
+  const bankRepayHint = inferStatementRowSuggestion(bankStaged[2], ledger);
+  assert.equal(bankRepayHint?.type, "cardPayment");
+  assert.equal(bankRepayHint?.accountId, "bank");
+  assert.equal(bankRepayHint?.toId, "card1");
+  assert.equal(suggestStatementCategory("income", "MONTHLY SALARY CREDIT", ledger.categories.income), "Paycheck");
+});
+
+test("HDFC PIXEL consolidated statement auto-detects card, parses all 9 rows, maps categories and suggests repayment", () => {
+  const encode = value => value.replace(/\d/g, digit => String.fromCharCode(0xe071 + Number(digit)))
+    .replaceAll(",", "\ue093").replaceAll(".", "\ue094").replaceAll(":", "\uee47").replaceAll("+", "\uee6a");
+  const pages = [[
+    "Consolidated Summary of your PIXEL Card(s)",
+    "HDFC BANK",
+    "Credit Card No.\t442144-xxxxxx-7057",
+    "Credit Card No.\t652989-xxxxxx-8078",
+    "Statement Date\t25 Nov 2026\tBilling Cycle\t26 Oct - 25 Nov 2026",
+    "OPENING BALANCE\tPAYMENTS/CREDITS\tPURCHASES/DEBITS\tFINANCE CHARGES\tTOTAL AMOUNT DUE",
+    "₹3,775.18\t₹3,775.18\t₹6,128.42\t₹0.00\t₹6,128.42",
+    "TOTAL CREDIT LIMIT\tAVAILABLE CREDIT LIMIT\tMINIMUM DUE\tDUE DATE",
+    "₹30,000.00\t₹23,871.58\t₹306.42\t15 Dec 2026",
+    "Card no. XX7057 - Visa",
+    "Domestic Transactions",
+    "DATE & TIME\tTRANSACTION DESCRIPTION\tCASHPOINTS\tAMOUNT",
+    "29 Oct 2026, 13:44\tL N FOODS Nagpur IND\t+1\t₹130.00",
+    "30 Oct 2026, 12:09\tHP AUTOCARE CENTRE HIN NAGPUR IND\t₹212.48",
+    "06 Nov 2026, 15:49\tM S DOOZ PLANET NAGPUR IND\t+5\t₹548.00",
+    "06 Nov 2026, 14:58\tLIFE STYLE INTERNATION NAGPUR IND\t+34\t₹3,495.00",
+    "10 Nov 2026, 00:00\tPayment received - Debit card\t+₹3,775.18",
+    "12 Nov 2026, 13:57\tLALIT ATOMOBILES NAGPUR IND\t₹202.36",
+    "12 Nov 2026, 13:33\tM S DOOZ PLANET NAGPUR IND\t+5\t₹580.00",
+    "17 Nov 2026, 11:32\tINDUSTRIAL SERVICE STA NAGPUR IND\t₹260.58",
+    "18 Nov 2026, 14:35\tM S DOOZ PLANET NAGPUR IND\t+7\t₹700.00",
+    "Reward Points Summary",
+    "OPENING BALANCE\tEARNED\tDISBURSED\tCLOSING BALANCE",
+    "1127\t52\t1128\t51"
+  ].join("\n")];
+
+  let ledger = addAccount(blank(), {id: "bank", name: "HDFC Savings", type: "bank", opening: 20000, openingDate: "2026-01-01", institution: "hdfc"});
+  ledger = addAccount(ledger, {id: "pixel7057", name: "HDFC PIXEL Visa", type: "credit", opening: 3775.18, openingDate: "2026-01-01", institution: "hdfc", messageEnding: "7057"});
+  ledger = addAccount(ledger, {id: "pixel8078", name: "HDFC PIXEL RuPay", type: "credit", opening: 0, openingDate: "2026-01-01", institution: "hdfc", messageEnding: "8078"});
+
+  const detected = detectStatementAccount("pixel_nov_2026.pdf", pages.join("\n"), ledger);
+  assert.equal(detected?.accountId, "pixel7057");
+  assert.equal(detected?.detectedKind, "credit");
+
+  // Also verify PUA-encoded card digits in raw PDF text still auto-detect pixel7057
+  const puaSample = pages[0].replace(/7057/g, encode("7057")).replace(/8078/g, encode("8078"));
+  assert.equal(detectStatementAccount("statement.pdf", puaSample, ledger)?.accountId, "pixel7057");
+
+  const csv = statementCsvFromText(pages);
+  assert.ok(csv, "statementCsvFromText should parse plain-text HDFC PIXEL PDF");
+
+  const reviewed = reviewStatement(csv, ledger, "pixel7057", "2026-11-25");
+  assert.deepEqual(reviewed.issues, []);
+  assert.equal(reviewed.entries.length, 9);
+  assert.deepEqual(reviewed.entries.map(item => [item.entry.date, item.entry.note, item.signed, item.entry.category, item.selected]), [
+    ["2026-10-29", "L N FOODS Nagpur IND", -13000, "Food", true],
+    ["2026-10-30", "HP AUTOCARE CENTRE HIN NAGPUR IND", -21248, "Transportation", true],
+    ["2026-11-06", "M S DOOZ PLANET NAGPUR IND", -54800, "Other Expenses", true],
+    ["2026-11-06", "LIFE STYLE INTERNATION NAGPUR IND", -349500, "Clothing", true],
+    ["2026-11-10", "Payment received - Debit card", 377518, "Other Expenses", false],
+    ["2026-11-12", "LALIT ATOMOBILES NAGPUR IND", -20236, "Transportation", true],
+    ["2026-11-12", "M S DOOZ PLANET NAGPUR IND", -58000, "Other Expenses", true],
+    ["2026-11-17", "INDUSTRIAL SERVICE STA NAGPUR IND", -26058, "Transportation", true],
+    ["2026-11-18", "M S DOOZ PLANET NAGPUR IND", -70000, "Other Expenses", true]
+  ]);
+
+  const repaymentRow = reviewed.entries[4];
+  assert.equal(repaymentRow.possible, "review");
+  const hint = inferStatementRowSuggestion(repaymentRow, ledger);
+  assert.equal(hint?.type, "cardPayment");
+  assert.equal(hint?.accountId, "bank");
+  assert.equal(hint?.toId, "pixel7057");
+
+  const mapped = reviewed.entries.map((item, idx) => idx === 4 && hint
+    ? {...item, possible: "", selected: true, entry: {...item.entry, type: hint.type, accountId: hint.accountId, toId: hint.toId, category: ""}}
+    : item);
+  const imported = importStatement(ledger, mapped, "pixel_nov_2026.pdf", "", "2026-11-25", false);
+  assert.equal(imported.transactions.length, 9);
+  assert.equal(imported.transactions.filter(t => t.type === "cardPayment").length, 1);
 });

@@ -78,10 +78,16 @@ const assistant = cloudAi ? {
     invoke: invokeWorker("/public-search")}
 } : undefined;
 const market = cloud ? {dhanToken: process.env.ATLAS_DHAN_DATA_TOKEN} : undefined;
+const allowedOrigins = [
+  `https://${projectId}.web.app`,
+  `https://${projectId}.firebaseapp.com`,
+  ...(process.env.ATLAS_ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean)
+];
 const app = await createApi({
   ownerUid, verifyToken: token => auth.verifyIdToken(token, true), storage, cloud, assistant, market,
   rateLimitStore,
   releaseRevision: release,
+  allowedOrigins,
   auditLog: process.env.ATLAS_HTTP_LOGGING === "true" ? event => process.stdout.write(JSON.stringify(event) + "\n") : undefined
 });
 await app.listen({host: "0.0.0.0", port: Number(process.env.PORT || 8080)});

@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useReducedMotion } from "motion/react";
+import { DisclosureDrawer } from "./motion-primitives";
+import { SlidingTabs, StatusBadge } from "./components-21st";
 import { addEntry, dayShift, displayPeriod, field, hasReversal, minor, money, monthLabel, monthShift, onDay, reportPeriod, row, rows, type Ledger, type Row } from "../lib/ledger";
 import {vehicleReminders} from "../lib/assets";
 import {
@@ -21,36 +24,61 @@ function emiItem(item: ReturnType<typeof schedule>[number]): Obligation {
 
 export function BillsView(props: FeatureProps) {
   const {ledger, month, asOf, save, busy} = props;
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [editing, setEditing] = useState<{plan: Row; legacy: boolean} | null>(null);
   const [payment, setPayment] = useState<Obligation | null>(null);
   const [reversal, setReversal] = useState("");
   const [migration, setMigration] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [filter, setFilter] = useState(""), [status, setStatus] = useState(""), [account, setAccount] = useState(""), [search, setSearch] = useState("");
   const period = reportPeriod(ledger, month);
   const plans = [...rows(ledger.settings.servicePlans).map(plan => ({plan, legacy: false})), ...rows(ledger.settings.billRules).map(plan => ({plan, legacy: true}))];
   const match = (p: Row) => (!filter || p.kind === filter) && (!account || p.accountId === account) && field(p, "name").toLowerCase().includes(search.toLowerCase());
   const bills = billRows(ledger, period.start, period.end, asOf).filter(bill => match(bill.plan) &&
     (!status || (bill.paid ? "paid" : bill.pending ? "pending" : bill.date < asOf ? "overdue" : "upcoming") === status));
+  const filteredPlans = plans.filter(({plan}) => match(plan));
+  const legacyServicePayments = rows(ledger.settings.servicePayments).filter(p => plans.some(({plan}) => plan.id === p.serviceId && match(plan)));
+  const directBillPayments = ledger.transactions.filter(t => t.billId && !rows(ledger.settings.servicePayments).some(p => p.transactionId === t.id) && plans.some(({plan}) => plan.id === t.billId && match(plan)));
+  const hasHistory = legacyServicePayments.length > 0 || directBillPayments.length > 0;
+  const filtersActive = Boolean(filter || status || account || search);
   return <div className="stack">
     <Stats items={[["Scheduled this period", sum(bills.map(b => b.amount))], ["Paid / charged", sum(bills.filter(b => b.paid).map(b => b.amount))],
       ["Still to record", sum(bills.filter(b => !b.paid).map(b => b.amount)), "Card charges follow their billing cycle"]]} />
     <Panel title="Bills & policies" action={<button className="primary" onClick={() => setEditing({plan: {}, legacy: false})}>+ Add bill or policy</button>}>
-      <div className="filter-row"><label>Search<input value={search} onChange={e => setSearch(e.target.value)} placeholder="Bill or provider" /></label>
-        <label>Type<select value={filter} onChange={e => setFilter(e.target.value)}><option value="">All types</option>{Object.entries(billKinds).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
-        <label>Status<select value={status} onChange={e => setStatus(e.target.value)}><option value="">All statuses</option>{["paid", "pending", "overdue", "upcoming"].map(id => <option key={id}>{id}</option>)}</select></label>
-        <label>Account<select value={account} onChange={e => setAccount(e.target.value)}><option value="">All accounts</option>{ledger.accounts.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</select></label></div>
-      <Table headers={["Due / charge date", "Bill", "Account", "Amount", "Status", ""]}>
+      <div className="atlas-explore-toolbar">
+        <SlidingTabs
+          variant="capsule"
+          label="Filter bills by status"
+          value={status}
+          reduced={reduced}
+          onChange={setStatus}
+          items={[{id: "", label: "All"}, {id: "upcoming", label: "Upcoming"}, {id: "overdue", label: "Overdue"}, {id: "paid", label: "Paid"}]}
+        />
+        <div className="button-row">
+          <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>
+            {filtersOpen ? "Hide filters" : filtersActive ? "Filters · Active" : "Filter & search"}
+          </button>
+        </div>
+      </div>
+      <DisclosureDrawer open={filtersOpen} reduced={reduced}>
+        <div className="filter-row"><label htmlFor="bills-search">Search<input id="bills-search" name="billsSearch" value={search} onChange={e => setSearch(e.target.value)} placeholder="Bill or provider" /></label>
+          <label htmlFor="bills-type">Type<select id="bills-type" name="billsType" value={filter} onChange={e => setFilter(e.target.value)}><option value="">All types</option>{Object.entries(billKinds).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+          <label htmlFor="bills-status">Status<select id="bills-status" name="billsStatus" value={status} onChange={e => setStatus(e.target.value)}><option value="">All statuses</option>{["paid", "pending", "overdue", "upcoming"].map(id => <option key={id}>{id}</option>)}</select></label>
+          <label htmlFor="bills-account">Account<select id="bills-account" name="billsAccount" value={account} onChange={e => setAccount(e.target.value)}><option value="">All accounts</option>{ledger.accounts.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
+        </div>
+      </DisclosureDrawer>
+      {bills.length ? <Table headers={["Due / charge date", "Bill", "Account", "Amount", "Status", ""]}>
         {bills.map(bill => <tr key={bill.key}><td>{dateText(bill.date)}</td><td><strong>{field(bill.plan, "name")}</strong><small>{billKinds[field(bill.plan, "kind")] || "Bill"}</small></td>
           <td>{accountName(ledger, bill.accountId)}{bill.credit && <small>Card payment due {dateText(cardCycle(ledger, ledger.accounts.find(a => a.id === bill.accountId)!, bill.transaction?.date || bill.date).due)}</small>}</td>
-          <td>{money(bill.amount)}</td><td><span className={"status " + (bill.paid ? "paid" : "")}>{bill.paid ? bill.credit ? "Charged to card" : "Paid" : bill.pending ? "Pending settlement" : bill.date < asOf ? "Overdue" : "Upcoming"}</span></td>
+          <td>{money(bill.amount)}</td><td><StatusBadge dot tone={bill.paid ? "success" : bill.pending ? "warning" : bill.date < asOf ? "critical" : "info"}>{bill.paid ? bill.credit ? "Charged to card" : "Paid" : bill.pending ? "Pending settlement" : bill.date < asOf ? "Overdue" : "Upcoming"}</StatusBadge></td>
           <td>{!bill.paid && !bill.transaction && <button disabled={busy} onClick={() => setPayment(billItem(bill))}>{bill.pending ? "Settle" : bill.credit ? "Post charge" : "Record payment"}</button>}</td></tr>)}
-      </Table>{!bills.length && <p className="empty-copy">No scheduled bills match these filters.</p>}
+      </Table> : <div className="atlas-explore-empty"><strong>No scheduled bills in this view</strong><p>{filtersActive ? "Adjust your filters or switch status tabs." : "Add a recurring bill or insurance policy to track upcoming due dates."}</p></div>}
     </Panel>
     <Panel title="Recurring plans and policy details">
       {rows(ledger.settings.billRules).length > 0 && <div className="editor-note"><strong>Older monthly plans</strong>
         <p>{rows(ledger.settings.billRules).length} older plan(s) can be converted to the current recurring schedule. Review the migration before saving.</p>
         <button disabled={busy} onClick={() => setMigration(true)}>Review recurring-plan migration</button></div>}
-      <div className="plan-grid">{plans.filter(({plan}) => match(plan)).map(({plan, legacy}) => <article key={(legacy ? "legacy:" : "") + plan.id} className="plan-card">
+      {filteredPlans.length ? <div className="plan-grid">{filteredPlans.map(({plan, legacy}) => <article key={(legacy ? "legacy:" : "") + plan.id} className="plan-card">
         <div className="panel-head"><h3>{field(plan, "name")}</h3><span className="status">{plan.active === false ? "Archived" : billKinds[field(plan, "kind")] || "Monthly bill"}</span></div>
         <strong>{money(minor(plan.amount))}</strong><p className="muted">{legacy ? "Monthly" : frequencies[field(plan, "frequency")]} · {accountName(ledger, plan.accountId)}</p>
         <p className="muted">{field(plan, "provider")}{plan.autopay ? " · Auto-debit matching enabled" : ""}</p>
@@ -58,22 +86,22 @@ export function BillsView(props: FeatureProps) {
           <dt>Coverage</dt><dd>{money(minor(Number(plan.coverageAmount) || 0, 1_000_000_000_000))}</dd><dt>Coverage ends</dt><dd>{field(plan, "policyEndDate") || "Not set"}</dd><dt>Policy reference</dt><dd>{field(plan, "reference") || "—"}</dd></dl>}
         <div className="button-row"><button onClick={() => setEditing({plan, legacy})}>Edit plan</button>
           <button disabled={busy} onClick={() => save(s => upsertService(s, {...plan, active: plan.active === false}, legacy, asOf))}>{plan.active === false ? "Restore" : "Archive"}</button></div>
-      </article>)}</div>
+      </article>)}</div> : <p className="empty-copy">No recurring plans or policies recorded yet.</p>}
     </Panel>
     <Panel title="Bill payment history" subtitle="Settled amounts are preserved even when a plan changes or a payment is reversed">
-      <Table headers={["Bill", "Due cycle", "Original amount", "Cleared on", "Status", ""]}>
-        {rows(ledger.settings.servicePayments).filter(p => plans.some(({plan}) => plan.id === p.serviceId && match(plan))).map(p => {
+      {hasHistory ? <Table headers={["Bill", "Due cycle", "Original amount", "Cleared on", "Status", ""]}>
+        {legacyServicePayments.map(p => {
           const plan = plans.find(({plan}) => plan.id === p.serviceId)?.plan, id = field(p, "transactionId"), reversed = hasReversal(ledger, id, asOf);
           return <tr key={field(p, "id")}><td>{field(plan ?? {}, "name")}</td><td>{field(p, "dueDate")}</td><td>{money(minor(p.amount))}</td>
             <td>{field(p, "completedDate") || "Pending"}</td><td>{reversed ? "Reversed" : p.completedDate ? "Cleared" : "Pending"}</td>
         <td>{p.completedDate && !reversed ? <button onClick={() => setReversal(id)}>Reverse</button> : !p.completedDate ?
           <button disabled={busy} onClick={() => save(s => ({...s, settings: {...s.settings, servicePayments: rows(s.settings.servicePayments).filter(r => r.id !== p.id)}}), true)}>Cancel pending</button> : null}</td></tr>;
         })}
-        {ledger.transactions.filter(t => t.billId && !rows(ledger.settings.servicePayments).some(p => p.transactionId === t.id) && plans.some(({plan}) => plan.id === t.billId && match(plan))).map(t =>
+        {directBillPayments.map(t =>
           <tr key={t.id}><td>{field(plans.find(({plan}) => plan.id === t.billId)?.plan ?? {}, "name")}</td><td>{String(t.billMonth)}</td><td>{money(minor(t.amount))}</td>
             <td>{t.date}</td><td>{hasReversal(ledger, t.id, asOf) ? "Reversed" : t.date > asOf ? "Scheduled" : "Cleared"}</td>
             <td>{t.date <= asOf && !hasReversal(ledger, t.id, asOf) && <button onClick={() => setReversal(t.id)}>Reverse</button>}</td></tr>)}
-      </Table>
+      </Table> : <p className="empty-copy">No bill payments recorded yet.</p>}
     </Panel>
     {editing && <BillEditor {...props} plan={editing.plan} legacy={editing.legacy} close={() => setEditing(null)} />}
     {migration && <Editor title="Review recurring-plan migration" {...props} close={() => setMigration(false)} submit="Convert plans"
@@ -128,15 +156,25 @@ function BillEditor({plan, legacy, close, ...props}: FeatureProps & {plan: Row; 
 
 export function EmiView(props: FeatureProps) {
   const {ledger, asOf, month, busy, save} = props;
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [editing, setEditing] = useState<Row | null>(null), [open, setOpen] = useState<Loan | null>(null);
-  const [payment, setPayment] = useState<Obligation | null>(null), [recovery, setRecovery] = useState<Loan | null>(null), [tab, setTab] = useState("personal");
+  const [payment, setPayment] = useState<Obligation | null>(null), [recovery, setRecovery] = useState<Loan | null>(null), [tab, setTab] = useState<"personal" | "lent">("personal");
   const all = loans(ledger), visible = all.filter(l => personal(l) === (tab === "personal"));
   const metrics = cashMetrics(ledger, month, asOf), received = receivables(ledger, asOf);
   return <div className="stack">
     <Stats items={tab === "personal" ? [["Bank EMIs paid", metrics.bankEmiPaid], ["Card EMIs posted", metrics.cardEmiPosted], ["Card EMI repayments", metrics.cardEmiPaid, "Pro rata from confirmed statement breakdowns"], ["Bank EMIs remaining", metrics.bankEmiExpected], ["Card postings remaining", metrics.cardEmiExpected]] :
       [["Scheduled recoveries remaining", sum(received.map(r => r.remaining))], ["Recovered", sum(received.map(r => r.recovered))], ["Lending plans", String(received.length)]]} />
     <Panel title="EMIs & recoveries" action={<button className="primary" onClick={() => setEditing({category: tab === "personal" ? "Debt" : "Money Given"})}>+ Add plan</button>}>
-      <div className="segmented"><button aria-pressed={tab === "personal"} onClick={() => setTab("personal")}>My EMIs</button><button aria-pressed={tab === "lent"} onClick={() => setTab("lent")}>Money lent & recoveries</button></div>
+      <div className="atlas-explore-toolbar">
+        <SlidingTabs
+          variant="neutral"
+          label="Loan plan group"
+          value={tab}
+          reduced={reduced}
+          onChange={setTab}
+          items={[{id: "personal", label: "My EMIs"}, {id: "lent", label: "Money lent & recoveries"}]}
+        />
+      </div>
       <Table headers={["Plan / account", "Installment", "Progress", "Remaining schedule", ""]}>{visible.map(loan => {
         const items = schedule(ledger, loan, asOf), completed = items.filter(i => i.recorded).length, next = items.find(i => !i.recorded);
         return <tr key={loan.id}><td><strong>{loan.title}</strong><small>{accountName(ledger, loan.kind === "credit" ? loan.cardId : loan.bankId)} · {loan.kind === "credit" ? "Your card" : "Bank loan"}</small></td>
@@ -187,6 +225,7 @@ export function EmiView(props: FeatureProps) {
 }
 
 export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProps) {
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [editing, setEditing] = useState(false);
   const [planType, setPlanType] = useState<"expense" | "income">("expense");
   const metrics = cashMetrics(ledger, month, asOf), budget = row(ledger.budgets[month]);
@@ -220,8 +259,14 @@ export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProp
         return saveBudget({...s, settings: {...s.settings, emiBudget: planned("emiBudget")}}, month, {expense, income}, asOf);
       })}>
       <div className="atlas-budget-editor">
-        <div className="atlas-segments" aria-label="Plan category">{kinds.map(kind =>
-          <button key={kind} type="button" aria-pressed={planType === kind} onClick={() => setPlanType(kind)}>{label[kind]}</button>)}</div>
+        <SlidingTabs
+          variant="neutral"
+          label="Plan category"
+          value={planType}
+          reduced={reduced}
+          onChange={setPlanType}
+          items={kinds.map(kind => ({id: kind, label: label[kind]}))}
+        />
         {kinds.map(kind => <div className="atlas-budget-inputs" key={kind} hidden={kind !== planType}>
           {ledger.categories[kind].map((category, i) => <label key={category}>{category}<input
             name={kind + "-" + i} defaultValue={(Number(row(budget[kind])[category]) || 0).toFixed(2)} inputMode="decimal" /></label>)}
@@ -244,6 +289,7 @@ function ObligationTable({items, ledger, asOf, choose}: {items: Obligation[]; le
 
 export function CalendarView(props: FeatureProps) {
   const {ledger, month, asOf} = props;
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [kind, setKind] = useState(""), [status, setStatus] = useState("due"), [selected, setSelected] = useState("");
   const [payment, setPayment] = useState<Obligation | null>(null);
   const period = displayPeriod(ledger, month, asOf), due = obligations(ledger, period.start, period.end, asOf);
@@ -266,10 +312,14 @@ export function CalendarView(props: FeatureProps) {
       {due.filter(item => item.impact === "out").length > 1 && <div className="upcoming-chips">{due.filter(item => item.impact === "out").slice(0, 4).map(item =>
         <button key={item.id} onClick={() => setSelected(item.date)}>{item.name}<small>{item.date} · {money(item.amount)}</small></button>)}</div>}
     </Panel>
-    <Panel title="Your calendar" subtitle="Choose a date to see its payments and activity."><div className="atlas-quick-filters" role="group" aria-label="Calendar event status">
-      {[{id:"due", label:"To do"}, {id:"upcoming", label:"Upcoming"}, {id:"overdue", label:"Overdue"}, {id:"recorded", label:"Recorded"}, {id:"all", label:"Everything"}].map(item =>
-        <button type="button" key={item.id} aria-pressed={status === item.id} onClick={() => setStatus(item.id)}>{item.label}</button>)}
-    </div><details className="atlas-filter-disclosure"><summary>Filter by event type{kind && <span> · Active</span>}</summary><div className="filter-row">
+    <Panel title="Your calendar" subtitle="Choose a date to see its payments and activity."><SlidingTabs
+      variant="capsule"
+      label="Calendar event status"
+      value={status}
+      reduced={reduced}
+      onChange={setStatus}
+      items={[{id:"due", label:"To do"}, {id:"upcoming", label:"Upcoming"}, {id:"overdue", label:"Overdue"}, {id:"recorded", label:"Recorded"}, {id:"all", label:"Everything"}]}
+    /><details className="atlas-filter-disclosure"><summary>Filter by event type{kind && <span> · Active</span>}</summary><div className="filter-row">
       <label>Bill / event type<select value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option>
         {[...new Set([...Object.keys(billKinds), "emi", "card", "expense", "income", "refund", "transfer", "vehicle", ...kinds])].map(id => <option key={id} value={id}>{billKinds[id] || id}</option>)}</select></label>
       <label>Show<select value={status} onChange={e => setStatus(e.target.value)}>{["due", "upcoming", "overdue", "recorded", "all"].map(id => <option key={id}>{id}</option>)}</select></label>

@@ -1,11 +1,13 @@
 "use client";
 import {useEffect, useEffectEvent, useMemo, useRef, useState} from "react";
+import {useReducedMotion} from "motion/react";
+import {SlidingTabs} from "./components-21st";
 import {createPortal} from "react-dom";
 import {addReminder, analysisContext, attentionItems, completeReminder, reviewProposals, updateReview, type AgentResult} from "../lib/attention";
 import {checkedJson, cloudConfigured, cloudConnected, cloudFetch, connectCloud, disconnectCloud, json} from "../lib/cloud";
 import {fetchSnapshot, publishSnapshot, readHead, type CloudHead} from "../lib/cloud-sync";
 import {base64, download} from "../lib/files";
-import {dayShift, money, rows} from "../lib/ledger";
+import {dayShift, money, row, rows} from "../lib/ledger";
 import type {View} from "../lib/navigation";
 import {exportDeviceRecords, preference, saveSnapshot, serializeEnvelope, type Envelope} from "../lib/vault";
 import {dateText, Editor, value, type FeatureProps} from "./feature-ui";
@@ -21,6 +23,7 @@ const syncPref = "cloud-sync-base:" + process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PRO
 const message = (problem: unknown) => problem instanceof Error ? problem.message : typeof problem === "string" ? problem : "The operation could not be completed.";
 
 export function AttentionPanel({ledger, month, asOf, busy, save, error: saveError, visible, open, onOpen, onClose, privacy, envelope, vaultKey, navigate, restore, reissue, cloudMount}: Props) {
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [connected, setConnected] = useState(cloudConnected), [working, setWorking] = useState(false), [syncEnabled, setSyncEnabled] = useState(false);
   const [conflict, setConflict] = useState<Conflict | null>(null), [notice, setNotice] = useState(""), [error, setError] = useState("");
   const [review, setReview] = useState<"settings" | "brief" | null>(null), [approved, setApproved] = useState("");
@@ -247,8 +250,14 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
   {open && !privacy && createPortal(<Editor title="Atlas Brief" close={closeBrief} busy={busy} className="atlas-brief-editor">
     <div className="atlas-brief-dialog">
       <div className="atlas-brief-tools">
-        <div className="atlas-segments" aria-label="Filter brief">{(["All", "Reminders", "Suggestions"] as const).map(label =>
-          <button type="button" key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}</button>)}</div>
+        <SlidingTabs
+          variant="neutral"
+          label="Filter brief"
+          value={filter}
+          reduced={reduced}
+          onChange={setFilter}
+          items={[{id: "All", label: "All"}, {id: "Reminders", label: "Reminders"}, {id: "Suggestions", label: "Suggestions"}]}
+        />
         <button type="button" onClick={() => setAdding(!adding)}><Icon name="plus" /> Reminder</button>
       </div>
       {adding && <form className="atlas-reminder-form" onSubmit={async event => {

@@ -38,6 +38,8 @@ import {WorkspaceAtmosphere} from "./workspace-atmosphere";
 import {AnimatePresence, useReducedMotion} from "motion/react";
 import {SaveStatus} from "./save-status";
 import {DynamicIsland} from "./dynamic-island";
+import {ViewStage} from "./motion-primitives";
+import {SlidingTabs} from "./components-21st";
 import {AccountCard, institutionOptions, networkOptions} from "./accounts";
 import {AutomationSettings, DocumentReviewCount, DocumentsView} from "./documents";
 import {InvestmentsView, PolicyResearch, TaxView, VehiclesView} from "./assets";
@@ -127,10 +129,18 @@ function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImpo
     field(st, "statementDate") <= asOf && statementAmounts(ledger, st, asOf).due > 0) : [];
   const period = displayPeriod(ledger, month, asOf);
   return <div className="atlas-transaction-composer">
-    <div className="atlas-segments" aria-label="Transaction entry method">
-      {(["Manual", "Paste alert", "Record payment"] as const).map(label => <button key={label} type="button" aria-pressed={mode === label}
-        disabled={busy} onClick={() => setMode(label)}>{label === "Paste alert" && isAndroid() ? "Messages" : label}</button>)}
-    </div>
+    <SlidingTabs
+      variant="neutral"
+      label="Transaction entry method"
+      value={mode}
+      reduced={Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true}
+      onChange={next => {if (!busy) setMode(next);}}
+      items={[
+        {id: "Manual", label: "Manual"},
+        {id: "Paste alert", label: isAndroid() ? "Messages" : "Paste alert"},
+        {id: "Record payment", label: "Record payment"}
+      ]}
+    />
     {mode === "Record payment" && <UpcomingChooser ledger={ledger} save={save} asOf={asOf} monthEnd={period.end} busy={busy} error={error} />}
     {mode === "Paste alert" && <AlertReview recorded={recordedMessageFingerprints(ledger)} useSuggestion={suggestion => {
       const draft = "fingerprint" in suggestion ? suggestion : null;
@@ -339,6 +349,17 @@ export default function Page() {
       if (busyRef.current || document.querySelector("dialog[open], [role=dialog]:not([hidden])")) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();setCommandOpen(true);return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        void save(s => {
+          const ui = row(s.settings.uiCustomization);
+          const navPlace = field(ui, "navPlacement") || "left";
+          if (!["left", "right", "compact"].includes(navPlace)) return s;
+          const isCollapsed = ui.sidebarCollapsed === true || (navPlace === "compact" && ui.sidebarCollapsed !== false);
+          return {...s, settings: {...s.settings, uiCustomization: {...ui, sidebarCollapsed: !isCollapsed}}};
+        });
+        return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey ||
           (event.target instanceof Element && event.target.closest("input, select, textarea, [contenteditable=true]"))) return;
@@ -656,7 +677,8 @@ export default function Page() {
     else {navigate("Accounts");setAccountOpen(true);}
   };
   const showPeriod = !["Data & settings", "Documents", "Accounts", "Assistant"].includes(view);
-  return <UiProvider><div className="workspace" data-view={viewIds[view]} data-nav={placement === "compact" ? "left" : placement} data-collapsed={collapsed} data-motion={reduceMotion ? "reduced" : "full"} data-theme={row(ledger.settings.appearance).theme === "dark" ? "dark" : "light"} data-private={row(ledger.settings.appearance).private === true}>
+  const darkTheme = row(ledger.settings.appearance).theme === "dark";
+  return <UiProvider><div className="workspace" data-view={viewIds[view]} data-nav={placement === "compact" ? "left" : placement} data-collapsed={collapsed} data-motion={reduceMotion ? "reduced" : "full"} data-theme={darkTheme ? "dark" : "light"} data-private={row(ledger.settings.appearance).private === true}>
     <WorkspaceAtmosphere reduced={reduceMotion} />
     <Sidebar available={availableViews} view={view} collapsed={collapsed} hasSidebar={hasSidebar} busy={busy} drawer={navDrawer} privacy={privacy}
       navigate={navigate} close={closeNavigation} lock={lock} brief={openBrief} toggle={() => void save(s => ({...s,
@@ -674,6 +696,8 @@ export default function Page() {
           <strong>{monthLabel(month)}</strong><button aria-label="Next period" onClick={() => setMonth(monthShift(month, 1))}>›</button>
           </div><button className="quiet" onClick={() => setMonth(currentMonth(ledger, asOf))}>Current period</button></PeriodPicker>}
         {!privacy && <button className="icon-button atlas-bell" aria-label="Reminders and suggestions" aria-haspopup="dialog" onClick={openBrief}><Icon name="bell" /></button>}
+        <button className="icon-button" aria-label={darkTheme ? "Switch to light theme" : "Switch to dark theme"} title={darkTheme ? "Switch to light theme" : "Switch to dark theme"}
+          disabled={busy} onClick={() => {void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), theme: darkTheme ? "light" : "dark"}}}));}}><Icon name={darkTheme ? "sun" : "moon"} /></button>
         <button className="icon-button" aria-label={row(ledger.settings.appearance).private ? "Show amounts" : "Hide amounts"} aria-pressed={row(ledger.settings.appearance).private === true}
           disabled={busy} onClick={() => {setSearch("");void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), private: !row(s.settings.appearance).private}}}));}}><Icon name="eye" /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" aria-current={view === "Data & settings" ? "page" : undefined} onClick={() => navigate("Data & settings")}><Icon name="settings" /></button>
@@ -689,19 +713,18 @@ export default function Page() {
         </div>}</div>
       {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><strong>Fictional demo workspace</strong><span>Explore the real screens, add sample transactions, or ask the on-device Assistant. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents and chat.</span><button type="button" disabled={busy} onClick={() => void save(() => demoLedger(),true)}>Reset sample ledger</button><a href="https://project-28fd15da-8fbd-4bb6-99e.web.app/">Private workspace ↗</a></aside>}
       {!privacy && <SectionNav ledger={ledger} view={view} navigate={navigate} />}
-      {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} />}
       {error && !entryOpen && !accountOpen && !briefOpen && <p className="error" role="alert">{privacy ? "The action could not be completed. Show amounts to see details." : error}</p>}
       <AnimatePresence>{notice && !privacy && <DynamicIsland key={notice} reduced={reduceMotion}>
         <SaveStatus message={notice} reduced={reduceMotion} /></DynamicIsland>}</AnimatePresence>
-      <div className="atlas-dashboard-wrap" hidden={view !== "Overview"}><Overview ledger={ledger} month={month} asOf={asOf} privacy={privacy} navigate={navigate} onImport={openImport}
+      <div className="atlas-dashboard-wrap" hidden={view !== "Overview"}><ViewStage viewKey="overview" reduced={reduceMotion}><Overview ledger={ledger} month={month} asOf={asOf} privacy={privacy} navigate={navigate} onImport={openImport}
         documentReview={view === "Overview" && !privacy && <DocumentReviewCount {...deviceProps} onOpen={openDocuments} />} attention={
         <AttentionPanel {...featureProps} visible={view === "Overview"} open={briefOpen} onOpen={openBrief} onClose={() => setBriefOpen(false)}
           privacy={privacy} cloudMount={cloudMount}
           envelope={session.envelope} vaultKey={session.key} navigate={navigate} restore={restoreCloud} reissue={reissueCloudRevision} />
-      } /></div>
+      } /></ViewStage></div>
       {privacy ? view !== "Overview" && view !== "Assistant" && <section className="panel">
         <h2>Workspace details are hidden</h2><p>Use Show amounts in the toolbar to view details, or lock the workspace to end the session.</p>
-      </section> : <>
+      </section> : <ViewStage viewKey={view} reduced={reduceMotion}>
       {view === "Transactions" && <div className="stack">
         <LedgerHistory key={search} {...featureProps} search={search} clearSearch={() => setSearch("")} openReceipts={() => navigate("Receipts")} />
       </div>}
@@ -771,7 +794,8 @@ export default function Page() {
           if (await save(s => removeUnusedAccount(s, accountEdit.id), false, true)) setAccountEdit(null);
         }}>Remove unused account</button>
       </Editor>}
-      </>}
+      </ViewStage>}
+      {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} />}
       {!privacy && entryOpen && !accountOpen && <Editor title="New transaction" close={() => {setEntryOpen(false);setError("");}} busy={busy}
         className="atlas-quick-dialog" initialFocus='[name="amount"]'>
         <TransactionForm {...featureProps} close={() => {setEntryOpen(false);setError("");}} onImport={openImport} />

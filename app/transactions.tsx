@@ -1,6 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import { useReducedMotion } from "motion/react";
+import { DisclosureDrawer } from "./motion-primitives";
+import { SlidingTabs, StatusBadge } from "./components-21st";
 import { dayShift, field, hasReversal, kinds, minor, money, reportPeriod, row, type Entry } from "../lib/ledger";
 import { billRows, confirmScheduled, linkExistingBill, postedRows, reverseEntry, splitPayment } from "../lib/finance";
 import {collectionTag, transactionTags} from "../lib/finance-answers";
@@ -8,7 +11,9 @@ import { accountName, amount, Editor, Input, Panel, Select, Table, value, type F
 
 export function LedgerHistory(props: FeatureProps & {search: string; clearSearch: () => void; openReceipts: () => void}) {
   const {ledger, month, asOf, save, busy, search, clearSearch} = props;
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [type, setType] = useState(""), [source, setSource] = useState(""), [accountType, setAccountType] = useState(""), [sort, setSort] = useState("latest"), [page, setPage] = useState(0);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [allDates, setAllDates] = useState(Boolean(search));
   const [selected, setSelected] = useState<Entry | null>(null), [operation, setOperation] = useState(""), [split, setSplit] = useState(false);
   const period = reportPeriod(ledger, month);
@@ -27,27 +32,43 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
   const resetFilters = () => {setType("");setSource("");setAccountType("");setSort("latest");setAllDates(false);setPage(0);};
   return <><Panel title="Transaction history" subtitle="Explore your money movements and select an entry for details." action={<button onClick={() => setSplit(true)}>Split payment</button>}>
     {search && <div className="atlas-search-chip">Results for “{search}” <button type="button" onClick={clearSearch}>Clear search</button></div>}
-    <div className="atlas-explore-toolbar"><div className="atlas-quick-filters" role="group" aria-label="Filter transactions by type">
-      {[{id:"", name:"All activity"}, ...Object.entries(kinds).filter(([id]) => ["expense", "income", "transfer"].includes(id)).map(([id,name]) => ({id,name}))].map(item =>
-        <button key={item.id} type="button" aria-pressed={type === item.id} onClick={() => {setType(item.id);setPage(0);}}>{item.name}</button>)}
-      </div><span className="atlas-result-count" aria-live="polite">{entries.length} {entries.length === 1 ? "entry" : "entries"}</span></div>
-    <details className="atlas-filter-disclosure"><summary>More filters {filtersActive && <span>· Active</span>}</summary>
-    <div className="filter-row"><label>Transaction type<select value={type} onChange={e => {setType(e.target.value);setPage(0);}}><option value="">All types</option>{Object.entries(kinds).map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select></label>
-      <label>Account type<select value={accountType} onChange={e => {setAccountType(e.target.value);setPage(0);}}><option value="">All types</option><option value="bank">Bank</option><option value="credit">Credit card</option><option value="cash">Cash</option></select></label>
-      <label>Account / card<select value={source} onChange={e => {setSource(e.target.value);setPage(0);}}><option value="">All accounts</option>{ledger.accounts.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
-      <label>Order<select value={sort} onChange={e => {setSort(e.target.value);setPage(0);}}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></select></label>
-      <label>Date range<select value={allDates ? "all" : "period"} onChange={e => {setAllDates(e.target.value === "all");setPage(0);}}>
-        <option value="period">Selected reporting period</option><option value="all">All dates</option></select></label></div>
-      {filtersActive && <button type="button" className="atlas-clear-filters" onClick={resetFilters}>Reset filters</button>}</details>
-    <Table headers={["Date / description", "Type / category", "Account", "Amount", "Status", ""]}>{visible.map(entry =>
-      <tr key={entry.id}><td><strong>{entry.note || kinds[entry.type]}</strong><small>{entry.date}</small>
-        {(entry.person || entry.collection) && <small>{[entry.person, entry.collection && "#" + entry.collection].filter(Boolean).join(" · ")}</small>}</td><td>{kinds[entry.type]}<small>{entry.category}</small></td>
-        <td>{accountName(ledger, entry.accountId)}{entry.toId && <small>→ {accountName(ledger, entry.toId)}</small>}</td><td className="number">{money(entry.signed)}</td>
-        <td>{entry.reversal ? "Reversal" : entry.statementBacked ? "Statement confirmed" : entry.date > asOf ? "Scheduled" : hasReversal(ledger, entry.id, asOf) ? "Reversed" : "Recorded"}</td>
-        <td>{!entry.reversal && !entry.statementBacked && <button onClick={() => {setSelected(entry);setOperation("");}}>Details</button>}</td></tr>)}</Table>
-    {!entries.length && <div className="atlas-explore-empty"><strong>Nothing to show yet</strong><p>{allDates ? "No entries match these filters." : "No matching entries in this reporting period."}</p>{filtersActive && <button type="button" onClick={resetFilters}>Clear filters</button>}</div>}
-    <div className="pagination"><span>{entries.length} matching entries · page {current + 1} of {pages}</span>
-      <button disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</button><button disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>Next</button></div>
+    <div className="atlas-explore-toolbar"><SlidingTabs
+      variant="capsule"
+      label="Filter transactions by type"
+      value={type}
+      reduced={reduced}
+      onChange={next => {setType(next);setPage(0);}}
+      items={[{id:"", label:"All activity"}, ...Object.entries(kinds).filter(([id]) => ["expense", "income", "transfer"].includes(id)).map(([id,name]) => ({id,label:name}))]}
+    /><span className="atlas-result-count" aria-live="polite">{entries.length} {entries.length === 1 ? "entry" : "entries"}</span></div>
+    <details className="atlas-filter-disclosure" open={filtersOpen} onToggle={event => setFiltersOpen(event.currentTarget.open)}>
+      <summary>More filters {filtersActive && <span>· Active</span>}</summary>
+      <DisclosureDrawer open={filtersOpen} reduced={reduced}>
+        <div className="filter-row"><label htmlFor="tx-type">Transaction type<select id="tx-type" name="txType" value={type} onChange={e => {setType(e.target.value);setPage(0);}}><option value="">All types</option>{Object.entries(kinds).map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select></label>
+          <label htmlFor="tx-acct-type">Account type<select id="tx-acct-type" name="txAcctType" value={accountType} onChange={e => {setAccountType(e.target.value);setPage(0);}}><option value="">All types</option><option value="bank">Bank</option><option value="credit">Credit card</option><option value="cash">Cash</option></select></label>
+          <label htmlFor="tx-account">Account / card<select id="tx-account" name="txAccount" value={source} onChange={e => {setSource(e.target.value);setPage(0);}}><option value="">All accounts</option>{ledger.accounts.map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
+          <label htmlFor="tx-order">Order<select id="tx-order" name="txOrder" value={sort} onChange={e => {setSort(e.target.value);setPage(0);}}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></select></label>
+          <label htmlFor="tx-range">Date range<select id="tx-range" name="txRange" value={allDates ? "all" : "period"} onChange={e => {setAllDates(e.target.value === "all");setPage(0);}}>
+            <option value="period">Selected reporting period</option><option value="all">All dates</option></select></label></div>
+        {filtersActive && <button type="button" className="atlas-clear-filters" onClick={resetFilters}>Reset filters</button>}
+      </DisclosureDrawer>
+    </details>
+    {entries.length > 0 ? <Table headers={["Date / description", "Type / category", "Account", "Amount", "Status", ""]}>{visible.map(entry => {
+      const labelText = entry.note || kinds[entry.type];
+      const initials = labelText.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "TX";
+      const statusText = entry.reversal ? "Reversal" : entry.statementBacked ? "Statement confirmed" : entry.date > asOf ? "Scheduled" : hasReversal(ledger, entry.id, asOf) ? "Reversed" : "Recorded";
+      const badgeTone = entry.reversal || statusText === "Reversed" ? "neutral" : entry.date > asOf ? "warning" : entry.statementBacked ? "info" : "success";
+      const isInflow = (entry.type === "income" || entry.type === "refund") && !entry.reversal && entry.signed > 0;
+      const isOutflow = entry.type === "expense" && !entry.reversal && entry.signed > 0;
+      const amountText = (isInflow ? "+" : isOutflow ? "−" : "") + money(entry.signed);
+      return <tr key={entry.id}><td><div className="atlas-tx-lead"><span className="atlas-tx-avatar" aria-hidden="true">{initials}</span><div><strong>{labelText}</strong><small>{entry.date}</small>
+        {(entry.person || entry.collection) && <small>{[entry.person, entry.collection && "#" + entry.collection].filter(Boolean).join(" · ")}</small>}</div></div></td><td>{kinds[entry.type]}<small>{entry.category}</small></td>
+        <td>{accountName(ledger, entry.accountId)}{entry.toId && <small>→ {accountName(ledger, entry.toId)}</small>}</td><td className={"number" + (isInflow ? " atlas-amt-pos" : "")}>{amountText}</td>
+        <td><StatusBadge tone={badgeTone} dot>{statusText}</StatusBadge></td>
+        <td>{!entry.reversal && !entry.statementBacked && <button onClick={() => {setSelected(entry);setOperation("");}}>Details</button>}</td></tr>;
+    })}</Table>
+    : <div className="atlas-explore-empty"><strong>Nothing to show yet</strong><p>{allDates ? "No entries match these filters." : "No matching entries in this reporting period."}</p>{filtersActive && <button type="button" onClick={resetFilters}>Clear filters</button>}</div>}
+    {pages > 1 && <div className="pagination"><span>{entries.length} matching entries · page {current + 1} of {pages}</span>
+      <button disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</button><button disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>Next</button></div>}
   </Panel>
   {detail && !operation && <Editor title="Transaction details" {...props} close={() => setSelected(null)}>
     <dl className="compact-details"><dt>Description</dt><dd>{detail.note || kinds[detail.type]}</dd><dt>Amount</dt><dd>{money(minor(detail.amount))}</dd>

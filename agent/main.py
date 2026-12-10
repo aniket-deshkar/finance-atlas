@@ -42,6 +42,7 @@ async def invoke_specialist(name: str, facts: dict, model: str, location: str) -
     return Proposals.model_validate_json(result).model_dump()["items"]
 
 
+@app.get("/health")
 @app.get("/healthz")
 async def health():
     return {"status": "ok"}

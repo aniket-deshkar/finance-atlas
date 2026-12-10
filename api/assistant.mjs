@@ -100,7 +100,14 @@ export function createUsage(db, uid, monthlyLimit) {
         const [prior, totals] = await Promise.all([tx.get(run), tx.get(budget)]);
         if (prior.get("status") !== "pending") return;
         tx.update(run, result);
-        if (result.cost !== null) tx.update(budget, {total: Math.max(0, (totals.get("total") ?? 0) - data.estimate + result.cost)});
+        if (result.cost !== null) {
+          tx.update(budget, {total: Math.max(0, (totals.get("total") ?? 0) - data.estimate + result.cost)});
+        } else if (result.status === "failed") {
+          tx.update(budget, {
+            total: Math.max(0, (totals.get("total") ?? 0) - data.estimate),
+            count: Math.max(0, (totals.get("count") ?? 1) - 1)
+          });
+        }
       });
     }
   };
@@ -146,7 +153,8 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
     const metadata = {id: body.id, model: searchModel.id, reasoning: searchModel.fallback,
       estimate: usdMicros(2500, maximum, searchModel) + 70_000, kind: "public-search"};
     const month = await usage.reserve(metadata);
-    if (!month) return reply.code(month === null ? 409 : 429).send({error: "This run was already sent or the AI budget was reached."});
+    if (month === null) return reply.code(409).send({error: "This request was already submitted."});
+    if (!month) return reply.code(429).send({error: "The AI budget limit has been reached."});
     let outcome = {status: "failed", cost: null};
     try {
       const result = await publicSearch.invoke({topic: body.topic, model: searchModel.id, location: searchModel.location,
@@ -175,7 +183,8 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
       return reply.code(400).send({error: "Enter the public insurer and product name and the IRDAI UIN if available."});
     const metadata = {id, model: model.id, reasoning: model.fallback, estimate: usdMicros(2500, 768, model) + 70_000, kind: "policy"};
     const month = await usage.reserve(metadata);
-    if (!month) return reply.code(month === null ? 409 : 429).send({error: "This run was already sent or the AI budget was reached."});
+    if (month === null) return reply.code(409).send({error: "This request was already submitted."});
+    if (!month) return reply.code(429).send({error: "The AI budget limit has been reached."});
     let outcome = {status: "failed", cost: null};
     try {
       const result = await research.invoke({insurer, product, uin, model: model.id, location: model.location, reasoning: model.fallback, maxOutput: maximum});

@@ -25,7 +25,7 @@ function parseUpdate(body) {
   return { expectedRevision, envelope: {version, revision, salt, iv, ciphertext} };
 }
 
-export async function createApi({ ownerUid, verifyToken, storage, cloud, assistant, market, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision }) {
+export async function createApi({ ownerUid, verifyToken, storage, cloud, assistant, market, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision, allowedOrigins = [] }) {
   if (!ownerUid || !verifyToken || !storage) throw new Error("Configure the owner identity and encrypted vault store.");
   if (rateLimitEnabled && !rateLimitStore) throw new Error("Configure the shared API rate-limit store.");
   const app = Fastify({bodyLimit: 710_000, requestTimeout: 40_000, logger: false, requestIdHeader: false, genReqId: () => randomUUID()});
@@ -36,11 +36,15 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
     skipOnError: false,
     keyGenerator: request => `${request.ip}\0${request.routeOptions.url || "unmatched"}`
   });
+  const corsOrigins = new Set([
+    "http://tauri.localhost", "https://tauri.localhost", "tauri://localhost",
+    ...allowedOrigins.filter(item => typeof item === "string" && /^https?:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(item))
+  ]);
   app.addHook("onRequest", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     reply.header("X-Request-Id", request.id);
     const origin = request.headers.origin;
-    if ((cloud || assistant) && ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"].includes(origin)) {
+    if ((cloud || assistant || market) && origin && corsOrigins.has(origin)) {
       reply.header("Access-Control-Allow-Origin", origin).header("Vary", "Origin");
       if (request.method === "OPTIONS") {
         return reply.header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
@@ -56,7 +60,7 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
       status: reply.statusCode, durationMs: Math.round(reply.elapsedTime)
     });
   });
-  if (cloud || assistant) app.options("/v1/*", async (_request, reply) => reply.code(403).send());
+  if (cloud || assistant || market) app.options("/v1/*", async (_request, reply) => reply.code(403).send());
   const health = async () => ({status: "ok", ...(releaseRevision ? {revision: releaseRevision} : {})});
   app.get("/health", {config: {rateLimit: false}}, health);
   app.get("/healthz", {config: {rateLimit: false}}, health);

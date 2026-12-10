@@ -120,3 +120,45 @@ test("AMFI price parser ignores invalid rows and retains the published date", ()
   assert.deepEqual(values.get("000111"),{price:1873,date:"2026-11-15",source:"AMFI"});
   assert.equal(values.has("999999"),false);
 });
+
+test("failed assistant runs refund their reserved estimate and separate replay vs budget status", async t => {
+  const {createUsage} = await import("../assistant.mjs");
+  const budgetDoc = new Map([["total", 0], ["count", 0]]);
+  const runs = new Map();
+  const db = {
+    collection: () => ({
+      doc: () => ({
+        collection: name => ({
+          doc: id => ({
+            _store: name === "months" ? budgetDoc : runs,
+            _id: id
+          })
+        })
+      })
+    }),
+    runTransaction: async fn => {
+      const tx = {
+        get: async ref => ref._store === budgetDoc
+          ? {exists: budgetDoc.get("count") > 0, get: k => budgetDoc.get(k)}
+          : {exists: runs.has(ref._id), get: k => runs.get(ref._id)?.[k]},
+        set: (ref, val) => {if (ref._store === budgetDoc) {budgetDoc.set("total", val.total);budgetDoc.set("count", val.count);}},
+        create: (ref, val) => {runs.set(ref._id, val);},
+        update: (ref, val) => {
+          if (ref._store === budgetDoc) {
+            if ("total" in val) budgetDoc.set("total", val.total);
+            if ("count" in val) budgetDoc.set("count", val.count);
+          } else runs.set(ref._id, {...runs.get(ref._id), ...val});
+        }
+      };
+      return fn(tx);
+    }
+  };
+  const usage = createUsage(db, "owner", 10000);
+  const month = await usage.reserve({id: "run-1", estimate: 4500});
+  assert.ok(month);
+  assert.equal(budgetDoc.get("total"), 4500);
+  assert.equal(budgetDoc.get("count"), 1);
+  await usage.finish({id: "run-1", estimate: 4500}, month, {status: "failed", cost: null});
+  assert.equal(budgetDoc.get("total"), 0);
+  assert.equal(budgetDoc.get("count"), 0);
+});

@@ -167,3 +167,8 @@ class WorkerRoutes(TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["sources"], [{"title": "Public wording", "url": "https://example.test/policy"}])
         self.assertEqual(response.json()["usage"]["search"], 1)
+
+    def test_worker_exposes_health_and_healthz(self):
+        client = TestClient(app)
+        self.assertEqual(client.get("/health").json(), {"status": "ok"})
+        self.assertEqual(client.get("/healthz").json(), {"status": "ok"})

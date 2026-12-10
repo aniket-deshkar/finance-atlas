@@ -45,12 +45,17 @@ export function MobileDock({available, view, drawer, privacy, busy, action, brow
 
 export function SectionNav({ledger, view, navigate}: {ledger: Ledger; view: View; navigate: (view: View) => void}) {
   const indicatorId = useId();
+  const active = useRef<HTMLButtonElement>(null);
   const reduced = useReducedMotion() || row(ledger.settings.appearance).reduceMotion === true;
   const group = navGroups.find(group => group.views.includes(view));
   const items = group ? orderedViews(ledger).filter(item => group.views.includes(item)) : [];
+  useEffect(() => {
+    active.current?.scrollIntoView({behavior: "auto", inline: "center", block: "nearest"});
+  }, [view]);
   return group && items.length > 1 && <nav className="atlas-section-nav" aria-label={group.label + " sections"}>
-    {items.map(item => <button key={item} type="button" aria-current={item === view ? "page" : undefined} onClick={() => navigate(item)}>
+    {items.map(item => <button key={item} ref={item === view ? active : undefined} type="button" aria-current={item === view ? "page" : undefined} onClick={() => navigate(item)}>
       {item === view && <AnimatedBackground id={indicatorId} reduced={Boolean(reduced)} />}
+      <Icon name={viewIcons[item]} />
       <span>{viewLabel(item)}</span>
     </button>)}
   </nav>;

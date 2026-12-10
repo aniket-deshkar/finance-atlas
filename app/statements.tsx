@@ -1,13 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { addStatement, field, hasReversal, latestStatement, minor, money, reportPeriod, rows, statementAmounts, type Row } from "../lib/ledger";
+import { useReducedMotion } from "motion/react";
+import { SlidingTabs, StatusBadge } from "./components-21st";
+import { addStatement, field, hasReversal, latestStatement, minor, money, reportPeriod, row, rows, statementAmounts, type Row } from "../lib/ledger";
 import { activeLinks, addMonths, confirmStatementEmi, loans, postedRows, recordPendingCard, removeUnsettledStatement, reverseEntry, schedule, sum, updateStatement, type Obligation } from "../lib/finance";
 import { accountName, amount, dateText, Editor, Input, Panel, PaymentEditor, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
 
 export function StatementsView(props: FeatureProps & {focusedCard?: string; onImport: (account: string) => void}) {
   const {ledger, month, asOf, save, busy} = props;
-  const [card, setCard] = useState(props.focusedCard || ""), [layout, setLayout] = useState("list"), [status, setStatus] = useState("");
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
+  const [card, setCard] = useState(props.focusedCard || ""), [layout, setLayout] = useState<"list" | "cards">("list"), [status, setStatus] = useState("");
   const [payment, setPayment] = useState<Obligation | null>(null), [editing, setEditing] = useState<Row | null>(null), [breakdown, setBreakdown] = useState<Row | null>(null);
   const [reversal, setReversal] = useState(""), [voidLink, setVoidLink] = useState<Row | null>(null);
   const period = reportPeriod(ledger, month);
@@ -23,9 +26,21 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
     <Stats items={[["Billed this period", sum(statements.filter(st => field(st, "statementDate") >= period.start && field(st, "statementDate") <= period.end).map(st => minor(st.billAmount)))],
       ["Recorded repayments", sum(postedRows(ledger, period.start, period.end, asOf).filter(t => t.type === "cardPayment" && (!card || t.toId === card)).map(t => t.signed))],
       ["Current statement dues", sum(latest.map(st => statementAmounts(ledger, st, asOf).due))], ["Pending settlements", sum(pending.map(p => minor(p.amount)))]]} />
-    <Panel title="Card statements"><div className="filter-row"><button type="button" onClick={() => props.onImport(card || ledger.accounts.find(a => a.type === "credit")?.id || "")}>Import card transactions</button><label>Credit card<select value={card} onChange={e => setCard(e.target.value)}><option value="">All credit cards</option>{ledger.accounts.filter(a => a.type === "credit").map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-      <label>Status<select value={status} onChange={e => setStatus(e.target.value)}><option value="">All statements</option><option value="due">Current dues</option><option value="paid">Settled</option><option value="pending">Pending payment</option></select></label>
-      <div className="segmented"><button aria-pressed={layout === "list"} onClick={() => setLayout("list")}>List</button><button aria-pressed={layout === "cards"} onClick={() => setLayout("cards")}>Cards</button></div></div>
+    <Panel title="Card statements" action={<button type="button" onClick={() => props.onImport(card || ledger.accounts.find(a => a.type === "credit")?.id || "")}>Import card transactions</button>}>
+      <div className="atlas-explore-toolbar">
+        <SlidingTabs
+          variant="neutral"
+          label="Statement layout"
+          value={layout}
+          reduced={reduced}
+          onChange={setLayout}
+          items={[{id: "list", label: "List"}, {id: "cards", label: "Cards"}]}
+        />
+        <div className="filter-row">
+          <label>Credit card<select value={card} onChange={e => setCard(e.target.value)}><option value="">All credit cards</option>{ledger.accounts.filter(a => a.type === "credit").map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+          <label>Status<select value={status} onChange={e => setStatus(e.target.value)}><option value="">All statements</option><option value="due">Current dues</option><option value="paid">Settled</option><option value="pending">Pending payment</option></select></label>
+        </div>
+      </div>
       {layout === "list" ? <Table headers={["Card / issued", "Due", "Total billed", "Settled", "Current remaining", ""]}>{selected.map(st => {
         const totals = statementAmounts(ledger, st, asOf), current = latest.includes(st);
         return <tr key={field(st, "id")}><td><strong>{accountName(ledger, st.cardId)}</strong><small>{st.statementDate as string}</small></td><td>{st.dueDate as string}</td>
@@ -46,7 +61,7 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
           const reversed = hasReversal(ledger, field(p, "transactionId"), asOf);
           return <tr key={field(p, "id")}><td>{accountName(ledger, st.cardId)}<small>{field(st, "statementDate")}</small></td><td>{money(minor(p.amount))}</td>
             <td>{field(p, "initiatedDate")}<small>{field(p, "completedDate") || "Awaiting settlement"}</small></td><td>{accountName(ledger, p.accountId)}</td>
-            <td>{reversed ? "Reversed" : p.completedDate ? "Cleared" : "Pending"}</td><td>{!p.completedDate ? <div className="button-row"><button onClick={() => choosePayment(st, p)}>Settle / edit</button>
+            <td><StatusBadge dot tone={reversed ? "neutral" : p.completedDate ? "success" : "warning"}>{reversed ? "Reversed" : p.completedDate ? "Cleared" : "Pending"}</StatusBadge></td><td>{!p.completedDate ? <div className="button-row"><button onClick={() => choosePayment(st, p)}>Settle / edit</button>
               <button disabled={busy} onClick={() => save(s => ({...s, settings: {...s.settings, cardStatementPayments: rows(s.settings.cardStatementPayments).filter(row => row.id !== p.id)}}))}>Cancel pending</button></div>
               : !reversed && <button onClick={() => setReversal(field(p, "transactionId"))}>Reverse</button>}</td></tr>;
         })}</Table>

@@ -255,40 +255,43 @@ export function PolicyResearch({vaultKey, scope}: {vaultKey: CryptoKey; scope: s
     return () => {active=false;controller.current?.abort();};
   },[scope,vaultKey]);
   return <Panel title="Policy Research">
-    <p className="muted">Look up insurer and regulator documents using the public product name and optional IRDAI UIN. Compare the results with your own policy wording.</p>
-    {documents.length > 0 && <label>Policy kept on this device<select value={evidenceId} onChange={event => {
-      const id = event.target.value, document = documents.find(item => item.id === id);
-      setEvidenceId(id);setApproved(false);
-      const hints = document ? documentHints(document) : {insurer:"",product:"",uin:""};
-      setPublicInfo({insurer:hints.insurer,product:hints.product,uin:hints.uin});
-    }}><option value="">Enter public product details</option>
-      {documents.map(document => <option value={document.id} key={document.id}>{document.name}</option>)}</select></label>}
-    <form className="stack" onSubmit={async event => {
-      event.preventDefault();
-      if (!approved || working) return;
-      const request = new AbortController();
-      controller.current = request;setApproved(false);setWorking(true);setStatus("");
-      try {
-        const research = await checkedJson<PolicyResult>(await cloudFetch("/v1/ai/policy",json({id:crypto.randomUUID(),...publicInfo},request.signal)));
-        request.signal.throwIfAborted();
-        const dated = {...research, at:new Date().toISOString()};
-        await deviceRecord(scope,"policy-research",vaultKey,dated);setResult(dated);
-      } catch(error) {if(!request.signal.aborted) setStatus(error instanceof Error ? error.message : "Policy research failed.");}
-      finally {if(!request.signal.aborted) setWorking(false);}
-    }}><div className="filter-row">
-      {([["insurer","Insurer"],["product","Public product name"],["uin","Public UIN (optional)"]] as const).map(([key,label]) =>
-        <label key={key}>{label}<input value={publicInfo[key]} required={key !== "uin"} maxLength={key === "uin" ? 25 : 100}
-          onChange={event => {setPublicInfo({...publicInfo,[key]:event.target.value});setApproved(false);}} /></label>)}
-    </div><label className="checkbox"><input type="checkbox" checked={approved} onChange={event => setApproved(event.target.checked)} />
-      Send these public product identifiers to Vertex AI and Google Search</label>
-    <button className="primary" disabled={!cloudConfigured || working || !approved}>Search policy wording</button></form>
-    {!cloudConfigured && <p className="muted">Configure cloud AI to enable research.</p>}
-    {status && <p role="status">{status}</p>}
-    {result && <article className="atlas-message"><h3>Latest research {result.at?.slice(0,10)}</h3><p>{result.answer}</p>
-      <ul>{result.sources.filter(item => item.url.startsWith("https://")).map((item,index) =>
-        <li key={index}><PublicSource url={item.url} title={item.title} /></li>)}</ul></article>}
-    {evidence && <details><summary>Compare your policy wording</summary><div className="atlas-document-preview" data-sensitive>
-      {evidence.pages.map((text,index) => <div key={index}><strong>Page {index + 1}</strong><p>{text.slice(0,6000)}</p></div>)}
-    </div></details>}
+    <details className="atlas-secondary-task" open={Boolean(result)}>
+      <summary>Search public insurer &amp; regulator wording</summary>
+      <p className="muted">Look up insurer and regulator documents using the public product name and optional IRDAI UIN. Compare the results with your own policy wording.</p>
+      {documents.length > 0 && <label htmlFor="policy-evidence-select">Policy kept on this device<select id="policy-evidence-select" name="policyEvidenceId" value={evidenceId} onChange={event => {
+        const id = event.target.value, document = documents.find(item => item.id === id);
+        setEvidenceId(id);setApproved(false);
+        const hints = document ? documentHints(document) : {insurer:"",product:"",uin:""};
+        setPublicInfo({insurer:hints.insurer,product:hints.product,uin:hints.uin});
+      }}><option value="">Enter public product details</option>
+        {documents.map(document => <option value={document.id} key={document.id}>{document.name}</option>)}</select></label>}
+      <form className="stack" onSubmit={async event => {
+        event.preventDefault();
+        if (!approved || working) return;
+        const request = new AbortController();
+        controller.current = request;setApproved(false);setWorking(true);setStatus("");
+        try {
+          const research = await checkedJson<PolicyResult>(await cloudFetch("/v1/ai/policy",json({id:crypto.randomUUID(),...publicInfo},request.signal)));
+          request.signal.throwIfAborted();
+          const dated = {...research, at:new Date().toISOString()};
+          await deviceRecord(scope,"policy-research",vaultKey,dated);setResult(dated);
+        } catch(error) {if(!request.signal.aborted) setStatus(error instanceof Error ? error.message : "Policy research failed.");}
+        finally {if(!request.signal.aborted) setWorking(false);}
+      }}><div className="filter-row">
+        {([["insurer","Insurer"],["product","Public product name"],["uin","Public UIN (optional)"]] as const).map(([key,label]) =>
+          <label key={key} htmlFor={"policy-" + key}>{label}<input id={"policy-" + key} name={key} value={publicInfo[key]} required={key !== "uin"} maxLength={key === "uin" ? 25 : 100}
+            onChange={event => {setPublicInfo({...publicInfo,[key]:event.target.value});setApproved(false);}} /></label>)}
+      </div><label className="checkbox" htmlFor="policy-search-consent"><input id="policy-search-consent" name="policySearchConsent" type="checkbox" checked={approved} onChange={event => setApproved(event.target.checked)} />
+        Send these public product identifiers to Vertex AI and Google Search</label>
+      <button className="primary" disabled={!cloudConfigured || working || !approved}>Search policy wording</button></form>
+      {!cloudConfigured && <p className="muted">Configure cloud AI to enable research.</p>}
+      {status && <p role="status">{status}</p>}
+      {result && <article className="atlas-message"><h3>Latest research {result.at?.slice(0,10)}</h3><p>{result.answer}</p>
+        <ul>{result.sources.filter(item => item.url.startsWith("https://")).map((item,index) =>
+          <li key={index}><PublicSource url={item.url} title={item.title} /></li>)}</ul></article>}
+      {evidence && <details><summary>Compare your policy wording</summary><div className="atlas-document-preview" data-sensitive>
+        {evidence.pages.map((text,index) => <div key={index}><strong>Page {index + 1}</strong><p>{text.slice(0,6000)}</p></div>)}
+      </div></details>}
+    </details>
   </Panel>;
 }

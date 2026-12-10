@@ -1,6 +1,7 @@
 "use client";
 
-import {useEffect, useState, type FormEvent} from "react";
+import {motion, useReducedMotion} from "motion/react";
+import {useEffect, useState, type FormEvent, type KeyboardEvent} from "react";
 import {Icon} from "./icons";
 
 export function GoogleMark() {
@@ -25,35 +26,83 @@ type WelcomeProps = {
   submit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
+function strengthInfo(value: string) {
+  if (!value) return {level: 0, label: ""};
+  let score = value.length >= 12 ? 1 : 0;
+  if (value.length >= 16) score++;
+  if (/[a-z]/.test(value) && /[A-Z]/.test(value)) score++;
+  if (/\d/.test(value) && /[^A-Za-z0-9]/.test(value)) score++;
+  if (value.length < 12) return {level: 1, label: `${12 - value.length} more characters needed`};
+  if (score <= 2) return {level: 2, label: "Good · add symbols or numbers"};
+  return {level: 3, label: "Strong passphrase"};
+}
+
 export function Welcome(props: WelcomeProps) {
   const {checking, existing, remoteVault, connected, cloudAvailable, desktop, busy, error, connect, submit} = props;
   const [revealed, setRevealed] = useState(false);
-  useEffect(() => { setRevealed(false); }, [existing, remoteVault, checking]);
+  const [capsLock, setCapsLock] = useState(false);
+  const [draft, setDraft] = useState("");
+  const reduced = Boolean(useReducedMotion());
+  useEffect(() => { setRevealed(false); setDraft(""); }, [existing, remoteVault, checking]);
   const unlocking = existing || remoteVault;
   const title = checking ? "Open Finance Atlas" : remoteVault ? "Unlock your cloud workspace" : existing ? "Unlock your workspace" : "Create a workspace";
   const description = checking ? "Checking for an encrypted vault on this device." : unlocking
     ? "Enter the passphrase you chose for this vault."
     : "Choose a passphrase to encrypt your workspace on this device.";
+  const strength = !unlocking ? strengthInfo(draft) : {level: 0, label: ""};
+  const checkCaps = (event: KeyboardEvent<HTMLInputElement>) => setCapsLock(event.getModifierState("CapsLock"));
+
   return <main className="atlas-welcome" data-state={checking ? "checking" : unlocking ? "unlock" : "create"}>
     <div className="atlas-login-lights" aria-hidden="true"><i /><i /><i /></div>
+    <section className="atlas-welcome-story" aria-hidden="true">
+      <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
+      <div className="atlas-welcome-editorial">
+        <span className="atlas-welcome-badge">Local-first encrypted vault</span>
+        <h2>Private ledger. Zero lock-in.</h2>
+        <p>Track bank accounts, credit cards, statements, and goals inside an AES-256-GCM vault sealed right on this device.</p>
+      </div>
+      <ul className="atlas-welcome-pillars">
+        <li><Icon name="shield" /><span>AES-256-GCM encryption · 600k PBKDF2 rounds</span></li>
+        <li><Icon name="file" /><span>Automatic bank &amp; credit card statement mapping</span></li>
+        <li><Icon name="sparkle" /><span>Opt-in encrypted Google Cloud sync &amp; AI</span></li>
+      </ul>
+    </section>
+
     <section className="atlas-welcome-entry" aria-labelledby="atlas-welcome-title">
-      <div className="atlas-welcome-card">
-        <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
+      <motion.div
+        className="atlas-welcome-card"
+        initial={reduced ? false : {opacity: 0, y: 10, scale: 0.99}}
+        animate={{opacity: 1, y: 0, scale: 1}}
+        transition={reduced ? {duration: 0} : {duration: 0.34, ease: [0.22, 1, 0.36, 1]}}
+      >
+        <div className="atlas-welcome-card-top">
+          <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
+          {!checking && <span className="atlas-welcome-pill">{unlocking ? "Device vault" : "New setup"}</span>}
+        </div>
         <h1 id="atlas-welcome-title">{title}</h1>
         <p id="atlas-welcome-note">{description}</p>
         {checking ? <p role={error ? "alert" : "status"} className={error ? "error" : "muted"}>{error || "Checking local storage…"}</p> : <>
           {connected && !existing && <p className="atlas-welcome-connected" role="status"><GoogleMark /> Google connected. Enter your vault passphrase to continue.</p>}
-          <form onSubmit={event => {setRevealed(false); submit(event);}} aria-describedby="atlas-welcome-note">
+          <form onSubmit={event => {setRevealed(false); setDraft(""); setCapsLock(false); submit(event);}} aria-describedby="atlas-welcome-note">
+            <input type="text" name="username" autoComplete="username" defaultValue="finance-atlas-vault" className="sr-only" tabIndex={-1} aria-hidden="true" readOnly />
             <div className="atlas-welcome-field">
               <label htmlFor="vault-passphrase">Vault passphrase</label>
               <div className="atlas-welcome-password">
                 <input id="vault-passphrase" name="passphrase" type={revealed ? "text" : "password"} required minLength={unlocking ? 1 : 12}
                   maxLength={128} autoComplete={unlocking ? "current-password" : "new-password"} aria-invalid={Boolean(error)}
-                  aria-describedby={!unlocking ? "atlas-passphrase-hint" : undefined} spellCheck={false} disabled={busy} />
+                  aria-describedby={!unlocking ? "atlas-passphrase-hint" : undefined} spellCheck={false} disabled={busy}
+                  onChange={event => {if (!unlocking) setDraft(event.target.value);}}
+                  onKeyUp={checkCaps} onKeyDown={checkCaps} />
                 <button type="button" aria-label={revealed ? "Hide passphrase" : "Show passphrase"} aria-pressed={revealed}
                   onClick={() => setRevealed(value => !value)}><Icon name="eye" /></button>
               </div>
-              {!unlocking && <small id="atlas-passphrase-hint">12 characters minimum</small>}
+              {capsLock && <small className="atlas-caps-warn" role="status">Caps Lock is on</small>}
+              {!unlocking && (
+                <div className="atlas-passphrase-meter">
+                  {strength.level > 0 && <div className="atlas-strength-bars" data-level={strength.level} aria-hidden="true"><span /><span /><span /></div>}
+                  <small id="atlas-passphrase-hint">{strength.label || "12 characters minimum"}</small>
+                </div>
+              )}
             </div>
             {!unlocking && <div className="atlas-welcome-field"><label htmlFor="vault-confirm">Confirm passphrase</label>
               <input id="vault-confirm" name="confirm" type="password" required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} /></div>}
@@ -64,11 +113,11 @@ export function Welcome(props: WelcomeProps) {
           </form>
           {cloudAvailable && !existing && !connected && <div className="atlas-welcome-cloud">
             <button type="button" disabled={busy} onClick={connect}><GoogleMark /> Continue with Google</button>
-            <small>Google connects cloud features. You still need your vault passphrase.</small>
+            <small>Google connects cloud sync and AI separately. Your passphrase never leaves your device.</small>
           </div>}
         </>}
         {desktop && <p className="atlas-welcome-desktop"><Icon name="shield" /> Finance Atlas for Windows</p>}
-      </div>
+      </motion.div>
     </section>
   </main>;
 }

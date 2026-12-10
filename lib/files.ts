@@ -91,13 +91,164 @@ const withinPostingDay = (a: string, b: string) => Math.abs(Date.parse(a) - Date
 
 export const statementFields = {
   date: ["transactiondate", "txndate", "date", "postingdate", "valuedate", "bookingdate"],
-  note: ["description", "narration", "particulars", "particular", "details", "note", "merchant", "remarks", "transactiondetails"],
-  debit: ["debit", "withdrawal", "withdrawalamt", "debitamount", "moneyout", "paidout"],
-  credit: ["credit", "deposit", "depositamt", "creditamount", "moneyin", "paidin"],
-  amount: ["transactionamount", "txnamount", "amount"],
-  direction: ["transactiontype", "type", "direction", "drcr", "crdr"]
+  note: ["description", "narration", "particulars", "particular", "details", "note", "merchant", "remarks", "transactiondetails", "transactionremarks"],
+  debit: ["debit", "withdrawal", "withdrawalamt", "withdrawalamtinr", "debitamount", "debitinr", "moneyout", "paidout"],
+  credit: ["credit", "deposit", "depositamt", "depositamtinr", "creditamount", "creditinr", "moneyin", "paidin"],
+  amount: ["transactionamount", "txnamount", "amount", "amountinr"],
+  direction: ["transactiontype", "type", "direction", "drcr", "crdr", "drcrind", "indicator"]
 } as const;
 export type StatementColumns = Record<keyof typeof statementFields, number>;
+
+const institutionKeywords: {id: string; pattern: RegExp}[] = [
+  {id: "hdfc", pattern: /\bhdfc\b/i},
+  {id: "sbin", pattern: /\b(?:sbi|state bank)\b/i},
+  {id: "icic", pattern: /\bicici\b/i},
+  {id: "utib", pattern: /\baxis\b/i},
+  {id: "kkbk", pattern: /\bkotak\b/i},
+  {id: "indb", pattern: /\bindusind\b/i},
+  {id: "scbl", pattern: /\bstandard chartered\b/i}
+];
+
+export function detectStatementAccount(filename: string, sampleText: string, ledger: Ledger) {
+  if (!ledger.accounts.length) return null;
+  const decodedSample = sampleText.slice(0, 6000)
+    .replace(/[\ue071-\ue07a]/g, char => String(char.charCodeAt(0) - 0xe071))
+    .replaceAll("\ue093", ",").replaceAll("\ue094", ".").replaceAll("\uee47", ":").replaceAll("\uee6a", "+").replaceAll("\0", " ");
+  const corpus = (filename + "\n" + decodedSample).toLowerCase();
+  const creditClues = /\b(?:credit\s*card|card\s*statement|cashpoints|minimum\s*(?:amount\s*)?due|available\s*credit|credit\s*limit|card\s*ending|billing\s*cycle|total\s*(?:amount\s*)?dues?|purchases\s*\/\s*debits|available\s*cash\s*limit)\b/i.test(corpus);
+  const strongBankClues = /\b(?:withdrawal\s*\(dr\.?\)|deposit\s*\(cr\.?\)|savings\s*account|current\s*account|ifsc|cheque)\b/i.test(corpus);
+  const weakBankClues = /\b(?:opening\s*balance|closing\s*balance)\b/i.test(corpus);
+  const detectedKind: "credit" | "bank" | undefined =
+    creditClues && !strongBankClues ? "credit" :
+    (strongBankClues || weakBankClues) && !creditClues ? "bank" : undefined;
+
+  let best: {accountId: string; reason: string; score: number} | null = null;
+  let tied = false;
+  for (const account of ledger.accounts) {
+    let score = 0;
+    const reasons: string[] = [];
+    const ending = field(account, "messageEnding").replace(/[^0-9]/g, "");
+    if (ending && new RegExp(`(?:^|[^0-9])${ending}(?:[^0-9]|$)`).test(corpus)) {
+      score += 10;
+      if (new RegExp(`card\\s*(?:no\\.?|number)?\\s*[:#-]?\\s*[x*•]{2,}\\s*${ending}(?:[^0-9]|$)`).test(corpus)) score += 4;
+      reasons.push("matched ····" + ending);
+    }
+    const nameTokens = account.name.toLowerCase().split(/[^a-z0-9]+/).filter(token => token.length >= 3);
+    if (nameTokens.length && nameTokens.every(token => corpus.includes(token))) {
+      score += 6;
+      reasons.push("matched account name");
+    }
+    const inst = field(account, "institution") || institutionKeywords.find(item => item.pattern.test(account.name))?.id;
+    const instMatch = inst ? institutionKeywords.find(item => item.id === inst && item.pattern.test(corpus)) : undefined;
+    if (instMatch) {
+      score += 4;
+      reasons.push("matched " + instMatch.id.toUpperCase());
+    }
+    const net = field(account, "network");
+    if (net && net !== "generic" && new RegExp(`\\b${net}\\b`, "i").test(corpus)) {
+      score += 3;
+      reasons.push("matched " + net);
+    }
+    if (detectedKind && account.type === detectedKind) score += 2;
+    else if (detectedKind && account.type !== detectedKind && account.type !== "cash") score -= 2;
+    if (score > (best?.score ?? 2)) {
+      best = {accountId: account.id, reason: reasons.join(" · ") || (detectedKind === "credit" ? "credit card statement" : "bank statement"), score};
+      tied = false;
+    } else if (score === best?.score && score >= 3) {
+      tied = true;
+    }
+  }
+  if (best && !tied) return {accountId: best.accountId, reason: best.reason, detectedKind};
+  if (detectedKind) {
+    const candidates = ledger.accounts.filter(a => a.type === detectedKind);
+    if (candidates.length === 1) return {accountId: candidates[0].id, reason: detectedKind === "credit" ? "sole credit card" : "sole bank account", detectedKind};
+  }
+  return detectedKind ? {accountId: "", reason: "", detectedKind} : null;
+}
+
+const categoryRules: {type: "expense" | "income"; category: string[]; pattern: RegExp}[] = [
+  {type: "expense", category: ["Food", "Dining", "Groceries"], pattern: /\b(?:swiggy|zomato|ubereats|dominos|pizza|mcdonald|kfc|starbucks|cafe|coffee|bakery|foods?|restaurant|dining|blinkit|zepto|instamart|bigbasket|dmart|grocery|supermarket)\b/i},
+  {type: "expense", category: ["Transportation", "Transport", "Commute"], pattern: /\b(?:uber|ola|rapido|metro|fastag|fuel|petrol|diesel|iocl|bpcl|hpcl|indian\s*oil|shell|parking|toll|autocare|auto\s*care|auto\s*mobiles?|atomobiles?|service\s*sta(?:tion)?)\b/i},
+  {type: "expense", category: ["Travel", "Holidays"], pattern: /\b(?:irctc|indigo|air\s*india|vistara|akasa|makemytrip|goibibo|yatra|cleartrip|hotel|airbnb|flight|railway|booking\.com)\b/i},
+  {type: "expense", category: ["Utilities", "Bills"], pattern: /\b(?:airtel|jio|vi\b|vodafone|bsnl|act\s*fibernet|electricity|bescom|msedcl|tata\s*power|adani\s*elec|broadband|water\s*bill|gas\s*bill|mahanagar|indane|bharat\s*gas|recharge|postpaid|prepaid|dth)\b/i},
+  {type: "expense", category: ["Subscriptions", "Entertainment"], pattern: /\b(?:netflix|spotify|youtube|prime\s*video|hotstar|apple\.com|icloud|google\s*one|chatgpt|openai|claude|anthropic|cursor|github|adobe|notion|microsoft|bookmyshow|pvr|inox)\b/i},
+  {type: "expense", category: ["Health/medical", "Health", "Medical"], pattern: /\b(?:apollo|pharmeasy|1mg|netmeds|medplus|hospital|clinic|pharmacy|diagnostic|thyrocare|lal\s*path|doctor|dental)\b/i},
+  {type: "expense", category: ["Insurance"], pattern: /\b(?:lic\b|hdfc\s*ergo|icici\s*lombard|star\s*health|niva\s*bupa|acko|policybazaar|tata\s*aia|max\s*life|bajaj\s*allianz|insurance)\b/i},
+  {type: "expense", category: ["Clothing", "Shopping"], pattern: /\b(?:myntra|ajio|zara|uniqlo|h&m|westside|pantaloons|nykaa|decathlon|nike|adidas|life\s*style(?:\s+internation\w*)?|lifestyle)\b/i},
+  {type: "expense", category: ["Home"], pattern: /\b(?:urban\s*company|ikea|pepperfry|rent|nobroker|maintenance|society)\b/i},
+  {type: "expense", category: ["Debt"], pattern: /\b(?:emi\b|loan\s*repay|bajaj\s*finserv|nach\s*emi)\b/i},
+  {type: "income", category: ["Paycheck", "Salary"], pattern: /\b(?:salary|payroll|stipend|wages)\b/i},
+  {type: "income", category: ["Interest"], pattern: /\b(?:interest\s*(?:cr|credit|paid)?|int\.?\s*pd|savings\s*int)\b/i},
+  {type: "income", category: ["Bonus"], pattern: /\b(?:bonus|incentive|variable\s*pay|dividend)\b/i},
+];
+
+export function suggestStatementCategory(type: Entry["type"], description: string, categories: string[]) {
+  if (!description || (type !== "expense" && type !== "income" && type !== "refund")) return undefined;
+  const group = type === "income" ? "income" : "expense";
+  for (const rule of categoryRules) {
+    if (rule.type !== group || !rule.pattern.test(description)) continue;
+    const match = categories.find(cat => rule.category.some(target => target.toLowerCase() === cat.toLowerCase()));
+    if (match) return match;
+  }
+  return undefined;
+}
+
+export function inferStatementRowSuggestion(item: Staged, ledger: Ledger): {
+  type: "cardPayment" | "transfer";
+  accountId: string;
+  toId: string;
+  label: string;
+} | null {
+  const note = (item.entry.note ?? "").toLowerCase();
+  const current = ledger.accounts.find(a => a.id === item.statementAccountId);
+  if (!current || item.match) return null;
+  const banks = ledger.accounts.filter(a => a.type === "bank" && a.id !== current.id);
+  const cards = ledger.accounts.filter(a => a.type === "credit" && a.id !== current.id);
+
+  if (current.type === "credit" && item.signed > 0 &&
+      /\b(?:payment\s*(?:received|thank\s*you|credited)?|bbps|cred|autopay|bill\s*payment|nach|ecs|neft|imps|rtgs)\b/i.test(note) &&
+      !/\b(?:refund|cashback|reversal)\b/i.test(note)) {
+    const matchedBank = banks.find(b =>
+      note.includes(b.name.toLowerCase()) ||
+      (field(b, "messageEnding") && note.includes(field(b, "messageEnding"))) ||
+      institutionKeywords.some(k => k.id === field(b, "institution") && k.pattern.test(note))
+    ) ?? (banks.length === 1 ? banks[0] : undefined);
+    return {
+      type: "cardPayment",
+      accountId: matchedBank?.id ?? "",
+      toId: current.id,
+      label: matchedBank ? "Card repayment from " + matchedBank.name : "Mark as card repayment"
+    };
+  }
+
+  if (current.type !== "credit" && item.signed < 0 && cards.length &&
+      /\b(?:cred\b|credit\s*card|card\s*payment|card\s*repayment|card\s*settlement|cc\s*pay|sbi\s*card|hdfc\s*card|icici\s*card|axis\s*card|amex)\b/i.test(note)) {
+    const matchedCard = cards.find(c =>
+      note.includes(c.name.toLowerCase()) ||
+      (field(c, "messageEnding") && note.includes(field(c, "messageEnding"))) ||
+      institutionKeywords.some(k => (k.id === field(c, "institution") || k.pattern.test(c.name)) && k.pattern.test(note))
+    ) ?? (cards.length === 1 ? cards[0] : undefined);
+    if (matchedCard || cards.length) {
+      return {
+        type: "cardPayment",
+        accountId: current.id,
+        toId: matchedCard?.id ?? "",
+        label: matchedCard ? "Card repayment to " + matchedCard.name : "Mark as card repayment"
+      };
+    }
+  }
+
+  if (current.type !== "credit" && banks.length && /\b(?:self\s*transfer|internal\s*transfer|funds?\s*transfer)\b/i.test(note)) {
+    const other = banks.find(b => note.includes(b.name.toLowerCase()) || (field(b, "messageEnding") && note.includes(field(b, "messageEnding"))));
+    return {
+      type: "transfer",
+      accountId: item.signed < 0 ? current.id : (other?.id ?? ""),
+      toId: item.signed < 0 ? (other?.id ?? "") : current.id,
+      label: other ? "Transfer with " + other.name : "Mark as account transfer"
+    };
+  }
+  return null;
+}
 
 function mapStatementColumns(labels: string[]) {
   const headers = labels.map(text => text.toLowerCase().replace(/[^a-z]/g, ""));
@@ -204,6 +355,7 @@ export function reviewStatement(text: string, ledger: Ledger, accountId: string,
       const description = (note >= 0 ? line[note] : "")?.trim().slice(0, 1200) || "";
       const remembered = categoriesByDescription.get(categoryKey(type, description));
       const category = (remembered?.size === 1 ? categories.find(value => remembered.has(value)) : undefined) ||
+        suggestStatementCategory(type, description, categories) ||
         categories.find(c => c === (type === "income" ? "Other" : "Other Expenses")) || categories[0];
       const entry: Entry = {id: crypto.randomUUID(), type, date: posted, amount: dr || cr || Math.abs(signed), accountId,
         category, toId: "", note: description || "Statement entry", source: "statement"};

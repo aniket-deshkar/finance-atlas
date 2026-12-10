@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Switch } from "@chakra-ui/react";
+import { useReducedMotion } from "motion/react";
+import { SlidingTabs } from "./components-21st";
 import { addEntry, balance, field, hasReversal, minor, money, monthLabel, monthShift, row, rows, type Entry, type Ledger, type Row } from "../lib/ledger";
 import { cardCycle, cardUsage, cashMetrics, categoryActual, debtRows, matchRecordedBills, netPosition, reconcileBalance,
   repeatingPayments, settingsV6, simulateDebt, sum } from "../lib/finance";
-import { attachReceipt, base64, csvEncode, decodeStatementFile, download, importStatement, inferStatementDateOrder, receiptArchive, reviewStatement, statementColumns, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
+import { attachReceipt, base64, csvEncode, decodeStatementFile, detectStatementAccount, download, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, receiptArchive, reviewStatement, statementColumns, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
 import { accountName, amount, Check, dateText, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
 import { deriveKey, deviceBackupLimit, deviceRecord, exportDeviceRecords, hasDeviceRecords, openEncryptedBackup, restoreDeviceRecords, serializeEnvelope, snapshots, type Envelope } from "../lib/vault";
 import { documentDigest, saveDocumentIndex } from "./documents";
@@ -111,8 +113,11 @@ const transactionLabels: Record<Entry["type"], string> = {expense:"Expense", inc
 
 export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: CryptoKey; initialAccount?: string}) {
   const {ledger, asOf, save, busy, scope, vaultKey} = props;
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [accountId, setAccountId] = useState(ledger.accounts.find(a => a.id === props.initialAccount)?.id ??
     (ledger.accounts.length === 1 ? ledger.accounts[0].id : "")), [staged, setStaged] = useState<Staged[]>([]);
+  const [detectedNote, setDetectedNote] = useState("");
+  const [rowFilter, setRowFilter] = useState<"all" | "ready" | "matched" | "review">("all");
   const [file, setFile] = useState<{name:string; bytes:ArrayBuffer; pages:string[]; text:string; labels:string[]} | null>(null);
   const [columns, setColumns] = useState<StatementColumns | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
@@ -144,7 +149,7 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
   }
   async function upload(picked: File) {
     const id = ++request.current;
-    setError("");setNotice("");setFile(null);setColumns(null);setStaged([]);setIssues([]);setAmountPolarity("");setWorking(true);
+    setError("");setNotice("");setDetectedNote("");setRowFilter("all");setFile(null);setColumns(null);setStaged([]);setIssues([]);setAmountPolarity("");setWorking(true);
     try {
       const pdf = /\.pdf$/i.test(picked.name);
       if ((!pdf && !/\.(?:csv|tsv)$/i.test(picked.name)) || picked.size > (pdf ? 12_000_000 : 3_000_000))
@@ -164,8 +169,17 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
       setFile({name:picked.name,bytes,pages,text,labels});setColumns(columns);
       const order = inferStatementDateOrder(table, columns.date) ?? "day-first";
       setDateOrder(order);
-      if (account && columns.date >= 0 && (columns.debit >= 0 || columns.credit >= 0 || columns.amount >= 0 && columns.direction >= 0))
-        buildPreview(text, columns, order);
+      const detected = detectStatementAccount(picked.name, (pdf ? pages.join("\n") : text), ledger);
+      const targetAccountId = accountId || detected?.accountId || "";
+      if (!accountId && detected?.accountId) {
+        setAccountId(detected.accountId);
+        const targetAcc = ledger.accounts.find(a => a.id === detected.accountId);
+        if (targetAcc) setDetectedNote("Auto-detected " + targetAcc.name + (detected.reason ? " (" + detected.reason + ")" : "") + ".");
+      } else if (accountId && detected?.detectedKind && account && account.type !== detected.detectedKind && account.type !== "cash") {
+        setDetectedNote("Note: this file looks like a " + (detected.detectedKind === "credit" ? "credit card" : "bank") + " statement, while " + account.name + " is a " + account.type + " account.");
+      }
+      if (targetAccountId && columns.date >= 0 && (columns.debit >= 0 || columns.credit >= 0 || columns.amount >= 0 && columns.direction >= 0))
+        buildPreview(text, columns, order, targetAccountId);
     } catch (problem) {
       if (request.current === id) setError(problem instanceof Error ? problem.message : "Could not read the statement.");
     } finally {
@@ -176,35 +190,61 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
     if (!file || !columns || needsPolarity && !amountPolarity) return;
     buildPreview(file.text, columns, dateOrder);
   }
-  return <div className="stack atlas-statement-workspace"><Panel title="Import a statement" subtitle="Upload a bank or credit card statement, then review the matches before saving.">
+  const smartSuggestions = useMemo(() =>
+    staged.map(item => inferStatementRowSuggestion(item, ledger)),
+    [staged, ledger]);
+  const smartCount = staged.filter((item, idx) => smartSuggestions[idx] && !item.match && item.entry.type !== smartSuggestions[idx]!.type).length;
+  const filteredIndices = useMemo(() =>
+    staged.map((item, idx) => ({item, idx})).filter(({item}) =>
+      rowFilter === "all" ? true :
+      rowFilter === "matched" ? Boolean(item.match) :
+      rowFilter === "review" ? Boolean(item.possible && !item.match) :
+      Boolean(item.selected && !item.match)
+    ).map(({idx}) => idx),
+    [staged, rowFilter]);
+  function applyAllSmart() {
+    setStaged(old => old.map((row, idx) => {
+      const suggestion = smartSuggestions[idx];
+      if (!suggestion || row.match) return row;
+      const ready = Boolean(suggestion.accountId && suggestion.toId);
+      return {
+        ...row,
+        possible: ready ? "" : "review",
+        selected: ready ? true : row.selected,
+        entry: {...row.entry, type: suggestion.type, accountId: suggestion.accountId, toId: suggestion.toId, category: ""}
+      };
+    }));
+  }
+  return <div className="stack atlas-statement-workspace"><Panel title="Import a statement" subtitle="Upload a bank or credit card CSV, TSV, or text PDF. Accounts, categories, and repayments map automatically.">
     {!ledger.accounts.length && <p>Add a bank account or credit card in Accounts before importing a statement.</p>}
     <fieldset className="statement-setup" disabled={busy || working || !ledger.accounts.length}>
-      <label>Statement account<select name="statementAccount" value={accountId} onChange={e => {
+      <label htmlFor="reconcile-account">Statement account<select id="reconcile-account" name="statementAccount" value={accountId} onChange={e => {
         const target = e.target.value;
-        setAccountId(target);setStaged([]);setIssues([]);setError("");setNotice("");
+        setAccountId(target);setDetectedNote("");setStaged([]);setIssues([]);setError("");setNotice("");
         if (target && file && columns && columns.date >= 0 &&
             (columns.debit >= 0 || columns.credit >= 0 || columns.amount >= 0 && (columns.direction >= 0 || amountPolarity)))
           buildPreview(file.text, columns, dateOrder, target);
       }}>
-        <option value="">Choose an account</option>{ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-      <FileIntake label="Upload statement" name="statementFile" accept=".csv,.tsv,.pdf" format="Drop a CSV, TSV or text PDF"
+        <option value="">Auto-detect or choose account</option>{ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+      <FileIntake label="Upload statement" name="statementFile" accept=".csv,.tsv,.pdf" format="Drop CSV, TSV or text PDF"
         disabled={busy || working || !ledger.accounts.length} onFiles={files => void upload(files[0])} onError={setError} />
     </fieldset>
+    {detectedNote && <p className="atlas-preference-notice" role="status">{detectedNote}</p>}
     {working && <p role="status">Processing statement…</p>}
     {file && columns && <div className="atlas-mapping">
-      <div><strong>{file.name}</strong><p className="muted">{staged.length ? "Columns detected. Review the matched transactions below." :
+      <div><strong>{file.name}</strong><p className="muted">{staged.length ? "Columns detected and mapped. Review matched or flagged rows below." :
         account ? "Check the column mapping to preview transactions." : "Choose the bank account or card for this statement."}</p></div>
       <details open={!staged.length && Boolean(account)}>
         <summary>Column mapping and date format</summary>
         <fieldset className="statement-mapping" disabled={busy || working}>
       <div className="statement-setup">{Object.entries(mappingLabels).map(([key,label]) => {
         const field = key as keyof StatementColumns;
-        return <label key={key}>{label}<select name={key} value={columns[field]} onChange={e => {
+        return <label key={key} htmlFor={"col-" + key}>{label}<select id={"col-" + key} name={key} value={columns[field]} onChange={e => {
           setColumns({...columns,[field]:Number(e.target.value)});setStaged([]);setIssues([]);
         }}><option value={-1}>No column</option>{file.labels.map((heading,index) => <option key={index} value={index}>{heading || "Column " + (index + 1)}</option>)}</select></label>;
       })}
-      <label>Numeric date format<select value={dateOrder} onChange={event => {setDateOrder(event.target.value as "day-first" | "month-first");setStaged([]);setIssues([]);}}><option value="day-first">Day / month / year</option><option value="month-first">Month / day / year</option></select></label>
-      {needsPolarity && <label>Positive amounts mean<select value={amountPolarity} onChange={e => {setAmountPolarity(e.target.value as typeof amountPolarity);setStaged([]);setIssues([]);}}><option value="">Choose the statement’s sign convention</option><option value="credit">Money in / card credit</option><option value="debit">Money out / card charge</option></select></label>}
+      <label htmlFor="reconcile-date-order">Numeric date format<select id="reconcile-date-order" name="dateOrder" value={dateOrder} onChange={event => {setDateOrder(event.target.value as "day-first" | "month-first");setStaged([]);setIssues([]);}}><option value="day-first">Day / month / year</option><option value="month-first">Month / day / year</option></select></label>
+      {needsPolarity && <label htmlFor="reconcile-polarity">Positive amounts mean<select id="reconcile-polarity" name="amountPolarity" value={amountPolarity} onChange={e => {setAmountPolarity(e.target.value as typeof amountPolarity);setStaged([]);setIssues([]);}}><option value="">Choose the statement’s sign convention</option><option value="credit">Money in / card credit</option><option value="debit">Money out / card charge</option></select></label>}
       </div><button type="button" className="primary" disabled={!account || needsPolarity && !amountPolarity} onClick={preview}>Preview transactions</button>
         </fieldset>
       </details>
@@ -218,14 +258,39 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
       {issues.length > 20 && <p>{issues.length - 20} more rows also need attention.</p>}
     </details>}
     {staged.length > 0 && <><div className="statement-review"><strong>{staged.length} rows · {selected} ready to import or match</strong>
-      <p className="muted">Review transfers, card repayments and similar transactions before including them. Add a person or collection to identify the purchase later.</p></div>
-      <Table headers={["Include", "Date / description", "Type / category", "Amount", "Match recorded entry"]}>{staged.slice(page * 40, page * 40 + 40).map((item, index) => {
-      const i = page * 40 + index;
+      <p className="muted">Review transfers, card repayments and similar transactions before including them. Categories and repayments are pre-suggested when recognized.</p></div>
+      <div className="atlas-explore-toolbar">
+        <SlidingTabs
+          variant="capsule"
+          label="Filter staged statement rows"
+          value={rowFilter}
+          reduced={reduced}
+          onChange={next => {setRowFilter(next);setPage(0);}}
+          items={[{id: "all", label: "All rows"}, {id: "ready", label: "Ready"}, {id: "review", label: "Needs review"}, {id: "matched", label: "Matched"}]}
+        />
+        <div className="button-row">
+          {smartCount > 0 && <button type="button" onClick={applyAllSmart}>Apply {smartCount} smart {smartCount === 1 ? "mapping" : "mappings"}</button>}
+          <button type="button" onClick={() => setStaged(old => old.map(r => r.match ? r : {...r, selected: true}))}>Select all un-matched</button>
+          <button type="button" onClick={() => setStaged(old => old.map(r => ({...r, selected: false})))}>Clear selection</button>
+        </div>
+      </div>
+      <Table headers={["Include", "Date / description", "Type / category", "Amount", "Match recorded entry"]}>{filteredIndices.slice(page * 40, page * 40 + 40).map(i => {
+      const item = staged[i];
       const suggestion = suggestedCollection(item.entry, collections);
+      const rowSuggestion = smartSuggestions[i];
       const classify = (key: "person" | "collection", value: string) => setStaged(old => old.map((row, j) =>
         i === j ? {...row, entry: {...row.entry, [key]: value}} : row));
       return <tr key={item.entry.id}><td><input type="checkbox" aria-label={"Include row " + (i + 1)} checked={item.selected || Boolean(item.match)} disabled={Boolean(item.match) || busy || working} onChange={e => setStaged(old => old.map((r, j) => i === j ? {...r, selected: e.target.checked} : r))} /></td>
         <td>{item.entry.date}<small>{item.entry.note}</small>
+          {rowSuggestion && !item.match && item.entry.type !== rowSuggestion.type && (
+            <button type="button" className="atlas-suggestion-pill" disabled={working || busy}
+              onClick={() => setStaged(old => old.map((r, j) => i === j ? {
+                ...r,
+                possible: rowSuggestion.accountId && rowSuggestion.toId ? "" : "review",
+                selected: Boolean(rowSuggestion.accountId && rowSuggestion.toId),
+                entry: {...r.entry, type: rowSuggestion.type, accountId: rowSuggestion.accountId, toId: rowSuggestion.toId, category: ""}
+              } : r))}>{rowSuggestion.label}</button>
+          )}
           {!item.match && <details><summary>{item.entry.person || item.entry.collection ? [item.entry.person, item.entry.collection && "#" + item.entry.collection].filter(Boolean).join(" · ") : "Person or collection"}</summary>
             <label>Person<input aria-label={"Row " + (i + 1) + " person"} maxLength={80} defaultValue={item.entry.person}
               disabled={working || busy} onBlur={e => classify("person", e.currentTarget.value.trim())} /></label>
@@ -258,8 +323,8 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
           <option value="">Create new entry if included</option>{statementMatches(ledger, item).map(t =>
             <option value={t.id} key={t.id}>{t.note || t.type} · {transactionLabels[t.type]} · {t.date}</option>)}</select>{item.possible && !item.match && <small>Review before including this row.</small>}</td></tr>;
       })}</Table>
-      {staged.length > 40 && <div className="button-row"><button disabled={!page} onClick={() => setPage(page - 1)}>Previous rows</button>
-        <span>Page {page + 1} of {Math.ceil(staged.length / 40)}</span><button disabled={(page + 1) * 40 >= staged.length} onClick={() => setPage(page + 1)}>Next rows</button></div>}
+      {filteredIndices.length > 40 && <div className="button-row"><button disabled={!page} onClick={() => setPage(page - 1)}>Previous rows</button>
+        <span>Page {page + 1} of {Math.ceil(filteredIndices.length / 40)}</span><button disabled={(page + 1) * 40 >= filteredIndices.length} onClick={() => setPage(page + 1)}>Next rows</button></div>}
       {missingCounterpart && <p role="status">Choose the other account for each transfer or card repayment you include.</p>}
       {repeatedMatch && <p role="status">Two rows match the same recorded entry. Change one of the matches before importing.</p>}
       <button className="primary" disabled={busy || working || !file || !selected || missingCounterpart || repeatedMatch} onClick={async () => {
@@ -352,6 +417,7 @@ export function ReceiptsView({ledger, save, busy}: FeatureProps) {
 
 export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; envelope: Envelope; vaultKey: CryptoKey; backups: BackupControls; previewRestore: (ledger: Ledger) => void}) {
   const {ledger, asOf, month, save, busy, backups, envelope, vaultKey, previewRestore, section} = props;
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const cfg = settingsV6(ledger);
   const ui = row(ledger.settings.uiCustomization), savedOrder = Array.isArray(ui.tabOrder) ? ui.tabOrder as string[] : [];
   const order = [...savedOrder.filter(id => Object.values(viewIds).includes(id)), ...Object.values(viewIds).filter(id => !savedOrder.includes(id))];
@@ -478,7 +544,17 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
     </Panel></>}
     {section === "Appearance & navigation" && <Panel title="Display preferences">
       <div className="appearance-controls"><strong>Workspace theme</strong>
-        <div className="segmented" aria-label="Workspace theme">{["light", "dark"].map(theme => <button key={theme} aria-label={"Use " + theme + " theme"} disabled={busy} aria-pressed={(field(row(ledger.settings.appearance), "theme") || "light") === theme} onClick={() => save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), theme}}}))}>{theme === "light" ? "Light" : "Dark"}</button>)}</div></div>
+        <SlidingTabs
+          variant="neutral"
+          label="Workspace theme"
+          value={(field(row(ledger.settings.appearance), "theme") || "light") === "dark" ? "dark" : "light"}
+          reduced={reduced}
+          onChange={theme => {if (!busy) void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), theme}}}));}}
+          items={[
+            {id: "light", label: "Light", icon: "sun", ariaLabel: "Use light theme"},
+            {id: "dark", label: "Dark", icon: "moon", ariaLabel: "Use dark theme"}
+          ]}
+        /></div>
       <Switch.Root unstyled className="atlas-setting-switch" checked={row(ledger.settings.appearance).reduceMotion === true} disabled={busy}
         onCheckedChange={({checked}) => void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), reduceMotion: checked}}}))}>
         <Switch.HiddenInput aria-describedby="motion-description" />

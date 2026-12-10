@@ -119,3 +119,29 @@ test("AI rejects extra private fields, invented facts and unsupported classifica
   for (let i = 0; i < 4; i++) assert.equal((await post(input)).statusCode, 200);
   assert.equal((await post(input)).statusCode, 429);
 });
+
+test("API grants CORS preflight only to explicitly allowlisted web origins", async t => {
+  const app = await createApi({
+    ownerUid: "owner", verifyToken: async () => ({uid: "owner"}), rateLimitEnabled: false,
+    storage: {read: async () => null},
+    cloud: {sync: {head: async () => null, read: async () => null, put: async () => ({status: "saved"})}},
+    allowedOrigins: ["https://finance-atlas.web.app"]
+  });
+  t.after(() => app.close());
+
+  const allowed = await app.inject({method: "OPTIONS", url: "/v1/sync/head", headers: {origin: "https://finance-atlas.web.app"}});
+  assert.equal(allowed.statusCode, 204);
+  assert.equal(allowed.headers["access-control-allow-origin"], "https://finance-atlas.web.app");
+
+  const blocked = await app.inject({method: "OPTIONS", url: "/v1/sync/head", headers: {origin: "https://evil.example"}});
+  assert.equal(blocked.statusCode, 403);
+  assert.equal(blocked.headers["access-control-allow-origin"], undefined);
+
+  const marketApp = await createApi({
+    ownerUid: "owner", verifyToken: async () => ({uid: "owner"}), rateLimitEnabled: false,
+    storage: {read: async () => null}, market: {}, allowedOrigins: ["https://finance-atlas.web.app"]
+  });
+  t.after(() => marketApp.close());
+  assert.equal((await marketApp.inject({method: "OPTIONS", url: "/v1/market/quotes", headers: {origin: "https://evil.example"}})).statusCode, 403);
+  assert.equal((await marketApp.inject({method: "OPTIONS", url: "/v1/market/quotes", headers: {origin: "https://finance-atlas.web.app"}})).statusCode, 204);
+});

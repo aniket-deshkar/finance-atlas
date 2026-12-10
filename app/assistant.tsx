@@ -251,7 +251,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   const empty = !turns.length && !loading;
   const chat = <section className={"atlas-chat assistant-workspace " + (full ? "panel atlas-content-enter" : "")} data-mode={full ? "page" : "sheet"} data-empty={empty}>
       <header className="atlas-chat-bar"><div className="atlas-chat-heading"><span className="assistant-mark"><Icon name="sparkle" /></span>
-        {full ? <strong>Assistant</strong> : <Dialog.Title>Finance Atlas Assistant</Dialog.Title>}
+        {full ? <strong>Assistant</strong> : <Dialog.Title>Assistant</Dialog.Title>}
       </div><div className="atlas-chat-actions">
         <span className="atlas-chat-status">{cloudStatus === "ready" && model ? "Assistant ready" : "On-device"}</span>
         <span className="atlas-memory-badge" title="Conversation is encrypted in this vault. Recent chat is included in the cloud review when selected.">{memoryReady ? `Memory · ${turns.length} messages` : "Opening memory…"}</span>
@@ -278,9 +278,9 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
         {loading && <><article className="atlas-message" data-role="user"><small>You</small><p>{rawQuestion}</p></article>
           <article className="atlas-message" data-role="assistant"><small>Assistant</small><p><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Preparing your answer…</p></article></>}
       </div>
-      {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 3).map(item => <button
-        type="button" key={item.label} title={item.text} onClick={() => chooseStarter(item)}>
-        <span><Icon name={item.icon} /></span>{item.label}<Icon name="right" />
+      {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 4).map(item => <button
+        type="button" key={item.label} aria-label={item.label} title={item.text} onClick={() => chooseStarter(item)}>
+        <span className="atlas-starter-icon"><Icon name={item.icon} /></span><span className="atlas-starter-copy"><strong>{item.label}</strong><small>{item.text}</small></span><Icon name="right" />
       </button>)}</div>}
       <form className="assistant-composer" onSubmit={event => {event.preventDefault();requestSend();}}>
         {attachments.length > 0 && <div className="atlas-chat-chips">{attachments.map(item => <button type="button" key={item.link.ref}
@@ -318,10 +318,6 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
             <button type="button" className="primary" onClick={() => void send()}>Send for analysis</button></div>
         </div>}
       </form>
-      {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 3).map(item => <button
-        type="button" key={item.label} title={item.text} onClick={() => chooseStarter(item)}>
-        <span><Icon name={item.icon} /></span>{item.label}<Icon name="right" />
-      </button>)}</div>}
       {full && attachment && renderDocuments(document => {
         const hints = documentHints(document);
         const values: Record<string,number> = {};
@@ -346,7 +342,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   return <>
     {full ? chat : <>
       {view !== "Data & settings" && <Button unstyled ref={fab} className="atlas-assistant-fab assistant-floating" type="button"
-        aria-label="Open Assistant" aria-haspopup="dialog" aria-expanded={floating} onClick={openFloating}>
+        aria-label="Open Assistant" title="Open Assistant" aria-haspopup="dialog" aria-expanded={floating} onClick={openFloating}>
         <Icon name="chat" /><span>Assistant</span>
       </Button>}
       <Dialog.Root unstyled open={floating} onOpenChange={event => {

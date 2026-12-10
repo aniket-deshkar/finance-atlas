@@ -19,12 +19,12 @@ const prompts: Partial<Record<View,string>> = {
 };
 
 export function PageBrief({ledger,view,month,asOf,target}: {ledger:Ledger;view:View;month:string;asOf:string;target?:string}) {
-  if (view === "Assistant") return null;
+  if (view === "Assistant" || view === "Overview") return null;
   const fact = assistantFact(ledger,view,viewIds[view],month,asOf,target);
   const prompt = prompts[view] || `Help me review ${view.toLowerCase()} using the attached figures. Identify missing information and suggest a next step.`;
   return <aside className="atlas-page-brief" aria-label="Page summary and assistant suggestions">
     <span className="atlas-brief-emblem"><Icon name="sparkle" /></span>
-    <details key={view}><summary><strong>Your page brief</strong><span>{fact ? "Recorded figures and a suggested next step" : "Get help with this workflow"}</span></summary>
+    <details key={view}><summary><strong>Your page brief</strong><span>{fact ? "Recorded figures and a suggested next step" : "Get help with this workflow"}</span><Icon name="down" className="atlas-brief-caret" /></summary>
       <p className="muted">On-device summary · {asOf}</p>
       <p className="atlas-brief-figures">{fact ? formatFact(fact,false) : "No supported numeric context is available for this page. Attach a document or another page in Assistant when needed."}</p>
       <p>{prompt}</p>

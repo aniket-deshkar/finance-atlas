@@ -1,17 +1,23 @@
-﻿"use client";
+"use client";
 
+import {AnimatePresence, motion, useReducedMotion} from "motion/react";
 import {useId, useMemo, useState, type ReactNode} from "react";
-import {balance, dayShift, displayPeriod, field, kinds, latestStatement, minor, money as formatMoney, monthLabel, monthShift, reportPeriod, rows, statementAmounts, totals, type EntryKind, type Ledger} from "../lib/ledger";
-import {budgetLimit, cardUsage, cashMetrics, netPosition, obligations, postedRows, sum} from "../lib/finance";
+import {balance, dayShift, displayPeriod, field, kinds, latestStatement, minor, money as formatMoney, monthLabel, monthShift, reportPeriod, row, rows, statementAmounts, totals, type EntryKind, type Ledger} from "../lib/ledger";
+import {budgetLimit, cardUsage, cashMetrics, categoryActual, netPosition, obligations, postedRows, sum} from "../lib/finance";
 import {portfolio} from "../lib/assets";
 import {widgetVisible, type View} from "../lib/navigation";
+import {AnimatedBar, StaggerTile} from "./motion-primitives";
+import {SlidingNumber, SlidingTabs, SpotlightSurface, StatusBadge} from "./components-21st";
 import {Icon, type IconName} from "./icons";
 import {dateText} from "./feature-ui";
 
 type Navigate = (view: View, target?: string) => void;
 type HistoryPoint = {date: string; month: string; amount: number};
+type RailTab = "schedule" | "cards";
+type AnalyticsTab = "cashflow" | "categories" | "accounts";
+const CATEGORY_PALETTE = ["var(--green)", "#0284c7", "#8b5cf6", "#d97706", "#e11d48", "var(--muted)"];
 
-function HistoryChart({points, current, select}: {points: HistoryPoint[]; current: number; select: (index: number) => void}) {
+function HistoryChart({points, current, select, reduced}: {points: HistoryPoint[]; current: number; select: (index: number) => void; reduced: boolean}) {
   const fillId = useId();
   const low = Math.min(...points.map(point => point.amount));
   const high = Math.max(...points.map(point => point.amount));
@@ -25,29 +31,41 @@ function HistoryChart({points, current, select}: {points: HistoryPoint[]; curren
   return <div className="atlas-history">
     <div className="atlas-history-plot">
       <svg viewBox="0 0 720 126" preserveAspectRatio="none" aria-hidden="true">
-        <defs><linearGradient id={fillId} x2="0" y2="1"><stop stopColor="#d4f998" stopOpacity=".32" /><stop offset="100%" stopColor="#d4f998" stopOpacity="0" /></linearGradient></defs>
-        {[20,54,88,122].map(y => <line className="atlas-chart-guide" key={y} x1="0" x2="720" y1={y} y2={y} />)}
+        <defs><linearGradient id={fillId} x2="0" y2="1"><stop stopColor="#a6e2c9" stopOpacity=".24" /><stop offset="100%" stopColor="#a6e2c9" stopOpacity="0" /></linearGradient></defs>
+        {[20, 54, 88, 122].map(y => <line className="atlas-chart-guide" key={y} x1="0" x2="720" y1={y} y2={y} />)}
         <g className="atlas-chart-draw">
-          <path d={`${line} L${plot.at(-1)!.x},126 L${plot[0].x},126 Z`} fill={`url(#${fillId})`} />
-          <path className="atlas-chart-trace" d={line} />
-          <line className="atlas-chart-marker" x1={active.x} x2={active.x} y1={active.y} y2="126" />
+          <motion.path
+            d={`${line} L${plot.at(-1)!.x},126 L${plot[0].x},126 Z`}
+            fill={`url(#${fillId})`}
+            initial={reduced ? false : {opacity: 0}}
+            animate={{opacity: 1}}
+            transition={reduced ? {duration: 0} : {duration: 0.45, delay: 0.1}}
+          />
+          <motion.path
+            className="atlas-chart-trace"
+            d={line}
+            initial={reduced ? false : {pathLength: 0, opacity: 0.4}}
+            animate={{pathLength: 1, opacity: 1}}
+            transition={reduced ? {duration: 0} : {duration: 0.72, ease: [0.22, 1, 0.36, 1]}}
+          />
         </g>
+        {active && <line className="atlas-chart-marker" x1={active.x} x2={active.x} y1={active.y} y2="122" />}
       </svg>
-      <span aria-hidden="true" className="atlas-chart-point" style={{left: active.x / 7.2 + "%", top: active.y / 1.26 + "%"}} />
-      <div className="atlas-chart-hit" style={{gridTemplateColumns: `repeat(${points.length}, minmax(0,1fr))`}}>
-        {points.map((point, index) => <button type="button" key={point.month} aria-label={monthLabel(point.month) + ", " + formatMoney(point.amount)}
+      {active && <span className="atlas-chart-point" aria-hidden="true" style={{left: `${active.x / 720 * 100}%`, top: `${active.y / 126 * 100}%`}} />}
+      <div className="atlas-chart-hit" style={{gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))`}}>
+        {points.map((point, index) => <button key={point.month} type="button" aria-label={`${monthLabel(point.month)}: ${formatMoney(point.amount)}`}
           aria-pressed={index === current} onPointerEnter={event => {if (event.pointerType === "mouse") select(index);}}
           onFocus={() => select(index)} onClick={() => select(index)} />)}
       </div>
     </div>
-    <div className="atlas-chart-labels" aria-hidden="true" style={{gridTemplateColumns: `repeat(${points.length}, minmax(0,1fr))`}}>
-      {points.map((point, index) => <span key={point.month} data-active={index === current}>{points.length > 6 && index % 2 === 0 ? "" : monthLabel(point.month).split(" ")[0].slice(0,3)}</span>)}
+    <div className="atlas-chart-labels" style={{gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))`}}>
+      {points.map((point, index) => <span key={point.month} data-active={index === current}>{points.length <= 6 || index === 0 || index === points.length - 1 || index % 2 === 0 ? monthLabel(point.month).slice(0, 3) : ""}</span>)}
     </div>
   </div>;
 }
 
-function Section({title, action, label, children}: {title: string; action?: () => void; label?: string; children: ReactNode}) {
-  return <section className="atlas-stream"><header><h2>{title}</h2>{action && <button type="button" className="atlas-inline-link" onClick={action}>{label ?? "View all"}<Icon name="right" /></button>}</header>{children}</section>;
+function Section({title, action, label, className = "", children}: {title: string; action?: () => void; label?: string; className?: string; children: ReactNode}) {
+  return <section className={"atlas-stream " + className}><header><h2>{title}</h2>{action && <button type="button" className="atlas-inline-link" onClick={action}>{label ?? "View all"}<Icon name="right" /></button>}</header>{children}</section>;
 }
 
 function Empty({icon, title, children}: {icon: IconName; title: string; children?: ReactNode}) {
@@ -59,13 +77,22 @@ function activityAmount(type: EntryKind, amount: number) {
   return (effect < 0 ? "−" : effect > 0 ? "+" : "") + formatMoney(Math.abs(amount));
 }
 
+function entryInitials(label: string) {
+  return label.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "TX";
+}
+
 export function Overview({ledger, month, asOf, privacy, navigate, attention, documentReview, onImport}: {
   ledger: Ledger; month: string; asOf: string; privacy: boolean; navigate: Navigate; attention: ReactNode; documentReview: ReactNode; onImport: () => void;
 }) {
   const money = privacy ? () => "Hidden" : formatMoney;
-  const [range, setRange] = useState(6);
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
+  const [range, setRange] = useState<"3" | "6" | "12">("6");
   const [pointIndex, setPointIndex] = useState<number | null>(null);
   const [cardIndex, setCardIndex] = useState(0);
+  const [railTab, setRailTab] = useState<RailTab>("schedule");
+  const [analyticsTab, setAnalyticsTab] = useState<AnalyticsTab>("cashflow");
+  const [activeFlowIdx, setActiveFlowIdx] = useState(5);
+  const rangeCount = Number(range);
   const period = displayPeriod(ledger, month, asOf);
   const cash = cashMetrics(ledger, month, asOf, period);
   const position = netPosition(ledger, asOf);
@@ -73,100 +100,535 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
   const worth = position.net + investments.marketValue;
   const unpriced = investments.positions.filter(item => item.quantity > 0 && item.worth === null).length;
   const hasHistory = ledger.accounts.length > 0 || investments.positions.length > 0;
-  const history = useMemo(() => privacy || !hasHistory ? [] : Array.from({length: range}, (_, index) => {
-    const month = monthShift(asOf.slice(0, 7), index - range + 1);
-    const date = index === range - 1 ? asOf : dayShift(monthShift(month, 1) + "-01", -1);
+  const history = useMemo(() => privacy || !hasHistory ? [] : Array.from({length: rangeCount}, (_, index) => {
+    const m = monthShift(asOf.slice(0, 7), index - rangeCount + 1);
+    const date = index === rangeCount - 1 ? asOf : dayShift(monthShift(m, 1) + "-01", -1);
     const recorded = sum(ledger.accounts.map(account => balance(ledger, account, date) * (account.type === "credit" ? -1 : 1)));
-    return {date, month, amount: recorded + portfolio(ledger, date).marketValue};
-  }), [ledger, asOf, range, privacy, hasHistory]);
+    return {date, month: m, amount: recorded + portfolio(ledger, date).marketValue};
+  }), [ledger, asOf, rangeCount, privacy, hasHistory]);
   const historyIndex = pointIndex ?? history.length - 1;
   const selectedPoint = history[historyIndex];
   const actualPeriod = reportPeriod(ledger, month);
   const planned = sum(ledger.categories.expense.map(category => budgetLimit(ledger, month, category, asOf)));
   const spent = totals(ledger, actualPeriod.start, actualPeriod.end, asOf).spending;
-  const activity = privacy ? [] : postedRows(ledger, period.start, period.end, asOf).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5);
+  const activity = privacy ? [] : postedRows(ledger, period.start, period.end, asOf).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
   const upcoming = privacy ? [] : obligations(ledger, asOf, dayShift(asOf, 14), asOf).filter(item => item.impact !== "in").slice(0, 4);
   const goals = rows(ledger.goals).filter(goal => goal.active !== false).slice(0, 3);
   const cards = ledger.accounts.filter(account => account.type === "credit");
   const card = cards[cardIndex % Math.max(cards.length, 1)];
   const usage = card && cardUsage(ledger, card, asOf);
   const statement = card && latestStatement(ledger, card.id, asOf);
-  const metrics: {label: string; value: number; target: View; icon: IconName; tone: string}[] = [
-    {label: "Income", value: cash.income, target: "Transactions", icon: "income", tone: "green"},
-    {label: "Spending", value: cash.spending, target: "Transactions", icon: "expense", tone: "rose"},
-    {label: "Net savings", value: cash.savings, target: "Insights", icon: "wallet", tone: "violet"},
-    {label: "Projected surplus", value: cash.projectedCashSurplus, target: "Payment calendar", icon: "activity", tone: "blue"}
+  const savingsRate = cash.income > 0 ? Math.round((cash.savings / cash.income) * 100) : null;
+  const metrics: {label: string; note: string; value: number; target: View; icon: IconName; tone: string}[] = [
+    {label: "Income", note: "Period inflow", value: cash.income, target: "Transactions", icon: "income", tone: "pos"},
+    {label: "Spending", note: "Recorded outflow", value: cash.spending, target: "Transactions", icon: "expense", tone: "neg"},
+    {label: "Net savings", note: savingsRate !== null ? `${savingsRate}% of income` : "Net retained", value: cash.savings, target: "Insights", icon: "wallet", tone: cash.savings >= 0 ? "pos" : "neg"},
+    {label: "Projected surplus", note: "14-day forecast", value: cash.projectedCashSurplus, target: "Payment calendar", icon: "activity", tone: "neutral"}
   ];
-  return <div className="atlas-overview">
-    <div className="atlas-overview-main">
-      <section className="balance-hero atlas-net-worth" aria-label="Known net worth">
-        <div className="atlas-net-heading"><div><h2>Known net worth</h2><strong className="atlas-balance-total">{money(worth)}</strong><p>As of {dateText(asOf)}
-          {!privacy && (position.unknown > 0 || unpriced > 0) && " · Some balances or prices are missing"}</p></div>
-          {!privacy && history.length > 0 && widgetVisible(ledger, "cashFlow") && <div className="atlas-chart-range" aria-label="Balance history range">
-            {[3,6,12].map(count => <button key={count} type="button" aria-label={count + "-month balance history"} aria-pressed={range === count}
-              onClick={() => {setRange(count);setPointIndex(null);}}>{count}M</button>)}
-          </div>}
+
+  const cashAmt = Math.max(0, position.cash), invAmt = Math.max(0, investments.marketValue), debtAmt = Math.max(0, position.debt);
+  const totalVol = cashAmt + invAmt + debtAmt;
+  const netDelta = history.length >= 2 ? history[history.length - 1].amount - history[0].amount : 0;
+  const netDeltaBase = history.length >= 2 ? Math.abs(history[0].amount) : 0;
+  const netDeltaPct = netDeltaBase > 0 ? ((netDelta / netDeltaBase) * 100) : null;
+
+  const cashflowSeries = useMemo(() => {
+    if (privacy) return [];
+    return Array.from({length: 6}, (_, index) => {
+      const m = monthShift(month, index - 5);
+      const p = reportPeriod(ledger, m);
+      const t = totals(ledger, p.start, p.end, asOf);
+      return {month: m, label: monthLabel(m).slice(0, 3), income: t.income, spending: t.spending, net: t.savings};
+    });
+  }, [ledger, month, asOf, privacy]);
+  const maxFlow = Math.max(1, ...cashflowSeries.flatMap(d => [d.income, d.spending]));
+  const selectedFlow = cashflowSeries[activeFlowIdx] ?? cashflowSeries[cashflowSeries.length - 1];
+
+  const categoryBreakdown = useMemo(() => {
+    if (privacy) return [];
+    const items = ledger.categories.expense
+      .map(name => ({
+        name,
+        actual: Math.max(0, categoryActual(ledger, month, "expense", name, asOf)),
+        limit: Math.max(0, budgetLimit(ledger, month, name, asOf))
+      }))
+      .filter(item => item.actual > 0 || item.limit > 0)
+      .sort((a, b) => (b.actual - a.actual) || (b.limit - a.limit));
+    const totalActual = Math.max(1, sum(items.map(i => i.actual)));
+    const top = items.slice(0, 5);
+    const restActual = sum(items.slice(5).map(i => i.actual));
+    const restLimit = sum(items.slice(5).map(i => i.limit));
+    const merged = restActual > 0 || restLimit > 0 ? [...top, {name: "Other", actual: restActual, limit: restLimit}] : top;
+    return merged.map((item, idx) => ({
+      ...item,
+      share: Math.round((item.actual / totalActual) * 100),
+      color: CATEGORY_PALETTE[idx % CATEGORY_PALETTE.length]
+    }));
+  }, [ledger, month, asOf, privacy]);
+  const hasCategorySpend = categoryBreakdown.some(item => item.actual > 0);
+
+  const accountBars = useMemo(() => {
+    if (privacy) return [];
+    const items: {id: string; name: string; type: "bank" | "credit" | "cash" | "investment"; amount: number; utilization: number | null; limit: number}[] = ledger.accounts.map(acc => {
+      const bal = balance(ledger, acc, asOf);
+      const usageInfo = acc.type === "credit" ? cardUsage(ledger, acc, asOf) : null;
+      return {
+        id: acc.id,
+        name: acc.name,
+        type: acc.type,
+        amount: bal,
+        utilization: usageInfo?.utilization ?? null,
+        limit: usageInfo?.limit ?? 0
+      };
+    });
+    if (investments.marketValue > 0) {
+      items.push({id: "investments-total", name: "Investment portfolio", type: "investment", amount: investments.marketValue, utilization: null, limit: 0});
+    }
+    return items.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+  }, [ledger, asOf, investments.marketValue, privacy]);
+  const maxAccountAmt = Math.max(1, ...accountBars.map(a => Math.abs(a.amount)));
+  const upcomingTotal = sum(upcoming.map(u => Math.max(0, u.amount)));
+  const runwayCoverage = upcomingTotal > 0 ? Math.min(100, Math.round((Math.max(0, position.cash) / upcomingTotal) * 100)) : 100;
+
+  return <div className="atlas-overview atlas-21-overview">
+    <div className="atlas-overview-top">
+      <StaggerTile index={0} reduced={reduced}>
+        <SpotlightSurface className="balance-hero atlas-net-worth" reduced={reduced} label="Known net worth">
+          <div className="atlas-net-heading">
+            <div>
+              <div className="atlas-21-hero-kicker">
+                <h2>Known net worth</h2>
+                {!privacy && history.length >= 2 && (
+                  <StatusBadge tone={netDelta >= 0 ? "success" : "critical"} dot>
+                    {(netDelta >= 0 ? "+" : "−") + formatMoney(Math.abs(netDelta))}
+                    {netDeltaPct !== null ? ` (${netDelta >= 0 ? "+" : ""}${netDeltaPct.toFixed(1)}%)` : ""} · {range}M
+                  </StatusBadge>
+                )}
+              </div>
+              <strong className="atlas-balance-total">{privacy ? "Hidden" : <SlidingNumber value={worth} format={formatMoney} reduced={reduced} />}</strong>
+              <p>As of {dateText(asOf)}{!privacy && (position.unknown > 0 || unpriced > 0) && " · Some balances or prices are missing"}</p>
+            </div>
+            {!privacy && history.length > 0 && widgetVisible(ledger, "cashFlow") && (
+              <SlidingTabs
+                variant="hero"
+                label="Balance history range"
+                value={range}
+                reduced={reduced}
+                onChange={next => {setRange(next); setPointIndex(null);}}
+                items={[
+                  {id: "3", label: "3M", ariaLabel: "3-month balance history"},
+                  {id: "6", label: "6M", ariaLabel: "6-month balance history"},
+                  {id: "12", label: "12M", ariaLabel: "12-month balance history"}
+                ]}
+              />
+            )}
+          </div>
+          {!privacy && widgetVisible(ledger, "cashFlow") && (selectedPoint ? <>
+            <div className="atlas-chart-context"><span>Accounts &amp; investments curve{(position.debt > 0 || position.other > 0) ? " · excludes loans & manual assets" : ""}</span><strong>{monthLabel(selectedPoint.month)} · {money(selectedPoint.amount)}</strong></div>
+            <HistoryChart key={range} points={history} current={historyIndex} select={setPointIndex} reduced={reduced} />
+          </> : <div className="atlas-history-empty"><span>{!hasHistory ? "Add an account or import a statement to trace your net worth over time." : ""}</span></div>)}
+          <div className="atlas-net-breakdown">
+            {!privacy && totalVol > 0 && (
+              <div className="atlas-net-mix" aria-hidden="true">
+                {cashAmt > 0 && <span className="mix-cash" style={{width: `${(cashAmt / totalVol) * 100}%`}} />}
+                {invAmt > 0 && <span className="mix-inv" style={{width: `${(invAmt / totalVol) * 100}%`}} />}
+                {debtAmt > 0 && <span className="mix-debt" style={{width: `${(debtAmt / totalVol) * 100}%`}} />}
+              </div>
+            )}
+            <button onClick={() => navigate("Accounts")}><span><i className="mix-dot mix-cash" aria-hidden="true" />Cash & bank</span><strong>{money(position.cash)}</strong></button>
+            <button onClick={() => navigate("Investments")}><span><i className="mix-dot mix-inv" aria-hidden="true" />Investments</span><strong>{money(investments.marketValue)}</strong></button>
+            <button onClick={() => navigate("Debt & credit")}><span><i className="mix-dot mix-debt" aria-hidden="true" />Known debt</span><strong>{money(position.debt)}</strong></button>
+          </div>
+        </SpotlightSurface>
+      </StaggerTile>
+
+      {widgetVisible(ledger, "kpiCards") && (
+        <div className="atlas-cycle atlas-21-metrics" aria-label="Reporting period totals">
+          {metrics.map(metric => (
+            <button
+              key={metric.label}
+              type="button"
+              className="atlas-kpi atlas-21-metric-cell"
+              hidden={metric.target === "Payment calendar" && !widgetVisible(ledger, "upcomingBills")}
+              onClick={() => navigate(metric.target)}
+            >
+              <div className="atlas-21-kpi-top">
+                <small>{metric.label}</small>
+                <span className="atlas-21-kpi-icon" data-tone={metric.tone}><Icon name={metric.icon} /></span>
+              </div>
+              <strong className="atlas-21-kpi-val">
+                {privacy ? "Hidden" : <SlidingNumber value={metric.value} format={formatMoney} reduced={reduced} />}
+              </strong>
+              {metric.label === "Net savings" && savingsRate !== null ? (
+                <StatusBadge tone={savingsRate >= 20 ? "success" : savingsRate >= 0 ? "info" : "critical"}>{metric.note}</StatusBadge>
+              ) : (
+                <span className="atlas-21-kpi-note" data-tone={metric.tone}>{metric.note}</span>
+              )}
+            </button>
+          ))}
         </div>
-        {!privacy && widgetVisible(ledger, "cashFlow") && (selectedPoint ? <>
-          <div className="atlas-chart-context"><span>Recorded balance history</span><strong>{monthLabel(selectedPoint.month)} <span>·</span> {money(selectedPoint.amount)}</strong></div>
-          <HistoryChart key={range} points={history} current={historyIndex} select={setPointIndex} />
-          <small className="atlas-chart-note">Bank, cash, cards and priced holdings</small>
-        </> : <div className="atlas-history-empty">{!hasHistory && <span>Add an account or import a statement to start your balance history.</span>}</div>)}
-        <div className="atlas-net-breakdown">
-          <button onClick={() => navigate("Accounts")}><span>Cash & bank</span><strong>{money(position.cash)}</strong></button>
-          <button onClick={() => navigate("Investments")}><span>Investments</span><strong>{money(investments.marketValue)}</strong></button>
-          <button onClick={() => navigate("Debt & credit")}><span>Known debt</span><strong>{money(position.debt)}</strong></button>
-        </div>
-      </section>
-      {widgetVisible(ledger, "kpiCards") && <div className="atlas-cycle" aria-label="Reporting period totals">
-        {metrics.map(metric => <button key={metric.label} type="button" className="atlas-kpi" hidden={metric.target === "Payment calendar" && !widgetVisible(ledger, "upcomingBills")}
-          onClick={() => navigate(metric.target)}><span className="atlas-stat-icon" data-tone={metric.tone}><Icon name={metric.icon} /></span><span><small>{metric.label}</small><strong>{money(metric.value)}</strong></span></button>)}
-      </div>}
-      {!privacy && widgetVisible(ledger, "recentActivity") && <Section title="Recent activity" action={() => navigate("Transactions")}>
-        {activity.length ? <ul className="atlas-overview-list">{activity.map(item => <li key={item.id}>
-          <button className="atlas-stream-row" onClick={() => navigate("Transactions")}>
-            <span className="atlas-stat-icon" data-tone={item.type === "expense" ? "violet" : "green"}><Icon name={item.type === "expense" ? "expense" : item.type === "income" || item.type === "refund" ? "income" : "transfer"} /></span>
-            <span><strong>{item.note || item.category || kinds[item.type]}</strong><small>{dateText(item.date)} · {item.category || kinds[item.type]}</small></span>
-            <b>{activityAmount(item.type, item.signed)}</b>
-          </button></li>)}</ul> : <Empty icon="transfer" title="No transactions in this period">Enter a transaction or import one from a statement.</Empty>}
-      </Section>}
+      )}
     </div>
+
+    <div className="atlas-overview-main">
+      {!privacy && (
+        <section className="atlas-21-card-tabs atlas-21-analytics" aria-label="Live financial analytics">
+          <div className="atlas-21-card-tabs-head atlas-21-analytics-head">
+            <div>
+              <h2>Live pulse</h2>
+              <small>Interactive ledger breakdown · {monthLabel(month)}</small>
+            </div>
+            <SlidingTabs
+              roleMode="group"
+              label="Analytics view"
+              value={analyticsTab}
+              reduced={reduced}
+              onChange={setAnalyticsTab}
+              items={[
+                {id: "cashflow", label: "Cashflow", icon: "activity"},
+                {id: "categories", label: "Categories", count: categoryBreakdown.filter(c => c.actual > 0).length},
+                {id: "accounts", label: "Accounts", count: accountBars.length}
+              ]}
+            />
+          </div>
+
+          <div className="atlas-21-card-tabs-body">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={analyticsTab}
+                initial={reduced ? false : {opacity: 0, y: 4}}
+                animate={{opacity: 1, y: 0}}
+                exit={reduced ? undefined : {opacity: 0, y: -4}}
+                transition={reduced ? {duration: 0} : {duration: 0.18, ease: [0.32, 0.72, 0, 1]}}
+              >
+                {analyticsTab === "cashflow" && (
+                  <div className="atlas-21-flow">
+                    {selectedFlow && (
+                      <div className="atlas-21-flow-summary">
+                        <div className="atlas-21-flow-period">
+                          <strong>{monthLabel(selectedFlow.month)}</strong>
+                          <StatusBadge tone={selectedFlow.net >= 0 ? "success" : "critical"} dot>
+                            Net {selectedFlow.net >= 0 ? "+" : "−"}{money(Math.abs(selectedFlow.net))}
+                          </StatusBadge>
+                        </div>
+                        <div className="atlas-21-flow-legend">
+                          <span><i className="flow-dot is-in" aria-hidden="true" />Income <b>{money(selectedFlow.income)}</b></span>
+                          <span><i className="flow-dot is-out" aria-hidden="true" />Spending <b>{money(selectedFlow.spending)}</b></span>
+                        </div>
+                      </div>
+                    )}
+                    <div className="atlas-21-bars" role="group" aria-label="6-month income and spending bars">
+                      {cashflowSeries.map((col, idx) => {
+                        const inPct = col.income > 0 ? Math.max(8, Math.round((col.income / maxFlow) * 100)) : 4;
+                        const outPct = col.spending > 0 ? Math.max(8, Math.round((col.spending / maxFlow) * 100)) : 4;
+                        const isSelected = idx === activeFlowIdx;
+                        return (
+                          <button
+                            type="button"
+                            key={col.month}
+                            className="atlas-21-bar-col"
+                            data-active={isSelected}
+                            aria-pressed={isSelected}
+                            aria-label={`${monthLabel(col.month)}: Income ${money(col.income)}, Spending ${money(col.spending)}`}
+                            onPointerEnter={() => setActiveFlowIdx(idx)}
+                            onFocus={() => setActiveFlowIdx(idx)}
+                            onClick={() => setActiveFlowIdx(idx)}
+                          >
+                            <div className="atlas-21-bar-pair">
+                              <motion.span
+                                className="atlas-21-bar is-in"
+                                data-zero={col.income === 0}
+                                initial={reduced ? false : {scaleY: 0}}
+                                animate={{scaleY: 1}}
+                                transition={reduced ? {duration: 0} : {duration: 0.42, delay: idx * 0.04, ease: [0.22, 1, 0.36, 1]}}
+                                style={{height: `${inPct}%`}}
+                              />
+                              <motion.span
+                                className="atlas-21-bar is-out"
+                                data-zero={col.spending === 0}
+                                initial={reduced ? false : {scaleY: 0}}
+                                animate={{scaleY: 1}}
+                                transition={reduced ? {duration: 0} : {duration: 0.42, delay: idx * 0.04 + 0.05, ease: [0.22, 1, 0.36, 1]}}
+                                style={{height: `${outPct}%`}}
+                              />
+                            </div>
+                            <span className="atlas-21-bar-lbl">{col.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {analyticsTab === "categories" && (
+                  <div className="atlas-21-cats">
+                    {categoryBreakdown.length ? (
+                      <>
+                        {hasCategorySpend && (
+                          <div className="atlas-21-cat-strip" aria-hidden="true">
+                            {categoryBreakdown.filter(c => c.actual > 0).map((cat, idx) => (
+                              <motion.span
+                                key={cat.name}
+                                initial={reduced ? false : {scaleX: 0}}
+                                animate={{scaleX: 1}}
+                                transition={reduced ? {duration: 0} : {duration: 0.4, delay: idx * 0.04}}
+                                style={{width: `${Math.max(4, cat.share)}%`, background: cat.color}}
+                              />
+                            ))}
+                          </div>
+                        )}
+                        <ul className="atlas-overview-list">
+                          {categoryBreakdown.map(cat => {
+                            const ratio = cat.limit > 0 ? Math.min(100, Math.round((cat.actual / cat.limit) * 100)) : cat.share;
+                            const tone = cat.limit > 0 ? (cat.actual > cat.limit ? "critical" : cat.actual >= cat.limit * 0.85 ? "warning" : "success") : "neutral";
+                            return (
+                              <li key={cat.name}>
+                                <button type="button" className="atlas-stream-row atlas-21-cat-row" onClick={() => navigate("Transactions")}>
+                                  <span className="atlas-21-cat-dot" style={{background: cat.color}} aria-hidden="true" />
+                                  <div className="atlas-21-cat-meta">
+                                    <div className="atlas-21-cat-top">
+                                      <strong>{cat.name}</strong>
+                                      <small>{cat.limit > 0 ? `${money(cat.actual)} / ${money(cat.limit)}` : `${cat.share}% of spend`}</small>
+                                    </div>
+                                    <AnimatedBar value={ratio} max={100} label={`${cat.name} spend ratio`} reduced={reduced} />
+                                  </div>
+                                  <div className="atlas-21-cat-end">
+                                    <b>{money(cat.actual)}</b>
+                                    {cat.limit > 0 && (
+                                      <StatusBadge tone={tone}>
+                                        {cat.actual > cat.limit ? "Over" : cat.actual >= cat.limit * 0.85 ? "Near" : "On track"}
+                                      </StatusBadge>
+                                    )}
+                                  </div>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </>
+                    ) : (
+                      <Empty icon="wallet" title="No category activity yet">
+                        Expenses and category budgets for this reporting cycle appear here automatically.
+                      </Empty>
+                    )}
+                  </div>
+                )}
+
+                {analyticsTab === "accounts" && (
+                  <div className="atlas-21-accounts">
+                    {accountBars.length ? (
+                      <ul className="atlas-overview-list">
+                        {accountBars.map(acc => {
+                          const shareWidth = Math.max(6, Math.round((Math.abs(acc.amount) / maxAccountAmt) * 100));
+                          const isCredit = acc.type === "credit";
+                          return (
+                            <li key={acc.id}>
+                              <button
+                                type="button"
+                                className="atlas-stream-row atlas-21-cat-row"
+                                onClick={() => navigate(isCredit ? "Card statements" : acc.type === "investment" ? "Investments" : "Accounts", isCredit ? acc.id : undefined)}
+                              >
+                                <span className="atlas-tx-avatar" aria-hidden="true">{isCredit ? "CC" : acc.type === "investment" ? "IV" : "AC"}</span>
+                                <div className="atlas-21-cat-meta">
+                                  <div className="atlas-21-cat-top">
+                                    <strong>{acc.name}</strong>
+                                    <small>{isCredit && acc.limit > 0 ? `${(acc.utilization ?? 0).toFixed(1)}% of limit` : acc.type}</small>
+                                  </div>
+                                  <AnimatedBar value={shareWidth} max={100} label={`${acc.name} share`} reduced={reduced} />
+                                </div>
+                                <div className="atlas-21-cat-end">
+                                  <b className={acc.amount < 0 || isCredit ? "" : "atlas-amt-pos"}>{money(acc.amount)}</b>
+                                </div>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <Empty icon="wallet" title="No connected accounts">
+                        Add a bank account, credit card, or holding to visualize live balances.
+                      </Empty>
+                    )}
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </section>
+      )}
+      {!privacy && widgetVisible(ledger, "recentActivity") && (
+        <Section title="Recent activity" action={() => navigate("Transactions")}>
+          {activity.length ? (
+            <ul className="atlas-overview-list atlas-21-feed">
+              {activity.map(item => {
+                const labelText = item.note || item.category || kinds[item.type];
+                const isInflow = item.type === "income" || item.type === "refund";
+                return (
+                  <li key={item.id}>
+                    <button className="atlas-stream-row atlas-21-feed-row" onClick={() => navigate("Transactions")}>
+                      <span className="atlas-tx-avatar" aria-hidden="true">{entryInitials(labelText)}</span>
+                      <span>
+                        <strong>{labelText}</strong>
+                        <small>{dateText(item.date)} · {item.category || kinds[item.type]}</small>
+                      </span>
+                      <b className={isInflow ? "atlas-amt-pos" : ""}>{activityAmount(item.type, item.signed)}</b>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <Empty icon="transfer" title="No transactions in this period">
+              Use + New transaction or drop a bank/card statement to populate your ledger.
+            </Empty>
+          )}
+        </Section>
+      )}
+      {!privacy && (
+        <div className="atlas-21-dual-wells">
+          <div className="atlas-21-well">
+            <div className="atlas-21-well-head">
+              <span>Monthly budget</span>
+              <button type="button" className="atlas-inline-link" onClick={() => navigate("Monthly budget")}>Review <Icon name="right" /></button>
+            </div>
+            {planned > 0 ? (
+              <div className="atlas-progress-list">
+                <strong>{money(planned - spent)} remaining</strong>
+                <AnimatedBar value={spent} max={planned} label="Monthly budget used" reduced={reduced} />
+                <small>{money(spent)} spent of {money(planned)}</small>
+              </div>
+            ) : (
+              <Empty icon="wallet" title="No monthly budget">Assign category caps to track spending.</Empty>
+            )}
+          </div>
+          {widgetVisible(ledger, "goals") && (
+            <div className="atlas-21-well">
+              <div className="atlas-21-well-head">
+                <span>Savings goals</span>
+                <button type="button" className="atlas-inline-link" onClick={() => navigate("Goals")}>All goals <Icon name="right" /></button>
+              </div>
+              {goals.length ? (
+                <ul className="atlas-overview-list atlas-progress-list">
+                  {goals.map(goal => (
+                    <li key={field(goal, "id")}>
+                      <div className="atlas-21-goal-row">
+                        <strong>{field(goal, "name")}</strong>
+                        <small>{money(minor(Number(goal.saved) || 0))} / {money(minor(Number(goal.target) || 0))}</small>
+                      </div>
+                      <AnimatedBar value={Math.max(0, Number(goal.saved) || 0)} max={Math.max(1, Number(goal.target) || 0)} label={field(goal, "name") + " progress"} reduced={reduced} />
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <Empty icon="goals" title="No active goals">Create a savings target to track progress.</Empty>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+
     <div className="atlas-overview-side">
       {attention}
-      {!privacy && <Section title="Coming up" action={() => navigate("Payment calendar")} label="Calendar">
-        {upcoming.length ? <ul className="atlas-overview-list">{upcoming.map(item => <li key={item.id}><button className="atlas-stream-row"
-          onClick={() => item.installment ? navigate("EMIs & recoveries") : item.cardId ? navigate("Card statements", item.cardId) : navigate("Payment calendar")}>
-          <span className="atlas-stat-icon" data-tone="blue"><Icon name={item.cardId ? "card" : "calendar"} /></span>
-          <span><strong>{item.name}</strong><small>{dateText(item.date)}{item.projected ? " · Estimated" : item.pending ? " · Pending" : ""}</small></span>
-          <b>{money(item.amount)}</b>
-        </button></li>)}</ul> : <Empty icon="calendar" title="Nothing due in the next 14 days" />}
-      </Section>}
-      {!privacy && <Section title="Statement inbox">
-        <button className="atlas-stream-row atlas-inbox-link" onClick={onImport}><span className="atlas-stat-icon" data-tone="violet"><Icon name="file" /></span>
-          <span><strong>Import bank or card statement</strong><small>Upload, review matches and confirm</small></span><Icon name="right" /></button>
-        {documentReview}
-      </Section>}
-    </div>
-    {!privacy && <div className="atlas-overview-extra">
-      <Section title="Monthly budget" action={() => navigate("Monthly budget")} label="Review">
-        {planned > 0 ? <div className="atlas-progress-list"><strong>{money(planned - spent)} remaining</strong>
-          <progress max={100} value={Math.min(100, Math.max(0, spent / planned * 100))} aria-label="Monthly budget used" />
-          <small>{money(spent)} spent of {money(planned)}</small></div> : <Empty icon="wallet" title="Set a monthly budget" />}
-      </Section>
-      {widgetVisible(ledger, "goals") && <Section title="Savings goals" action={() => navigate("Goals")}>
-        {goals.length ? <ul className="atlas-overview-list atlas-progress-list">{goals.map(goal => <li key={field(goal, "id")}>
-          <strong>{field(goal, "name")}</strong><progress max={Math.max(1, Number(goal.target))} value={Math.max(0, Number(goal.saved) || 0)} aria-label={field(goal, "name") + " progress"} />
-          <small>{money(minor(Number(goal.saved) || 0))} saved</small></li>)}</ul> : <Empty icon="goals" title="Add a savings goal" />}
-      </Section>}
-      {widgetVisible(ledger, "cardBills") && <Section title="My cards" action={() => navigate("Accounts")}>
-        {card ? <>
-          <button className="atlas-mini-card" onClick={() => navigate("Card statements", card.id)}><span>{card.name}<Icon name="card" /></span>
-            <strong>{money(balance(ledger, card, asOf))}</strong><small>{statement ? money(statementAmounts(ledger, statement, asOf).due) + " statement due" : usage?.limit ? (usage.utilization ?? 0).toFixed(1) + "% of limit used" : "View statements"}</small>
+      {!privacy && (
+        <section className="atlas-21-card-tabs" aria-label="Workspace planner and statements">
+          <div className="atlas-21-card-tabs-head">
+            <SlidingTabs
+              roleMode="group"
+              label="Workspace panels"
+              value={railTab}
+              reduced={reduced}
+              onChange={setRailTab}
+              items={[
+                {id: "schedule", label: "Schedule", count: upcoming.length},
+                {id: "cards", label: "Statements"}
+              ]}
+            />
+          </div>
+
+          <div className="atlas-21-card-tabs-body">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={railTab}
+                initial={reduced ? false : {opacity: 0, y: 4}}
+                animate={{opacity: 1, y: 0}}
+                exit={reduced ? undefined : {opacity: 0, y: -4}}
+                transition={reduced ? {duration: 0} : {duration: 0.18, ease: [0.32, 0.72, 0, 1]}}
+              >
+                {railTab === "schedule" && (
+              <div className="atlas-21-tab-pane">
+                {upcoming.length > 0 && (
+                  <div className="atlas-21-runway">
+                    <div className="atlas-21-goal-row">
+                      <span>14-day obligations coverage</span>
+                      <StatusBadge tone={runwayCoverage >= 100 ? "success" : runwayCoverage >= 60 ? "warning" : "critical"}>{runwayCoverage}% covered</StatusBadge>
+                    </div>
+                    <AnimatedBar value={runwayCoverage} max={100} label="14-day cash coverage" reduced={reduced} />
+                    <small>{money(upcomingTotal)} due vs {money(Math.max(0, position.cash))} liquid cash</small>
+                  </div>
+                )}
+                {upcoming.length ? (
+                  <ul className="atlas-overview-list">
+                    {upcoming.map(item => (
+                      <li key={item.id}>
+                        <button
+                          className="atlas-stream-row"
+                          onClick={() => item.installment ? navigate("EMIs & recoveries") : item.cardId ? navigate("Card statements", item.cardId) : navigate("Payment calendar")}
+                        >
+                          <span className="atlas-tx-avatar" aria-hidden="true">{item.cardId ? "CC" : "DU"}</span>
+                          <span>
+                            <strong>{item.name}</strong>
+                            <small>{dateText(item.date)}{item.projected ? " · Estimated" : item.pending ? " · Pending" : ""}</small>
+                          </span>
+                          <b>{money(item.amount)}</b>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <Empty icon="calendar" title="Nothing due in the next 14 days">
+                    Upcoming bills, EMIs, and card statements appear here automatically.
+                  </Empty>
+                )}
+                <div className="atlas-21-pane-foot">
+                  <button type="button" className="atlas-inline-link" onClick={() => navigate("Payment calendar")}>
+                    Open payment calendar <Icon name="right" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {railTab === "cards" && (
+              <div className="atlas-21-tab-pane atlas-21-plan-pane">
+                <button className="atlas-stream-row atlas-21-well atlas-inbox-link" onClick={onImport}>
+                  <span className="atlas-tx-avatar" aria-hidden="true"><Icon name="file" /></span>
+                  <span>
+                    <strong>Import bank or card statement</strong>
+                    <small>Auto-detect account, categories & card repayments</small>
+                  </span>
+                  <Icon name="right" />
+                </button>
+                {documentReview}
+              </div>
+            )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </section>
+      )}
+      {!privacy && widgetVisible(ledger, "cardBills") && card && (
+        <Section title="My cards" action={() => navigate("Accounts")}>
+          <button className="atlas-mini-card" onClick={() => navigate("Card statements", card.id)}>
+            <span>{card.name}<Icon name="card" /></span>
+            <strong>{money(balance(ledger, card, asOf))}</strong>
+            <small>{statement ? money(statementAmounts(ledger, statement, asOf).due) + " statement due" : usage?.limit ? (usage.utilization ?? 0).toFixed(1) + "% of limit used" : "View statements"}</small>
           </button>
-          <div className="mini-card-controls"><button className="icon-button" disabled={cards.length < 2} onClick={() => setCardIndex((cardIndex + cards.length - 1) % cards.length)} aria-label="Previous card"><Icon name="left" /></button>
-            <button className="icon-button" disabled={cards.length < 2} onClick={() => setCardIndex((cardIndex + 1) % cards.length)} aria-label="Next card"><Icon name="right" /></button></div>
-        </> : <Empty icon="card" title="No cards added" />}
-      </Section>}
-    </div>}
+          <div className="mini-card-controls">
+            <button className="icon-button" disabled={cards.length < 2} onClick={() => setCardIndex((cardIndex + cards.length - 1) % cards.length)} aria-label="Previous card"><Icon name="left" /></button>
+            <button className="icon-button" disabled={cards.length < 2} onClick={() => setCardIndex((cardIndex + 1) % cards.length)} aria-label="Next card"><Icon name="right" /></button>
+          </div>
+        </Section>
+      )}
+    </div>
   </div>;
 }

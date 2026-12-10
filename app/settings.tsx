@@ -30,8 +30,8 @@ export function SettingsLayout({selected, onSelect, children}: {
     <Tabs.List className="atlas-preference-list" aria-label="Settings sections">
       {(Object.keys(settingGroups) as SettingsGroup[]).map(key => {
         const entry = settingGroups[key];
-        return <Tabs.Trigger key={key} value={key} className="atlas-preference-tab" aria-label={entry.label}>
-          <span><Icon name={entry.icon} /></span><div className="atlas-preference-copy"><strong>{entry.label}</strong><small>{entry.detail}</small></div><Icon name="right" />
+        return <Tabs.Trigger key={key} value={key} className="atlas-preference-tab" aria-label={entry.label} title={entry.detail}>
+          <Icon name={entry.icon} /><span className="atlas-preference-label">{entry.label}</span>
         </Tabs.Trigger>;
       })}
     </Tabs.List>

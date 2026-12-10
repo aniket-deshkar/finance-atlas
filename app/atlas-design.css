@@ -1,4 +1,4 @@
-﻿/* Shared workspace surfaces and the dashboard's two-column reading order. */
+/* Shared workspace surfaces and the dashboard's two-column reading order. */
 :root, .workspace[data-theme="light"] {
   --paper: #eff3fa;
   --white: #fbfcff;
@@ -168,8 +168,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .page-title p { margin: .46rem 0 0; font-size: clamp(.79rem, 1.1vw, .92rem); max-width: none; }
 .atlas-page-actions { display: flex; flex-wrap: wrap; gap: .42rem; min-width: 0; }
 .atlas-page-actions button { min-height: 42px; padding-inline: .88rem; border-radius: .72rem; white-space: nowrap; }
-.atlas-page-actions .atlas-quick-add { color: var(--atlas-accent-ink); background: var(--atlas-accent); border-color: transparent; font-weight: 650; }
-.atlas-page-actions .atlas-quick-add:hover { color: var(--atlas-accent-ink); background: #9deacf; }
+.atlas-page-actions .atlas-quick-add { color: var(--white); background: var(--atlas-action); border-color: transparent; font-weight: 650; }
+.atlas-page-actions .atlas-quick-add:hover { color: var(--white); background: color-mix(in srgb, var(--atlas-action) 86%, var(--muted)); }
+.workspace[data-theme="dark"] .atlas-page-actions .atlas-quick-add,
+.workspace[data-theme="dark"] .atlas-page-actions .atlas-quick-add:hover { color: var(--atlas-accent-ink); }
 .atlas-hero-import .icon { width: 1.02rem; height: 1.02rem; }
 .atlas-section-nav { display: flex; gap: .28rem; overflow-x: auto; scrollbar-width: thin; margin-block: 0 1.3rem;
   border: 1px solid var(--atlas-glass-edge); border-radius: .95rem; padding: .3rem; background: var(--atlas-glass); }
@@ -188,9 +190,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .atlas-overview-main, .atlas-overview-side { display: grid; gap: clamp(1.1rem, 2.3vw, 2rem); align-content: start; min-width: 0; }
 .atlas-overview-extra { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: clamp(1rem, 2vw, 1.75rem); border-top: 1px solid var(--line); padding-block-start: 1.5rem; }
 .atlas-overview .atlas-net-worth { display: grid; grid-template-columns: minmax(0, 1fr); gap: .46rem; position: relative; padding: clamp(1rem, 1.65vw, 1.75rem);
-  border: 1px solid #b9a6ed38; border-radius: clamp(1rem, 2vw, 1.8rem);
-  background: radial-gradient(ellipse at 85% 0, #556bd3b0, transparent 68%), var(--hero);
-  color: #f2f5fa; box-shadow: 0 14px 30px #2c204229, inset 0 1px #ffffff17; }
+  border: 1px solid #96d1bb33; border-radius: clamp(1rem, 2vw, 1.8rem);
+  background: radial-gradient(ellipse at 85% 0, #2a7f6a7a, transparent 68%), var(--hero);
+  color: #f2f5fa; box-shadow: 0 14px 30px #102a2429, inset 0 1px #ffffff17; }
 .atlas-net-worth::before { content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; opacity: .68;
   background: repeating-radial-gradient(ellipse at 97% 1%, transparent 0 17px, #d3e4f211 18px 19px, transparent 20px 31px);
   mask-image: linear-gradient(115deg, transparent 38%, #000 87%); }
@@ -226,7 +228,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .atlas-history-empty > span { width: fit-content; max-width: 100%; background: #202d38; padding: .48rem .65rem; border-radius: .4rem; }
 .atlas-net-breakdown { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: .55rem; margin-top: .45rem; padding-top: .63rem; border-top: 1px solid #ffffff22; }
 .atlas-net-breakdown button { text-align: left; display: grid; justify-items: start; justify-content: start; gap: .1rem; min-width: 0; padding: .4rem; background: transparent; border: 0; color: #f3f6fa; }
-.atlas-net-breakdown button:hover { background: #ffffff15; }
+@media (hover: hover) {
+  .atlas-net-breakdown button:hover { background: #ffffff15; }
+}
 .atlas-net-breakdown button span { color: #c4cfdf; font-size: .74rem; }
 .atlas-net-breakdown button strong { overflow-wrap: anywhere; max-width: 100%; font-size: clamp(.82rem, 1.2vw, 1.08rem); font-variant-numeric: tabular-nums; }
 
@@ -274,7 +278,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   border: 1px solid var(--atlas-glass-edge); box-shadow: 0 12px 25px #29184c0d;
   background: radial-gradient(ellipse at 84% 4%, var(--atlas-aura-violet), transparent 64%), var(--atlas-brief-surface); }
 .atlas-brief > header { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: .65rem; align-items: center; }
-.atlas-brief-mark { width: 2.55rem; height: 2.55rem; display: grid; place-items: center; border-radius: .88rem; background: #dfd4f0; color: #4d397f; }
+.atlas-brief-mark { width: 2.55rem; height: 2.55rem; display: grid; place-items: center; border-radius: .88rem; background: var(--lilac); color: var(--purple); }
 .atlas-brief-mark .icon { width: 1.2rem; height: 1.2rem; }
 .atlas-brief h2 { font-size: clamp(1.13rem, 1.7vw, 1.48rem); font-weight: 680; letter-spacing: -.055em; line-height: 1.1; }
 .atlas-brief header p, .atlas-brief-empty { color: var(--muted); font-size: .78rem; }
@@ -392,9 +396,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     position: fixed; z-index: 13; inset: auto 0 var(--atlas-dock-edge); margin-inline: auto;
     width: min(calc(100% - 1.15rem), 31rem); height: var(--atlas-dock-height); display: grid;
     grid-template-columns: repeat(var(--dock-slots), minmax(0, 1fr)); gap: .12rem;
-    padding: .27rem; border-radius: 1.4rem; border: 1px solid #b7a6e666;
-    background: linear-gradient(150deg, #213865f5, #152238f5 74%); color: #e4edff;
-    box-shadow: 0 9px 28px #20153042, inset 0 1px #ffffff1b; backdrop-filter: blur(20px) saturate(1.45);
+    padding: .27rem; border-radius: 1.4rem; border: 1px solid #a1c5b64d;
+    background: linear-gradient(160deg, #1d3932f7, #122823f7); color: #dcebe4;
+    box-shadow: 0 9px 28px #0c1f1b4d, inset 0 1px #ffffff1b; backdrop-filter: blur(20px) saturate(1.45);
   }
   .atlas-mobile-dock button {
     display: grid; justify-items: center; align-content: center; gap: .1rem; min-height: 44px; padding: .11rem; min-width: 0;
@@ -403,13 +407,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .atlas-mobile-dock button:hover { color: white; background: #ffffff14; }
   .atlas-mobile-dock button:focus-visible { outline-color: #d8fbaa; outline-offset: -1px; }
   .atlas-dock-icon {
-    display: grid; place-items: center; width: 2.55rem; height: 1.75rem; border-radius: .72rem; color: #e6ddf7;
+    display: grid; place-items: center; width: 2.55rem; height: 1.75rem; border-radius: .72rem; color: #d1e5dc;
   }
   .atlas-dock-icon .icon { width: 1.13rem; height: 1.13rem; }
   .atlas-mobile-dock button[data-active="true"] { color: #d8ffef; }
-  .atlas-mobile-dock button[data-active="true"] .atlas-dock-icon { color: #c4d4ff; background: #8baaff3a; }
+  .atlas-mobile-dock button[data-active="true"] .atlas-dock-icon { color: var(--atlas-accent-ink); background: var(--atlas-accent); }
   .atlas-mobile-dock .atlas-dock-action .atlas-dock-icon {
-    width: 2.3rem; height: 2.04rem; color: var(--atlas-accent-ink); background: linear-gradient(135deg, #e2fff3, #baf5dd 64%, #adcaff); box-shadow: 0 3px 14px #baf5dd38;
+    width: 2.3rem; height: 2.04rem; color: var(--atlas-accent-ink); background: linear-gradient(135deg, #e2fff3, #baf5dd); box-shadow: 0 3px 14px #baf5dd38;
   }
   .atlas-drawer-backdrop { z-index: 24; backdrop-filter: blur(5px); background: #16152666; }
   .workspace > aside#workspace-sidebar[data-drawer="true"] {
@@ -438,7 +442,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 @media (prefers-reduced-transparency: reduce) {
   .workspace .topbar, .atlas-section-nav { background: var(--white); backdrop-filter: none; }
-  .workspace > aside#workspace-sidebar, .atlas-mobile-dock { background: #28263c; backdrop-filter: none; }
+  .workspace > aside#workspace-sidebar, .atlas-mobile-dock { background: #142b28; backdrop-filter: none; }
   .atlas-drawer-backdrop { background: #19162ed9; backdrop-filter: none; }
 }
 @media (max-width: 1130px) {

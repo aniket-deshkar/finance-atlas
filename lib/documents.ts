@@ -89,11 +89,11 @@ export function statementCsvFromText(pages: string[]) {
     const table = [["Date", "Description", "Amount", "Direction"]];
     const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     const decode = (value: string) => value.replace(/[\ue071-\ue07a]/g, char => String(char.charCodeAt(0) - 0xe071))
-      .replaceAll("\ue093", ",").replaceAll("\ue094", ".").replaceAll("\0", " ");
+      .replaceAll("\ue093", ",").replaceAll("\ue094", ".").replaceAll("\uee47", ":").replaceAll("\uee6a", "+").replaceAll("\0", " ");
     for (const source of lines.slice(hdfcHeader + 1)) {
       const cells = source.split("\t");
       const dateCell = decode(cells[0] ?? "").replace(/\s/g, "");
-      const date = /^(\d{2})([A-Za-z]{3})(\d{4})\ue093\d{2}\uee47\d{2}$/.exec(dateCell.replace(",", "\ue093"));
+      const date = /^(\d{1,2})([A-Za-z]{3})(\d{4}),?\d{2}:\d{2}$/.exec(dateCell);
       if (!date) {
         if (/^[\ue071-\ue07a\d]/.test((cells[0] ?? "").trim())) return "";
         break;
@@ -101,10 +101,12 @@ export function statementCsvFromText(pages: string[]) {
       if (cells.length !== 3 && cells.length !== 4) return "";
       const month = months.indexOf(date[2].toLowerCase()) + 1;
       const rawAmount = decode(cells.at(-1)!).replace(/\s/g, "");
-      const amount = /^(\uee6a)?₹([\d,]+\.\d{2})$/.exec(rawAmount);
-      const description = cells[1].split("\0").map(part => decode(part).replace(/\s+/g, "")).filter(Boolean).join(" ");
+      const amount = /^(\+)?₹([\d,]+\.\d{2})$/.exec(rawAmount);
+      const description = cells[1].includes("\0")
+        ? cells[1].split("\0").map(part => decode(part).replace(/\s+/g, "")).filter(Boolean).join(" ")
+        : decode(cells[1]).replace(/\s+/g, " ").trim();
       if (!month || !amount || !description) return "";
-      table.push([`${date[3]}-${String(month).padStart(2, "0")}-${date[1]}`, description, amount[2], amount[1] ? "CR" : "DR"]);
+      table.push([`${date[3]}-${String(month).padStart(2, "0")}-${date[1].padStart(2, "0")}`, description, amount[2], amount[1] ? "CR" : "DR"]);
     }
     return table.length > 1 ? csvEncode(table) : "";
   }
@@ -123,13 +125,17 @@ export function statementCsvFromText(pages: string[]) {
     if (columns) {
       const fields = body.split(/\t+| {2,}/).map(cell => cell.trim());
       const trailing = /balance/i.test(header) ? 3 : 2;
+      if (fields.length <= trailing) continue;
       const amounts = fields.splice(-trailing);
       if (!fields.length || amounts.length !== trailing || !amounts.slice(0,2).every(cell => columnAmount.test(cell))) return "";
       table.push([prefix[1],fields.join(" "),...amounts.slice(0,2).map(cell => /^[-—]$/.test(cell) ? "" : cell)]);
     } else {
-      const after = /^(.+?)\s+(?:(?:INR|Rs\.?)\s*|₹\s*)?([\d,]+(?:\.\d{1,2})?)\s*(DR|CR|DEBIT|CREDIT)\.?\s*(?:₹?[\d,]+(?:\.\d{1,2})?)?$/i.exec(body);
-      const before = /^(.+?)\s+(DR|CR|DEBIT|CREDIT)\.?\s*(?:(?:INR|Rs\.?)\s*|₹\s*)?([\d,]+(?:\.\d{1,2})?)$/i.exec(body);
-      if (!after && !before) return "";
+      const after = /^(.+?)\s+(?:(?:INR|Rs\.?)\s*|₹\s*)?([\d,]+(?:\.\d{1,2})?)\s*\(?(DR|CR|DEBIT|CREDIT)\)?\.?\s*(?:₹?[\d,]+(?:\.\d{1,2})?)?$/i.exec(body);
+      const before = /^(.+?)\s+\(?(DR|CR|DEBIT|CREDIT)\)?\.?\s*(?:(?:INR|Rs\.?)\s*|₹\s*)?([\d,]+(?:\.\d{1,2})?)$/i.exec(body);
+      if (!after && !before) {
+        if (/\d\.\d{2}\s*$/.test(body)) return "";
+        continue;
+      }
       table.push(after ? [prefix[1],after[1],after[2],after[3]] : [prefix[1],before![1],before![3],before![2]]);
     }
   }

@@ -27,12 +27,14 @@ export function createCloud({db, ownerUid, bucket, mintToken, analyze}) {
       if (prior) return replay(prior);
       const head = await sync.head();
       if ((head?.revision ?? null) !== expected) return {status: "conflict", revision: head?.revision ?? null};
+      let uploaded = false;
       try {
         await object(meta).save(bytes, {resumable: false, contentType: "application/octet-stream", preconditionOpts: {ifGenerationMatch: 0}});
+        uploaded = true;
       } catch (error) {
         if (Number(error.code) !== 412) throw error;
       }
-      return db.runTransaction(async tx => {
+      const outcome = await db.runTransaction(async tx => {
         const [workspace, previous] = await Promise.all([tx.get(root), tx.get(ref)]);
         if (previous.exists) return replay(previous.data());
         const latest = workspace.get("head")?.revision ?? null;
@@ -41,6 +43,10 @@ export function createCloud({db, ownerUid, bucket, mintToken, analyze}) {
         tx.set(root, {head: meta}, {merge: true});
         return {status: "saved", revision: meta.revision};
       });
+      if (outcome.status === "conflict" && uploaded) {
+        await object(meta).delete({ignoreNotFound: true}).catch(() => {});
+      }
+      return outcome;
     }
   };
   return {

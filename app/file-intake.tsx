@@ -14,10 +14,10 @@ export function FileIntake({label, name, accept, format, disabled, multiple, onF
     onFileAccept={({files}) => {if (files.length) onFiles(files);}}>
     <FileUpload.HiddenInput aria-label={label} name={name} />
     <FileUpload.Label className="atlas-file-label">{label}</FileUpload.Label>
-    <FileUpload.Dropzone className="atlas-file-zone" disableClick>
+    <FileUpload.Dropzone className="atlas-file-zone">
       <span className="atlas-file-glyph"><Icon name="file" /></span>
       <span className="atlas-file-format">{format}</span>
-      <FileUpload.Trigger className="atlas-upload-action">Choose {multiple ? "files" : "file"}</FileUpload.Trigger>
+      <FileUpload.Trigger className="atlas-upload-action" type="button">Choose {multiple ? "files" : "file"}</FileUpload.Trigger>
     </FileUpload.Dropzone>
   </FileUpload.Root>;
 }

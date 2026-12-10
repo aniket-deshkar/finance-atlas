@@ -105,8 +105,13 @@ async function main() {
     await send("Input.dispatchKeyEvent", {type:key === "Enter" ? "keyDown" : "rawKeyDown", ...options, ...(key === "Enter" ? {text:"\r"} : {})});
     await send("Input.dispatchKeyEvent", {type:"keyUp", ...options});
   };
-  const set = (selector, value) => evaluate("(document.querySelector('dialog[open]')?.querySelector(" + JSON.stringify(selector) +
-    ") ?? document.querySelector(" + JSON.stringify(selector) + ")).value = " + JSON.stringify(value));
+  const set = (selector, value) => evaluate(`(() => {
+    const el = document.querySelector('dialog[open]')?.querySelector(${JSON.stringify(selector)}) ?? document.querySelector(${JSON.stringify(selector)});
+    const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${JSON.stringify(value)});
+    el.dispatchEvent(new Event('input', {bubbles: true}));
+    el.dispatchEvent(new Event('change', {bubbles: true}));
+  })()`);
   const submit = () => evaluate("(document.querySelector('dialog[open] form') ?? document.querySelector('form')).requestSubmit()");
   const reload = async () => {
     const loaded = new Promise(resolve => {
@@ -585,7 +590,7 @@ async function main() {
   await click("Use dark theme");
   await until("document.documentElement.dataset.theme === 'dark'");
   await click("Dashboard");
-  await until("getComputedStyle(document.querySelector('.atlas-brief')).backgroundColor === 'rgb(32, 45, 81)'");
+  await until("getComputedStyle(document.querySelector('.atlas-brief')).backgroundColor === 'rgb(27, 44, 40)'");
   if (process.env.ATLAS_DARK_SCREENSHOT) {
     await send("Emulation.setDeviceMetricsOverride", {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
     await evaluate("new Promise(resolve=>setTimeout(resolve, 650))");

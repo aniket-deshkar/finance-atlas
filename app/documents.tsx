@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from "react";
-import {base64, decodeStatementFile, download, importStatement, type Staged} from "../lib/files";
+import {base64, decodeStatementFile, detectStatementAccount, download, importStatement, type Staged} from "../lib/files";
 import {merchantKey, readPdf, rowKey, statementCsvFromText, statementDraft, type DocumentKind, type ExtractedDocument} from "../lib/documents";
 import {rememberedCollections, suggestedCollection} from "../lib/finance-answers";
 import {field, minor, money, row, rows} from "../lib/ledger";
@@ -120,11 +120,13 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
         })) : [decodeStatementFile(bytes)];
         if (!alive.current) break;
         if (pages.reduce((size, page) => size + page.length, 0) > 750_000) throw Error("Split this document into smaller files.");
-        const record = {id, name:file.name,kind,pages,date:asOf,accountId:account};
+        const detected = kind === "Statement" && !account ? detectStatementAccount(file.name, isPdf ? pages.join("\n") : pages[0], ledger) : null;
+        const targetAccount = account || detected?.accountId || "";
+        const record = {id, name:file.name,kind,pages,date:asOf,accountId:targetAccount};
         const csv = statementText(record);
         let staged: Staged[] | undefined;
-        if (kind === "Statement" && csv && account) {
-          try {staged = statementDraft(ledger, csv, account, asOf, undefined, undefined, issues => {
+        if (kind === "Statement" && csv && targetAccount) {
+          try {staged = statementDraft(ledger, csv, targetAccount, asOf, undefined, undefined, issues => {
             if (issues.length) results.push(file.name + " · " + issues.length + (issues.length === 1 ? " row needs" : " rows need") + " correction. " + issues[0]);
           });}
           catch (error) {results.push(error instanceof Error ? error.message : "Review the statement format.");}
