@@ -639,12 +639,13 @@ button.atlas-upload-action:hover { background: var(--green); color: var(--white)
   .workspace > aside#workspace-sidebar[data-drawer="true"] .sidebar-toggle { display: none; }
   html:has(.workspace > aside[data-drawer="true"]) { overflow: hidden; }
 }
-@media (max-width: 740px) {
+@media (max-width: 980px) {
   .atlas-overview { grid-template-columns: minmax(0,1fr); }
-  .atlas-overview-main, .atlas-overview-side { display: contents; }
-  .atlas-cycle { grid-row: 2; }
-  .atlas-brief { grid-row: 3; }
+  .atlas-overview-main, .atlas-overview-side, .atlas-overview-top { display: contents; }
+  .atlas-brief { grid-row: 1; }
   .atlas-overview-extra { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem),1fr)); }
+}
+@media (max-width: 740px) {
   .atlas-search-trigger kbd { display: none; }
 }
 @media (max-width: 720px) {

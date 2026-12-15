@@ -715,6 +715,7 @@ export default function Page() {
         </div>}</div>
       {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><strong>Fictional demo workspace</strong><span>Explore the real screens and add sample transactions. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents.</span><button type="button" disabled={busy} onClick={() => void save(() => demoLedger(),true)}>Reset sample ledger</button></aside>}
       {!privacy && <SectionNav ledger={ledger} view={view} navigate={navigate} />}
+      {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} allowAssistant={!demoMode} />}
       {error && !entryOpen && !accountOpen && !briefOpen && <p className="error" role="alert">{privacy ? "The action could not be completed. Show amounts to see details." : error}</p>}
       <AnimatePresence>{notice && !privacy && <DynamicIsland key={notice} reduced={reduceMotion}>
         <SaveStatus message={notice} reduced={reduceMotion} /></DynamicIsland>}</AnimatePresence>
@@ -797,7 +798,6 @@ export default function Page() {
         }}>Remove unused account</button>
       </Editor>}
       </ViewStage>}
-      {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} allowAssistant={!demoMode} />}
       {!privacy && entryOpen && !accountOpen && <Editor title="New transaction" close={() => {setEntryOpen(false);setError("");}} busy={busy}
         className="atlas-quick-dialog" initialFocus='[name="amount"]'>
         <TransactionForm {...featureProps} close={() => {setEntryOpen(false);setError("");}} onImport={openImport} />

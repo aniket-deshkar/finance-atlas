@@ -191,8 +191,9 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
   const runwayCoverage = upcomingTotal > 0 ? Math.min(100, Math.round((Math.max(0, position.cash) / upcomingTotal) * 100)) : 100;
 
   return <div className="atlas-overview atlas-21-overview">
-    <div className="atlas-overview-top">
-      <StaggerTile index={0} reduced={reduced}>
+    <div className="atlas-overview-main">
+      <div className="atlas-overview-top">
+        <StaggerTile index={0} reduced={reduced}>
         <SpotlightSurface className="balance-hero atlas-net-worth" reduced={reduced} label="Known net worth">
           <div className="atlas-net-heading">
             <div>
@@ -268,9 +269,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
           ))}
         </div>
       )}
-    </div>
-
-    <div className="atlas-overview-main">
+      </div>
       {!privacy && (
         <section className="atlas-21-card-tabs atlas-21-analytics" aria-label="Live financial analytics">
           <div className="atlas-21-card-tabs-head atlas-21-analytics-head">
