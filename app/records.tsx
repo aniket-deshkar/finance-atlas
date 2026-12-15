@@ -613,12 +613,12 @@ export function SettingsExtras(props: FeatureProps & {
             <strong><Icon name="shield" /> 1. Ledger &amp; receipts</strong>
             <p className="muted" role="status">{ledgerBackupError || (ledgerPrepared ? "Download prepared. Check that your browser saved the file." : "Transactions, budgets, goals, and attached receipts.")}</p>
             <p className="muted" role="status">{ledgerRestore}</p>
-            {ledgerPrepared && <label className="checkbox"><input type="checkbox" checked={ledgerAcknowledged} onChange={e => setLedgerAcknowledged(e.currentTarget.checked)} />I have saved the ledger file</label>}
           </div>
           <div className="button-row">
             <button type="button" disabled={busy} onClick={() => {setLedgerPrepared(false);setLedgerAcknowledged(false);setLedgerBackupError("");try {download("Finance_Atlas_" + asOf + ".atlasenc", serializeEnvelope(envelope));setLedgerPrepared(true);} catch {setLedgerBackupError("The ledger backup could not be prepared. Try again.");}}}>
               <Icon name="download" /><span>Prepare ledger backup</span>
             </button>
+            {ledgerPrepared && <label className="checkbox"><input type="checkbox" checked={ledgerAcknowledged} onChange={e => setLedgerAcknowledged(e.currentTarget.checked)} />I have saved the ledger file</label>}
             <button type="button" onClick={async () => setRecovery(await snapshots())}><Icon name="clock" /><span>Browse local recovery snapshots</span></button>
           </div>
           <label className="atlas-file-label-box"><span>Restore encrypted backup (.atlasenc)</span>
@@ -630,14 +630,15 @@ export function SettingsExtras(props: FeatureProps & {
           <div>
             <strong><Icon name="file" /> 2. Documents &amp; Assistant history</strong>
             <p className="muted" role="status">{deviceBusy ? "Preparing device library…" : libraryPrepared ? "Download prepared. Check that your browser saved the file." : libraryStatus === "checking" ? "Checking this vault’s device library…" : libraryStatus === "empty" ? "No device library records were found for this vault on this device." : libraryStatus === "unknown" ? "Could not check this device library. Try the individual export below." : "Encrypted originals, extracted statements, and chat logs on this device."}</p>
+            <p className="muted">Cloud ledger sync does not include the device library.</p>
             <p className="muted" role="status">{libraryRestore}</p>
-            {libraryPrepared && <label className="checkbox"><input type="checkbox" checked={libraryAcknowledged} onChange={e => setLibraryAcknowledged(e.currentTarget.checked)} />I have saved the device library file</label>}
             {deviceMessage && <p role="status">{deviceMessage}</p>}
           </div>
           <div className="button-row">
             <button type="button" disabled={busy || deviceBusy || libraryStatus === "checking" || libraryStatus === "empty"} onClick={() => {setLibraryPrepared(false);setLibraryAcknowledged(false);void useDeviceBackup(async signal => {const message = await downloadDevice(envelope, vaultKey, signal);setLibraryPrepared(true);return message;});}}>
               <Icon name="download" /><span>Prepare device library backup</span>
             </button>
+            {libraryPrepared && <label className="checkbox"><input type="checkbox" checked={libraryAcknowledged} onChange={e => setLibraryAcknowledged(e.currentTarget.checked)} />I have saved the device library file</label>}
             <button type="button" disabled={busy || deviceBusy} onClick={() => void useDeviceBackup(signal => downloadDevice(envelope, vaultKey, signal))}>
               <Icon name="download" /><span>Download device backup</span>
             </button>
