@@ -116,6 +116,15 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display
 .workspace button {
   transition: background-color .16s ease, border-color .16s ease, color .16s ease, transform .12s ease;
 }
+.workspace button .icon, .assistant-sheet button .icon { width: .92rem; height: .92rem; flex: none; }
+.workspace .button-row button { min-height: 34px; padding: .34rem .72rem; font-size: .8rem; font-weight: 540; gap: .38rem; }
+.workspace .icon-button .icon { width: 1.05rem; height: 1.05rem; }
+.workspace .assistant-floating .icon { width: 1.25rem; height: 1.25rem; }
+.atlas-submit-label, .workspace .atlas-demo-badge { display: inline-flex; align-items: center; gap: .48rem; }
+.atlas-submit-label .icon, .atlas-welcome-submit > .icon { width: 1rem; height: 1rem; flex: none; }
+.workspace .atlas-demo-badge { color: var(--green); }
+.workspace .dialog-heading > button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 8px; }
+.workspace .dialog-heading > button .icon { width: 1.05rem; height: 1.05rem; }
 @media (prefers-reduced-motion: no-preference) {
   .workspace[data-motion="full"] button:active:not(:disabled) { transform: scale(.985); }
 }
@@ -159,12 +168,12 @@ button.primary:hover:not(:disabled), .workspace .atlas-page-actions .atlas-quick
   background: color-mix(in srgb, var(--red) 14%, var(--white)); border-color: var(--red);
 }
 .workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
-  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  border: 1px solid var(--line); border-radius: var(--radius-md);
   background: var(--white); color: var(--ink); font-size: .88rem;
   transition: border-color .15s ease, box-shadow .15s ease;
 }
 .workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select) {
-  height: 36px; min-height: 36px; padding: .35rem .68rem; box-sizing: border-box;
+  height: 38px; min-height: 38px; padding: .38rem .72rem; box-sizing: border-box;
 }
 .workspace :is(input, select, textarea):focus-visible {
   border-color: var(--green); box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 20%, transparent); outline: none;
@@ -834,8 +843,26 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 .workspace .atlas-tx-lead { display: flex; align-items: center; gap: .65rem; min-width: 0; }
 .workspace .atlas-tx-lead > div { display: grid; min-width: 0; }
 .workspace .atlas-tx-avatar {
-  display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 999px; flex: none;
+  display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; flex: none;
   font-size: .68rem; font-weight: 700; letter-spacing: .02em; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); border: 0;
+}
+.workspace .atlas-tx-avatar .icon { width: .94rem; height: .94rem; }
+.workspace .atlas-tx-avatar[data-kind="income"],
+.workspace .atlas-tx-avatar[data-kind="refund"] {
+  background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green);
+}
+.workspace .atlas-tx-avatar[data-kind="expense"] {
+  background: color-mix(in srgb, #e11d48 11%, transparent); color: var(--red);
+}
+.workspace .atlas-tx-avatar[data-kind="transfer"],
+.workspace .atlas-tx-avatar[data-kind="investment"],
+.workspace .atlas-tx-avatar[data-kind="bank"] {
+  background: color-mix(in srgb, #0284c7 11%, transparent); color: var(--blue);
+}
+.workspace .atlas-tx-avatar[data-kind="cardPayment"],
+.workspace .atlas-tx-avatar[data-kind="credit"],
+.workspace .atlas-tx-avatar[data-kind="schedule"] {
+  background: color-mix(in srgb, var(--green) 9%, transparent); color: var(--ink);
 }
 .workspace .atlas-stream-row b.atlas-amt-pos, .workspace .atlas-amt-pos { color: var(--green); font-weight: 620; }
 
@@ -1176,6 +1203,30 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
   border-radius: 999px; border: 0; background: color-mix(in srgb, var(--ink) 5.5%, transparent); color: var(--ink);
 }
 :is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-attachments > button .icon { width: .82rem; height: .82rem; color: var(--green); }
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-toggle-pill {
+  position: relative; display: inline-flex; align-items: center; gap: .34rem; min-height: 32px; padding: .2rem .68rem;
+  border-radius: 999px; font-size: .77rem; font-weight: 540; cursor: pointer;
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent); color: var(--muted); transition: background-color .15s ease, color .15s ease;
+}
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-toggle-pill .icon { width: .82rem; height: .82rem; flex: none; }
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-toggle-pill[data-checked="true"] {
+  background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green); font-weight: 580;
+}
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-toggle-pill input {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer;
+}
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-toggle-pill:has(input:focus-visible) {
+  outline: 2px solid var(--green); outline-offset: 2px;
+}
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-web strong,
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-review > strong {
+  display: inline-flex; align-items: center; gap: .38rem; color: var(--green);
+}
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-web a {
+  display: inline-flex; align-items: center; gap: .3rem;
+}
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-web .icon,
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-review > strong .icon { width: .85rem; height: .85rem; flex: none; }
 :is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-chips button {
   border: 0; background: color-mix(in srgb, var(--green) 11%, transparent); color: var(--green); font-weight: 580;
 }

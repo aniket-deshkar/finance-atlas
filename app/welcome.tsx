@@ -94,7 +94,7 @@ export function Welcome(props: WelcomeProps) {
                   onChange={event => {if (!unlocking) setDraft(event.target.value);}}
                   onKeyUp={checkCaps} onKeyDown={checkCaps} />
                 <button type="button" aria-label={revealed ? "Hide passphrase" : "Show passphrase"} aria-pressed={revealed}
-                  onClick={() => setRevealed(value => !value)}><Icon name="eye" /></button>
+                  onClick={() => setRevealed(value => !value)}><Icon name={revealed ? "eyeOff" : "eye"} /></button>
               </div>
               {capsLock && <small className="atlas-caps-warn" role="status">Caps Lock is on</small>}
               {!unlocking && (
@@ -108,7 +108,7 @@ export function Welcome(props: WelcomeProps) {
               <input id="vault-confirm" name="confirm" type={revealed ? "text" : "password"} required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} /></div>}
             {error && <p className="error atlas-welcome-error" role="alert">{error}</p>}
             <button type="submit" className="primary atlas-welcome-submit" disabled={busy}>
-              {busy ? "Working…" : unlocking ? "Unlock workspace" : "Create workspace"}<Icon name="right" />
+              <span className="atlas-submit-label"><Icon name={unlocking ? "unlock" : "shield"} /><span>{busy ? "Working…" : unlocking ? "Unlock workspace" : "Create workspace"}</span></span><Icon name="right" />
             </button>
           </form>
           {cloudAvailable && !existing && !connected && <div className="atlas-welcome-cloud">

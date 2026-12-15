@@ -4,7 +4,7 @@ import {assistantFact, localAnswer, usd, type Fact, type Model, type Turn, type 
 import {attributedAnswer, publicTopic, publicTopicLabels, savingsAnswer} from "../lib/finance-answers";
 import {checkedJson, cloudConfigured, cloudFetch, json, watchCloudConnection} from "../lib/cloud";
 import {field, row} from "../lib/ledger";
-import {viewIds, views, type View} from "../lib/navigation";
+import {viewIcons, viewIds, views, type View} from "../lib/navigation";
 import {deviceRecord} from "../lib/vault";
 import {documentHints, type ExtractedDocument} from "../lib/documents";
 import {minor} from "../lib/ledger";
@@ -278,7 +278,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
 
   const empty = !turns.length && !loading;
   const chat = <section className={"atlas-chat assistant-workspace " + (full ? "panel atlas-content-enter" : "")} data-mode={full ? "page" : "sheet"} data-empty={empty}>
-      <header className="atlas-chat-bar"><div className="atlas-chat-heading"><span className="assistant-mark"><Icon name="sparkle" /></span>
+      <header className="atlas-chat-bar"><div className="atlas-chat-heading"><span className="assistant-mark"><Icon name="bot" /></span>
         <div className="atlas-chat-title-group">
           {full ? <strong>Assistant</strong> : <Dialog.Title>Assistant</Dialog.Title>}
           <div className="atlas-chat-subline">
@@ -295,7 +295,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
       {privacy ? <p className="atlas-chat-private">Show amounts to open your conversation and send questions.</p> : <>
       <div ref={conversation} className="atlas-chat-history" role="log" aria-label="Conversation">
         {empty && <div className="atlas-chat-intro">
-          <div className="atlas-assistant-orbit" aria-hidden="true"><Icon name="sparkle" /></div>
+          <div className="atlas-assistant-orbit" aria-hidden="true"><Icon name="bot" /></div>
           <h2>{full ? "What’s your next money move?" : "Ask about your money"}</h2>
           <p>{full ? "Check your spending, plan a goal, or look up a payment." : "Choose a prompt below or ask your own question."}</p>
         </div>}
@@ -307,26 +307,26 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
         {(memoryVisible ? turns : []).map((turn,i) => turn.role === "user"
           ? <article className="atlas-message" data-role="user" key={i}><small className="sr-only">You</small><div className="atlas-message-bubble"><p>{turn.text}</p></div></article>
           : <article className="atlas-message" data-role="assistant" key={i}>
-              <div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="sparkle" /></div>
+              <div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="bot" /></div>
               <div className="atlas-message-content">
                 <div className="atlas-message-head"><small>Assistant</small><button type="button" className="atlas-copy-btn" aria-label={copiedIndex === i ? "Copied response" : "Copy response"} title="Copy response" onClick={() => copyReply(turn.text, i)}><Icon name={copiedIndex === i ? "check" : "copy"} /></button></div>
                 <FormattedAnswer text={turn.text} />
-                {Boolean(turn.sources?.length) && <div className="atlas-message-sources">{turn.sources!.map(source => <button type="button" key={source.ref} onClick={() => {navigate(source.view,source.id);setFloating(false);}}><span>{source.label}</span><Icon name="right" /></button>)}</div>}
-                {turn.web && <div className="atlas-chat-web"><strong>Public research</strong><p>{turn.web.answer}</p>
+                {Boolean(turn.sources?.length) && <div className="atlas-message-sources">{turn.sources!.map(source => <button type="button" key={source.ref} onClick={() => {navigate(source.view,source.id);setFloating(false);}}><Icon name={viewIcons[source.view]} /><span>{source.label}</span><Icon name="right" /></button>)}</div>}
+                {turn.web && <div className="atlas-chat-web"><strong><Icon name="globe" /><span>Public research</span></strong><p>{turn.web.answer}</p>
                   <ul>{turn.web.sources.map((source, index) => /^https:\/\//.test(source.url) && <li key={source.url + index}>
-                    <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+                    <a href={source.url} target="_blank" rel="noopener noreferrer"><span>{source.title}</span><Icon name="external" /></a>
                   </li>)}</ul></div>}
               </div>
             </article>)}
         {loading && <><article className="atlas-message" data-role="user"><small className="sr-only">You</small><div className="atlas-message-bubble"><p>{rawQuestion}</p></div></article>
-          <article className="atlas-message" data-role="assistant"><div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="sparkle" /></div><div className="atlas-message-content"><div className="atlas-message-head"><small>Assistant</small></div><p className="atlas-thinking"><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Thinking through your figures…</p></div></article></>}
+          <article className="atlas-message" data-role="assistant"><div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="bot" /></div><div className="atlas-message-content"><div className="atlas-message-head"><small>Assistant</small></div><p className="atlas-thinking"><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Thinking through your figures…</p></div></article></>}
       </div>
       <form className="assistant-composer" onSubmit={event => {event.preventDefault();requestSend();}}>
         {attachments.length > 0 && <div className="atlas-chat-chips">{attachments.map(item => <button type="button" key={item.link.ref}
           disabled={loading} aria-label={"Remove reference to " + item.link.label}
           title={item.fact.start + " to " + item.fact.end}
           onClick={() => {if (item.link.view === "Documents") setLinkedDocument(null);
-            else setSources(values => values.filter(x => x.view !== item.link.view));setApproval("");}}>{item.link.label}<Icon name="close" /></button>)}</div>}
+            else setSources(values => values.filter(x => x.view !== item.link.view));setApproval("");}}><Icon name={viewIcons[item.link.view]} /><span>{item.link.label}</span><Icon name="close" /></button>)}</div>}
         <label className="atlas-composer-field"><span className="sr-only">Your question</span><Textarea unstyled name="assistantQuestion" autoComplete="off" ref={composer} rows={1} maxLength={1600} value={question} disabled={loading} onChange={event => {
           setQuestion(event.target.value);setApproval("");
         }} onKeyDown={event => {if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -334,28 +334,28 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
         }}} placeholder="Ask about your finances…" /></label>
         <div className="atlas-chat-composer-tools">
           <div className="atlas-chat-attachments"><label className="atlas-context-picker"><span className="sr-only">Reference another tab</span>
-            <span className="atlas-context-pill" aria-hidden="true"><Icon name="plus" /><span>Add context</span><Icon name="down" className="atlas-context-caret" /></span>
+            <span className="atlas-context-pill" aria-hidden="true"><Icon name="layers" /><span>Add context</span><Icon name="down" className="atlas-context-caret" /></span>
             <select name="assistantReference" value="" disabled={loading} onChange={event => {if(event.target.value) attach({view:event.target.value as View});}}>
               <option value="">Add context</option>{sourceViews.map(item => <option value={item} key={item}>{label(item)}</option>)}
             </select></label>
             {full && <button type="button" aria-expanded={attachment} disabled={loading} onClick={() => setAttachment(!attachment)}><Icon name="file" /><span>Document</span></button>}
-            {model && turns.length > 0 && <label className="atlas-chat-include-history"><input type="checkbox" name="includeHistory" disabled={loading} checked={includeHistory} onChange={event => {
+            {model && turns.length > 0 && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={includeHistory}><input type="checkbox" name="includeHistory" disabled={loading} checked={includeHistory} onChange={event => {
               setIncludeHistory(event.target.checked);setApproval("");
-            }} /><span>Recent chat</span></label>}
+            }} /><Icon name="clock" /><span>Recent chat</span></label>}
           </div>
           <Button unstyled type="submit" className="primary assistant-send" aria-label="Send question" title="Send question" disabled={!canSend}><Icon name="send" /></Button>
         </div>
-        {topic && <label className="atlas-chat-include-history"><input type="checkbox" checked={usePublicSearch} disabled={loading}
-          onChange={event => {setUsePublicSearch(event.target.checked);setApproval("");}} />
-          Search public sources · {publicTopicLabels[topic]} {catalog?.publicSearch ? "" : "· unavailable offline"}</label>}
+        {topic && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={usePublicSearch}><input type="checkbox" checked={usePublicSearch} disabled={loading}
+          onChange={event => {setUsePublicSearch(event.target.checked);setApproval("");}} /><Icon name="globe" />
+          <span>Search public sources · {publicTopicLabels[topic]} {catalog?.publicSearch ? "" : "· unavailable offline"}</span></label>}
         {reviewing && model && <div className="atlas-chat-review" ref={review} tabIndex={-1}>
-          <strong>Review this cloud message</strong>
+          <strong><Icon name="shield" /><span>Review this cloud message</span></strong>
           <p>{model.label} · {model.processing || model.location} · estimated up to {usd(estimate)}</p>
           <p>Your question, the figures below and any selected recent chat will be sent to the cloud provider. Remove personal details you do not want to share.</p>
           {possibleIdentifiers && <p role="alert">This message may contain an email address or a long number. Check it before sending.</p>}
           <details open><summary>Question and selected figures</summary><pre className="atlas-context">{preview}</pre></details>
-          <div className="button-row"><button type="button" onClick={() => {setApproval("");composer.current?.focus();}}>Back</button>
-            <button type="button" className="primary" onClick={() => void send()}>Send for analysis</button></div>
+          <div className="button-row"><button type="button" onClick={() => {setApproval("");composer.current?.focus();}}><Icon name="left" /><span>Back</span></button>
+            <button type="button" className="primary" onClick={() => void send()}><Icon name="sparkle" /><span>Send for analysis</span></button></div>
         </div>}
       </form>
       {full && attachment && renderDocuments(document => {
@@ -383,7 +383,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
     {full ? chat : <>
       {view !== "Data & settings" && <Button unstyled ref={fab} className="atlas-assistant-fab assistant-floating" type="button"
         aria-label="Open Assistant" title="Open Assistant" aria-haspopup="dialog" aria-expanded={floating} onClick={openFloating}>
-        <Icon name="chat" /><span>Assistant</span>
+        <Icon name="bot" /><span>Assistant</span>
       </Button>}
       <Dialog.Root unstyled open={floating} onOpenChange={event => {
         setFloating(event.open);

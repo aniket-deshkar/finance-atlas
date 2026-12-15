@@ -56,7 +56,7 @@ export function AccountCard({account, ledger, asOf, amount, edit, statements}: {
       <meter aria-label="Credit limit used" min={0} max={usage.limit} value={Math.min(usage.limit, Math.max(0, usage.used))} />
       <small>{money(Math.max(0, usage.available))} available of {money(usage.limit)}</small>
     </div>}
-    <div className="button-row"><button type="button" onClick={edit}>Edit / confirm balance</button>
-      {card && <button type="button" onClick={statements}>Statements</button>}</div>
+    <div className="button-row"><button type="button" onClick={edit}><Icon name="edit" /><span>Edit / confirm balance</span></button>
+      {card && <button type="button" onClick={statements}><Icon name="receipt" /><span>Statements</span></button>}</div>
   </article>;
 }

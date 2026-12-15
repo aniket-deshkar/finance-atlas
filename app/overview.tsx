@@ -77,8 +77,12 @@ function activityAmount(type: EntryKind, amount: number) {
   return (effect < 0 ? "−" : effect > 0 ? "+" : "") + formatMoney(Math.abs(amount));
 }
 
-function entryInitials(label: string) {
-  return label.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || "TX";
+function entryIcon(type: EntryKind): IconName {
+  if (type === "income") return "income";
+  if (type === "refund") return "refresh";
+  if (type === "transfer") return "transfer";
+  if (type === "cardPayment") return "card";
+  return "expense";
 }
 
 export function Overview({ledger, month, asOf, privacy, navigate, attention, documentReview, onImport}: {
@@ -285,8 +289,8 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
               onChange={setAnalyticsTab}
               items={[
                 {id: "cashflow", label: "Cashflow", icon: "activity"},
-                {id: "categories", label: "Categories", count: categoryBreakdown.filter(c => c.actual > 0).length},
-                {id: "accounts", label: "Accounts", count: accountBars.length}
+                {id: "categories", label: "Categories", icon: "chart", count: categoryBreakdown.filter(c => c.actual > 0).length},
+                {id: "accounts", label: "Accounts", icon: "bank", count: accountBars.length}
               ]}
             />
           </div>
@@ -427,7 +431,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
                                 className="atlas-stream-row atlas-21-cat-row"
                                 onClick={() => navigate(isCredit ? "Card statements" : acc.type === "investment" ? "Investments" : "Accounts", isCredit ? acc.id : undefined)}
                               >
-                                <span className="atlas-tx-avatar" aria-hidden="true">{isCredit ? "CC" : acc.type === "investment" ? "IV" : "AC"}</span>
+                                <span className="atlas-tx-avatar" data-kind={acc.type} aria-hidden="true"><Icon name={isCredit ? "card" : acc.type === "investment" ? "chart" : "bank"} /></span>
                                 <div className="atlas-21-cat-meta">
                                   <div className="atlas-21-cat-top">
                                     <strong>{acc.name}</strong>
@@ -465,7 +469,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
                 return (
                   <li key={item.id}>
                     <button className="atlas-stream-row atlas-21-feed-row" onClick={() => navigate("Transactions")}>
-                      <span className="atlas-tx-avatar" aria-hidden="true">{entryInitials(labelText)}</span>
+                      <span className="atlas-tx-avatar" data-kind={item.type} aria-hidden="true"><Icon name={entryIcon(item.type)} /></span>
                       <span>
                         <strong>{labelText}</strong>
                         <small>{dateText(item.date)} · {item.category || kinds[item.type]}</small>
@@ -539,8 +543,8 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
               reduced={reduced}
               onChange={setRailTab}
               items={[
-                {id: "schedule", label: "Schedule", count: upcoming.length},
-                {id: "cards", label: "Statements"}
+                {id: "schedule", label: "Schedule", icon: "calendar", count: upcoming.length},
+                {id: "cards", label: "Statements", icon: "receipt"}
               ]}
             />
           </div>
@@ -574,7 +578,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
                           className="atlas-stream-row"
                           onClick={() => item.installment ? navigate("EMIs & recoveries") : item.cardId ? navigate("Card statements", item.cardId) : navigate("Payment calendar")}
                         >
-                          <span className="atlas-tx-avatar" aria-hidden="true">{item.cardId ? "CC" : "DU"}</span>
+                          <span className="atlas-tx-avatar" data-kind={item.cardId ? "cardPayment" : "schedule"} aria-hidden="true"><Icon name={item.cardId ? "card" : "calendar"} /></span>
                           <span>
                             <strong>{item.name}</strong>
                             <small>{dateText(item.date)}{item.projected ? " · Estimated" : item.pending ? " · Pending" : ""}</small>

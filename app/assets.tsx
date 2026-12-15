@@ -7,6 +7,7 @@ import {deviceRecord} from "../lib/vault";
 import {documentHints} from "../lib/documents";
 import {useDocumentIndex} from "./documents";
 import {amount, Editor, Input, Panel, Select, Table, value, type FeatureProps} from "./feature-ui";
+import {Icon} from "./icons";
 
 function PublicSource({url,title}: {url:string; title:string}) {
   return <a href={url} target="_blank" rel="noreferrer" onClick={event => {
@@ -26,8 +27,8 @@ export function TaxView(props: FeatureProps & {openDocuments: () => void; scope:
   const suggestions = selected ? documentHints(selected) : undefined;
   const facts = taxFigures(ledger, year, asOf);
   return <div className="stack">
-    <Panel title="India tax estimate" action={<div className="button-row"><button onClick={openDocuments}>Open evidence library</button>
-      <button className="primary" onClick={() => setEdit(true)}>Review tax inputs</button></div>}>
+    <Panel title="India tax estimate" action={<div className="button-row"><button onClick={openDocuments}><Icon name="file" /><span>Open evidence library</span></button>
+      <button className="primary" onClick={() => setEdit(true)}><Icon name="edit" /><span>Review tax inputs</span></button></div>}>
       <label>Financial year<select value={year} onChange={event => setYear(Number(event.target.value))}>
         {[...new Set([current, 2026, 2025])].sort((a,b) => b-a).map(item => <option key={item} value={item}>{yearLabel(item)}</option>)}</select></label>
       {documents.length > 0 && <label>Extracted evidence to review<select value={evidenceId} onChange={event => setEvidenceId(event.target.value)}>
@@ -109,12 +110,12 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
   });
   useEffect(() => {if(autoQuote) refreshOnOpen();}, [autoQuote]);
   return <div className="stack"><Panel title="Portfolio" action={<div className="button-row">
-    <button onClick={openDocuments}>Open statements</button><button onClick={() => setEdit({type:"holding"})} className="primary">Add instrument</button></div>}>
+    <button onClick={openDocuments}><Icon name="file" /><span>Open statements</span></button><button onClick={() => setEdit({type:"holding"})} className="primary"><Icon name="plus" /><span>Add instrument</span></button></div>}>
     <div className="atlas-stat-grid"><div>Current cost basis <strong data-sensitive>{money(summary.invested)}</strong></div>
       <div>Market value of priced positions <strong data-sensitive>{money(summary.marketValue)}</strong></div>
       <div>Priced positions <strong>{summary.valuedCount} of {summary.positions.filter(pos => pos.quantity > 0).length}</strong></div></div>
     <p className="muted">Prices are dated. AMFI and optional Dhan data refresh shares only public instrument IDs. Dhan requires its own active data entitlement.</p>
-    <div className="button-row"><button disabled={!cloudConfigured || refreshing || busy} onClick={() => void refresh()}>Refresh market prices</button>
+    <div className="button-row"><button disabled={!cloudConfigured || refreshing || busy} onClick={() => void refresh()}><Icon name="refresh" /><span>Refresh market prices</span></button>
       <span role="status">{priceMessage || (!cloudConfigured ? "Market refresh requires a cloud deployment." : "")}</span></div>
     <label className="checkbox"><input type="checkbox" disabled={busy || !cloudConfigured} checked={autoQuote}
       onChange={event => {const enabled = event.target.checked;
@@ -204,14 +205,14 @@ export function VehiclesView(props: FeatureProps) {
   const period = displayPeriod(ledger,month,asOf);
   const vehicles = workspaceRows(ledger,"vehicles");
   const loans = ledger.loans.filter(loan => field(loan,"id"));
-  return <div className="stack"><Panel title="Vehicle records" action={<button className="primary" onClick={() => setEdit({})}>Add vehicle</button>}>
+  return <div className="stack"><Panel title="Vehicle records" action={<button className="primary" onClick={() => setEdit({})}><Icon name="plus" /><span>Add vehicle</span></button>}>
     {!vehicles.length && <p className="muted">Add a vehicle to track service dates, related finance and ownership expenses.</p>}
     <div className="account-grid">{vehicles.map(vehicle => <article className="account" key={field(vehicle,"id")}>
       <h3>{field(vehicle,"name")}</h3><p>{Number(vehicle.odometer || 0).toLocaleString("en-IN")} km</p>
       <p>Period costs <strong data-sensitive>{money(vehicleCosts(ledger,field(vehicle,"id"),period.start,period.end,asOf))}</strong></p>
       {["insurance","service","registration"].map(key => field(vehicle,key) && <p key={key}>{key === "registration" ? "Registration" : key === "service" ? "Service" : "Insurance"} · {field(vehicle,key)}</p>)}
       {field(vehicle,"loanId") && <p>Linked EMI · {field(loans.find(loan => loan.id === vehicle.loanId) ?? {},"name")}</p>}
-      <div className="button-row"><button onClick={() => setEdit(vehicle)}>Edit vehicle</button><button onClick={() => setLink(vehicle)}>Link a transaction</button></div>
+      <div className="button-row"><button onClick={() => setEdit(vehicle)}><Icon name="edit" /><span>Edit vehicle</span></button><button onClick={() => setLink(vehicle)}><Icon name="transfer" /><span>Link a transaction</span></button></div>
     </article>)}</div>
   </Panel>
   {edit && <Editor title="Vehicle details" {...props} close={() => setEdit(null)} onSave={data => save(s => putFinancialRecord(s,"vehicles",{

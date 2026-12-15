@@ -18,6 +18,7 @@ import { auditWorkbook } from "../lib/reports";
 import {FileIntake, PdfUnlock} from "./file-intake";
 import {collectionTag, rememberedCollections, suggestedCollection, transactionTags} from "../lib/finance-answers";
 import type {SettingsGroup} from "./settings";
+import { Icon } from "./icons";
 
 export function DebtView(props: FeatureProps) {
   const {ledger, asOf, save, busy} = props;
@@ -30,7 +31,7 @@ export function DebtView(props: FeatureProps) {
       {cards.map(card => {const usage = cardUsage(ledger, card, asOf);return <tr key={card.id}><td>{card.name}</td><td>{money(usage.owed)}</td><td>{money(usage.reserved)}
         <small>{usage.thirdParty ? money(usage.thirdParty) + " for others" : ""}</small></td><td>{money(usage.used)}</td><td>{usage.limit ? money(usage.available) : "Set limit"}</td><td>{usage.utilization === null ? "—" : usage.utilization.toFixed(1) + "%"}</td></tr>;})}
     </Table><p className="muted">Future card EMI principal is an estimate of blocked credit limit. Card repayments reduce actual outstanding. Card interest varies and is excluded from fixed-rate payoff simulations.</p></Panel>
-    <Panel title="Bank loans & manual debts" action={<button className="primary" onClick={() => setEditing({})}>+ Add manual debt</button>}>
+    <Panel title="Bank loans & manual debts" action={<button className="primary" aria-label="+ Add manual debt" onClick={() => setEditing({})}><Icon name="plus" /><span>Add manual debt</span></button>}>
       <Table headers={["Debt", "Outstanding principal", "Remaining installments", "APR / minimum", ""]}>{debts.filter(d => d.source !== "Credit card").map(d =>
         <tr key={field(d, "id")}><td>{field(d, "name")}<small>{field(d, "source")}</small></td><td>{d.known ? money(Number(d.balance)) : d.hasPrincipal ? (d.snapshotDate ? "Not available for this date" : "Date unknown — refresh balance") : "Principal not entered"}
           {typeof d.snapshotDate === "string" && d.snapshotDate && <small>Balance recorded {dateText(d.snapshotDate)}</small>}</td>
@@ -266,7 +267,7 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
           value={rowFilter}
           reduced={reduced}
           onChange={next => {setRowFilter(next);setPage(0);}}
-          items={[{id: "all", label: "All rows"}, {id: "ready", label: "Ready"}, {id: "review", label: "Needs review"}, {id: "matched", label: "Matched"}]}
+          items={[{id: "all", label: "All rows", icon: "layers"}, {id: "ready", label: "Ready", icon: "check"}, {id: "review", label: "Needs review", icon: "bell"}, {id: "matched", label: "Matched", icon: "refresh"}]}
         />
         <div className="button-row">
           {smartCount > 0 && <button type="button" onClick={applyAllSmart}>Apply {smartCount} smart {smartCount === 1 ? "mapping" : "mappings"}</button>}
@@ -371,7 +372,7 @@ export function RewardsView(props: FeatureProps) {
   const rewards = rows(settingsV6(ledger).cashback);
   return <div className="stack"><Stats items={[["Pending cashback", sum(rewards.filter(r => !r.postedId).map(r => minor(r.amount)))],
     ["Credited cashback", sum(rewards.filter(r => r.postedId && !hasReversal(ledger, field(r, "postedId"), asOf)).map(r => minor(r.amount)))]]} />
-    <Panel title="Cashback tracker" action={<button className="primary" onClick={() => setEditing(true)}>+ Track cashback</button>}>
+    <Panel title="Cashback tracker" action={<button className="primary" aria-label="+ Track cashback" onClick={() => setEditing(true)}><Icon name="plus" /><span>Track cashback</span></button>}>
       <Table headers={["Purchase", "Expected reward", "Status", ""]}>{rewards.map(reward => <tr key={field(reward, "id")}><td>{ledger.transactions.find(t => t.id === reward.txId)?.note || "Purchase"}</td>
         <td>{money(minor(reward.amount))}</td><td>{reward.postedId ? hasReversal(ledger, field(reward, "postedId"), asOf) ? "Credit reversed" : "Credited" : "Pending"}</td>
         <td>{!reward.postedId && <button onClick={() => setPost(reward)}>Record credit</button>}</td></tr>)}</Table>
@@ -398,7 +399,7 @@ export function RewardsView(props: FeatureProps) {
 export function ReceiptsView({ledger, save, busy}: FeatureProps) {
   const [transaction, setTransaction] = useState(ledger.transactions[0]?.id ?? ""), [error, setError] = useState("");
   return <div className="stack"><Panel title="Receipts & attachments" subtitle="Files are encrypted with your ledger and included in its backups"
-    action={<button onClick={() => download("Finance_Atlas_Full_Archive.zip", receiptArchive(ledger))}>Export unencrypted receipts ZIP</button>}>
+    action={<button onClick={() => download("Finance_Atlas_Full_Archive.zip", receiptArchive(ledger))}><Icon name="download" /><span>Export unencrypted receipts ZIP</span></button>}>
     <div className="filter-row"><label>Transaction<select value={transaction} onChange={e => setTransaction(e.target.value)}><option value="">Choose an entry</option>
       {ledger.transactions.toSorted((a, b) => b.date.localeCompare(a.date)).slice(0, 1000).map(t => <option key={t.id} value={t.id}>{t.date} · {t.note || t.type}</option>)}</select></label>
       <label>Attach image / PDF<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" disabled={busy || !transaction}
@@ -410,8 +411,8 @@ export function ReceiptsView({ledger, save, busy}: FeatureProps) {
         }} /></label></div>{error && <p className="error">{error}</p>}
     <Table headers={["File", "Transaction", "Size", ""]}>{rows(ledger.receipts).map(receipt => <tr key={field(receipt, "id")}><td>{field(receipt, "name")}</td>
       <td>{ledger.transactions.find(t => t.id === receipt.txId)?.note || "Imported attachment"}</td><td>{Math.round(Number(receipt.size) / 1024)} KB</td>
-      <td><div className="button-row"><button onClick={() => download(field(receipt, "name"), new Blob([unbase64(field(receipt, "data"))], {type: field(receipt, "type")}))}>Download file</button>
-        <button disabled={busy} onClick={() => save(s => ({...s, receipts: rows(s.receipts).filter(r => r.id !== receipt.id)}), true)}>Remove attachment</button></div></td></tr>)}</Table>
+      <td><div className="button-row"><button onClick={() => download(field(receipt, "name"), new Blob([unbase64(field(receipt, "data"))], {type: field(receipt, "type")}))}><Icon name="download" /><span>Download file</span></button>
+        <button disabled={busy} onClick={() => save(s => ({...s, receipts: rows(s.receipts).filter(r => r.id !== receipt.id)}), true)}><Icon name="trash" /><span>Remove attachment</span></button></div></td></tr>)}</Table>
     </Panel></div>;
 }
 
@@ -627,8 +628,8 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
             return {...s,settings:{...s.settings,uiCustomization:{...row(s.settings.uiCustomization),tabOrder:next}}};
           });
           return <div className="button-row" key={id}><span>{label}</span>
-            <button disabled={busy || index === 0} onClick={() => move(-1)} aria-label={"Move " + label + " up"}>↑</button>
-            <button disabled={busy || index + 1 === groupOrder.length} onClick={() => move(1)} aria-label={"Move " + label + " down"}>↓</button></div>;
+            <button disabled={busy || index === 0} onClick={() => move(-1)} aria-label={"Move " + label + " up"}><Icon name="up" /></button>
+            <button disabled={busy || index + 1 === groupOrder.length} onClick={() => move(1)} aria-label={"Move " + label + " down"}><Icon name="down" /></button></div>;
         })}</section>;
       })}</div></details>
     </Panel>}
@@ -636,15 +637,15 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
       <div className="button-row"><button onClick={() => {
         try {download("Finance_Atlas_Audit_" + month + ".xlsx", auditWorkbook(ledger, month, asOf));setExportMessage("The workbook was generated locally.");}
         catch (error) {setExportMessage(error instanceof Error ? error.message : "Could not generate the workbook.");}
-      }}>Export audit workbook XLSX</button><button onClick={() => {
+      }}><Icon name="download" /><span>Export audit workbook XLSX</span></button><button onClick={() => {
         const m = cashMetrics(ledger, month, asOf);
         download("Finance_Atlas_Report_" + month + ".csv", new Blob([csvEncode([["Period", m.start, m.end], ["Income", m.income / 100], ["Spending", m.spending / 100], ["Net savings", m.savings / 100],
           ["Actual cash outflow", m.outflow / 100], ["Expected cash outflow", m.expectedOutflow / 100], ["Category", "Planned", "Actual"],
           ...ledger.categories.expense.map(c => [c, row(row(ledger.budgets[month]).expense)[c] ?? 0, categoryActual(ledger, month, "expense", c, asOf) / 100])])], {type: "text/csv"}));
-      }}>Download monthly report</button><button onClick={() => window.print()}>Print this view</button>
+      }}><Icon name="download" /><span>Download monthly report</span></button><button onClick={() => window.print()}><Icon name="print" /><span>Print this view</span></button>
         <button onClick={() => download("Finance_Atlas_Transactions.csv", new Blob([csvEncode([["ID", "Date", "Type", "Amount", "Account", "Destination", "Category", "Notes"],
-          ...ledger.transactions.map(t => [t.id, t.date, t.type, t.amount, accountName(ledger, t.accountId), accountName(ledger, t.toId), t.category, t.note])])], {type: "text/csv"}))}>Export transactions CSV</button>
-        <button onClick={() => download("Finance_Atlas_Audit.csv", new Blob([csvEncode([["When", "Change", "Revision"], ...rows(cfg.auditTrail).map(item => [item.at, item.changes, item.to])])], {type: "text/csv"}))}>Export audit log</button></div>
+          ...ledger.transactions.map(t => [t.id, t.date, t.type, t.amount, accountName(ledger, t.accountId), accountName(ledger, t.toId), t.category, t.note])])], {type: "text/csv"}))}><Icon name="download" /><span>Export transactions CSV</span></button>
+        <button onClick={() => download("Finance_Atlas_Audit.csv", new Blob([csvEncode([["When", "Change", "Revision"], ...rows(cfg.auditTrail).map(item => [item.at, item.changes, item.to])])], {type: "text/csv"}))}><Icon name="download" /><span>Export audit log</span></button></div>
       {exportMessage && <p className="muted">{exportMessage}</p>}
       <Table headers={["When", "Change"]}>{rows(cfg.auditTrail).slice(-15).reverse().map((item, i) => <tr key={field(item, "id") || i}><td>{field(item, "at")}</td><td>{field(item, "changes")}</td></tr>)}</Table>
     </Panel>}
@@ -713,7 +714,7 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
 export function ReportView({ledger, month, asOf}: FeatureProps) {
   const metrics = cashMetrics(ledger, month, asOf), position = netPosition(ledger, asOf);
   return <div className="stack"><Panel title={"Finance Atlas · " + monthLabel(month)} subtitle={metrics.start + " to " + metrics.end}
-    action={<button onClick={() => window.print()}>Print monthly report</button>}>
+    action={<button onClick={() => window.print()}><Icon name="print" /><span>Print monthly report</span></button>}>
     <Stats items={[["Income", metrics.income], ["Spending", metrics.spending], ["Net savings", metrics.savings], ["Net position", position.net]]} />
     <dl className="compact-details"><dt>Actual inflow</dt><dd>{money(metrics.inflow)}</dd><dt>Actual cash outflow</dt><dd>{money(metrics.outflow)}</dd>
       <dt>Expected outflow</dt><dd>{money(metrics.expectedOutflow)}</dd><dt>Projected cash surplus</dt><dd>{money(metrics.projectedCashSurplus)}</dd>

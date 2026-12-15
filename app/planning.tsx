@@ -12,6 +12,7 @@ import {
   removeUnusedLoan, reverseEntry, saveBudget, schedule, sum, upsertLoan, upsertService, type Bill, type Loan, type Obligation
 } from "../lib/finance";
 import { accountName, amount, Check, dateText, Editor, Input, Panel, PaymentEditor, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
+import { Icon } from "./icons";
 
 function billItem(bill: Bill): Obligation {
   return {id: bill.key, date: bill.date, name: field(bill.plan, "name"), amount: bill.amount, impact: bill.credit ? "card" : "out",
@@ -44,7 +45,7 @@ export function BillsView(props: FeatureProps) {
   return <div className="stack">
     <Stats items={[["Scheduled this period", sum(bills.map(b => b.amount))], ["Paid / charged", sum(bills.filter(b => b.paid).map(b => b.amount))],
       ["Still to record", sum(bills.filter(b => !b.paid).map(b => b.amount)), "Card charges follow their billing cycle"]]} />
-    <Panel title="Bills & policies" action={<button className="primary" onClick={() => setEditing({plan: {}, legacy: false})}>+ Add bill or policy</button>}>
+    <Panel title="Bills & policies" action={<button className="primary" aria-label="+ Add bill or policy" onClick={() => setEditing({plan: {}, legacy: false})}><Icon name="plus" /><span>Add bill or policy</span></button>}>
       <div className="atlas-explore-toolbar">
         <SlidingTabs
           variant="capsule"
@@ -52,11 +53,11 @@ export function BillsView(props: FeatureProps) {
           value={status}
           reduced={reduced}
           onChange={setStatus}
-          items={[{id: "", label: "All"}, {id: "upcoming", label: "Upcoming"}, {id: "overdue", label: "Overdue"}, {id: "paid", label: "Paid"}]}
+          items={[{id: "", label: "All", icon: "layers"}, {id: "upcoming", label: "Upcoming", icon: "clock"}, {id: "overdue", label: "Overdue", icon: "bell"}, {id: "paid", label: "Paid", icon: "check"}]}
         />
         <div className="button-row">
           <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>
-            {filtersOpen ? "Hide filters" : filtersActive ? "Filters · Active" : "Filter & search"}
+            <Icon name="filter" /><span>{filtersOpen ? "Hide filters" : filtersActive ? "Filters · Active" : "Filter & search"}</span>
           </button>
         </div>
       </div>
@@ -84,8 +85,8 @@ export function BillsView(props: FeatureProps) {
         <p className="muted">{field(plan, "provider")}{plan.autopay ? " · Auto-debit matching enabled" : ""}</p>
         {plan.kind === "insurance" && <dl className="compact-details"><dt>Covered person / asset</dt><dd>{field(plan, "insuredPerson") || "—"}</dd>
           <dt>Coverage</dt><dd>{money(minor(Number(plan.coverageAmount) || 0, 1_000_000_000_000))}</dd><dt>Coverage ends</dt><dd>{field(plan, "policyEndDate") || "Not set"}</dd><dt>Policy reference</dt><dd>{field(plan, "reference") || "—"}</dd></dl>}
-        <div className="button-row"><button onClick={() => setEditing({plan, legacy})}>Edit plan</button>
-          <button disabled={busy} onClick={() => save(s => upsertService(s, {...plan, active: plan.active === false}, legacy, asOf))}>{plan.active === false ? "Restore" : "Archive"}</button></div>
+        <div className="button-row"><button onClick={() => setEditing({plan, legacy})}><Icon name="edit" /><span>Edit plan</span></button>
+          <button disabled={busy} onClick={() => save(s => upsertService(s, {...plan, active: plan.active === false}, legacy, asOf))}><Icon name={plan.active === false ? "refresh" : "trash"} /><span>{plan.active === false ? "Restore" : "Archive"}</span></button></div>
       </article>)}</div> : <p className="empty-copy">No recurring plans or policies recorded yet.</p>}
     </Panel>
     <Panel title="Bill payment history" subtitle="Settled amounts are preserved even when a plan changes or a payment is reversed">
@@ -164,7 +165,7 @@ export function EmiView(props: FeatureProps) {
   return <div className="stack">
     <Stats items={tab === "personal" ? [["Bank EMIs paid", metrics.bankEmiPaid], ["Card EMIs posted", metrics.cardEmiPosted], ["Card EMI repayments", metrics.cardEmiPaid, "Pro rata from confirmed statement breakdowns"], ["Bank EMIs remaining", metrics.bankEmiExpected], ["Card postings remaining", metrics.cardEmiExpected]] :
       [["Scheduled recoveries remaining", sum(received.map(r => r.remaining))], ["Recovered", sum(received.map(r => r.recovered))], ["Lending plans", String(received.length)]]} />
-    <Panel title="EMIs & recoveries" action={<button className="primary" onClick={() => setEditing({category: tab === "personal" ? "Debt" : "Money Given"})}>+ Add plan</button>}>
+    <Panel title="EMIs & recoveries" action={<button className="primary" aria-label="+ Add plan" onClick={() => setEditing({category: tab === "personal" ? "Debt" : "Money Given"})}><Icon name="plus" /><span>Add plan</span></button>}>
       <div className="atlas-explore-toolbar">
         <SlidingTabs
           variant="neutral"
@@ -172,7 +173,7 @@ export function EmiView(props: FeatureProps) {
           value={tab}
           reduced={reduced}
           onChange={setTab}
-          items={[{id: "personal", label: "My EMIs"}, {id: "lent", label: "Money lent & recoveries"}]}
+          items={[{id: "personal", label: "My EMIs", icon: "bank"}, {id: "lent", label: "Money lent & recoveries", icon: "transfer"}]}
         />
       </div>
       <Table headers={["Plan / account", "Installment", "Progress", "Remaining schedule", ""]}>{visible.map(loan => {
@@ -180,7 +181,7 @@ export function EmiView(props: FeatureProps) {
         return <tr key={loan.id}><td><strong>{loan.title}</strong><small>{accountName(ledger, loan.kind === "credit" ? loan.cardId : loan.bankId)} · {loan.kind === "credit" ? "Your card" : "Bank loan"}</small></td>
           <td>{money(minor(loan.emi))}</td><td>{completed} / {loan.installments}<small>{next ? "Next " + next.date : "All recorded"}</small></td>
           <td>{money(sum(items.filter(i => !i.recorded).map(i => i.amount)))}</td><td><div className="button-row">
-            <button onClick={() => setOpen(loan)}>Schedule</button><button onClick={() => setEditing(loan)}>Edit</button>
+            <button onClick={() => setOpen(loan)}><Icon name="calendar" /><span>Schedule</span></button><button onClick={() => setEditing(loan)}><Icon name="edit" /><span>Edit</span></button>
             {loan.previouslyPaid === 0 && !ledger.transactions.some(t => t.loanId === loan.id || t.receivableLoanId === loan.id) &&
               !rows(ledger.settings.statementEmiLinks).some(link => link.loanId === loan.id) &&
               <button disabled={busy} onClick={() => save(s => removeUnusedLoan(s, loan.id), true)}>Remove unused plan</button>}
@@ -242,8 +243,8 @@ export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProp
     <Stats items={[["Recorded inflow", metrics.inflow], ["Actual cash outflow", metrics.outflow], ["Expected cash outflow", metrics.expectedOutflow], ["Projected cash surplus", metrics.projectedCashSurplus, "Through the selected reporting cycle"]]} />
     <Stats items={[["Bank EMIs paid", metrics.bankEmiPaid], ["Bank EMIs remaining", metrics.bankEmiExpected], ["Card EMIs posted", metrics.cardEmiPosted], ["Card EMI repayments", metrics.cardEmiPaid, "Based on confirmed statement portions"], ["Card postings remaining", metrics.cardEmiExpected]]} />
     <Panel title="Monthly category plan" action={<div className="button-row">
-      {Object.hasOwn(ledger.budgets, previousMonth) && <button disabled={busy} onClick={() => save(s => saveBudget(s, month, structuredClone(row(s.budgets[previousMonth])), asOf))}>Copy previous period</button>}
-      <button className="primary" disabled={busy} onClick={() => {setPlanType("expense");setEditing(true);}}>Edit budget</button></div>}>
+      {Object.hasOwn(ledger.budgets, previousMonth) && <button disabled={busy} onClick={() => save(s => saveBudget(s, month, structuredClone(row(s.budgets[previousMonth])), asOf))}><Icon name="copy" /><span>Copy previous period</span></button>}
+      <button className="primary" disabled={busy} onClick={() => {setPlanType("expense");setEditing(true);}}><Icon name="edit" /><span>Edit budget</span></button></div>}>
       {categories.length ? <Table headers={["Category", "Planned", "Actual", "Remaining"]}>{categories.map(item =>
         <tr key={item.kind + item.category}><td>{item.category}<small>{label[item.kind]}</small></td><td>{money(minor(item.plan, 20_000_000_000))}</td>
           <td>{money(item.actual)}</td><td>{money(item.limit - item.actual)}</td></tr>)}</Table> :
@@ -318,7 +319,7 @@ export function CalendarView(props: FeatureProps) {
       value={status}
       reduced={reduced}
       onChange={setStatus}
-      items={[{id:"due", label:"To do"}, {id:"upcoming", label:"Upcoming"}, {id:"overdue", label:"Overdue"}, {id:"recorded", label:"Recorded"}, {id:"all", label:"Everything"}]}
+      items={[{id:"due", label:"To do", icon:"clock"}, {id:"upcoming", label:"Upcoming", icon:"calendar"}, {id:"overdue", label:"Overdue", icon:"bell"}, {id:"recorded", label:"Recorded", icon:"check"}, {id:"all", label:"Everything", icon:"layers"}]}
     /><details className="atlas-filter-disclosure"><summary>Filter by event type{kind && <span> · Active</span>}</summary><div className="filter-row">
       <label htmlFor="cal-event-kind">Bill / event type<select id="cal-event-kind" name="calKind" value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option>
         {[...new Set([...Object.keys(billKinds), "emi", "card", "expense", "income", "refund", "transfer", "vehicle", ...kinds])].map(id => <option key={id} value={id}>{billKinds[id] || id}</option>)}</select></label>
@@ -376,7 +377,7 @@ export function SalaryView(props: FeatureProps) {
     <Stats items={[["Expected salary", minor(Number(salary.amount) || 0), salaryDate(ledger, month) || "Configure salary schedule"],
       ["Receipt", funding.receipt ? "Recorded" : "Awaiting entry"], ["Transfers to fund", funding.transferTotal], ["Unassigned payments", sum(funding.unassigned.map(item => item.amount))], ["Funding shortfall", funding.shortfall]]} />
     <Panel title="Salary schedule" subtitle={"Funding cycle · " + funding.start + " to " + funding.end}
-      action={<div className="button-row"><button onClick={() => setEdit(true)}>Edit schedule</button><button className="primary" disabled={Boolean(salaryReceipt(ledger, month, asOf))} onClick={() => setReceive(true)}>Record salary</button></div>}>
+      action={<div className="button-row"><button onClick={() => setEdit(true)}><Icon name="edit" /><span>Edit schedule</span></button><button className="primary" disabled={Boolean(salaryReceipt(ledger, month, asOf))} onClick={() => setReceive(true)}><Icon name="income" /><span>Record salary</span></button></div>}>
       <p>{accountName(ledger, salary.accountId)} · day {Number(salary.day) || "—"} · weekend adjustment {field(salary, "weekend") || "none"}</p>
       <p className="muted">Transfer suggestions include unpaid bills, upcoming EMIs and issued card statements, including pending payments and overdue amounts. Save a transfer only after moving the money.</p>
     </Panel>
@@ -431,15 +432,15 @@ export function GoalsView(props: FeatureProps) {
   const [edit, setEdit] = useState<Row | null>(null), [adjust, setAdjust] = useState<Row | null>(null);
   const goals = rows(ledger.goals).filter(g => g.active !== false);
   return <div className="stack"><Stats items={[["Saved towards goals", sum(goals.map(g => minor(g.saved)))], ["Target total", sum(goals.map(g => minor(g.target)))], ["Recorded savings this cycle", cashMetrics(ledger, month, asOf).savings]]} />
-    <Panel title="Savings goals" action={<button className="primary" onClick={() => setEdit({})}>+ Add goal</button>}>
+    <Panel title="Savings goals" action={<button className="primary" aria-label="+ Add goal" onClick={() => setEdit({})}><Icon name="plus" /><span>Add goal</span></button>}>
       <div className="plan-grid">{goals.map(goal => {
         const left = Math.max(0, minor(goal.target) - minor(goal.saved)), deadline = field(goal, "deadline");
         const months = deadline ? Math.max(1, (Number(deadline.slice(0, 4)) - Number(asOf.slice(0, 4))) * 12 + Number(deadline.slice(5)) - Number(asOf.slice(5, 7)) + 1) : 0;
         return <article className="plan-card" key={field(goal, "id")}><h3>{field(goal, "name")}</h3><strong>{money(minor(goal.saved))}</strong><small>of {money(minor(goal.target))}</small>
           <progress aria-label={field(goal, "name")} max="100" value={Math.min(100, Number(goal.saved) / Number(goal.target) * 100)} />
           <p className="muted">{deadline ? "By " + monthLabel(deadline) + " · " + money(Math.ceil(left / months)) + " per month" : money(left) + " to go"}</p>
-          <div className="button-row"><button onClick={() => setAdjust(goal)}>Add / withdraw</button><button onClick={() => setEdit(goal)}>Edit</button>
-            <button disabled={busy} onClick={() => save(s => ({...s, goals: rows(s.goals).map(g => g.id === goal.id ? {...g, active: false} : g)}))}>Archive</button></div></article>;
+          <div className="button-row"><button onClick={() => setAdjust(goal)}><Icon name="plus" /><span>Add / withdraw</span></button><button onClick={() => setEdit(goal)}><Icon name="edit" /><span>Edit</span></button>
+            <button disabled={busy} onClick={() => save(s => ({...s, goals: rows(s.goals).map(g => g.id === goal.id ? {...g, active: false} : g)}))}><Icon name="trash" /><span>Archive</span></button></div></article>;
       })}</div>{!goals.length && <p className="empty-copy">Create a goal for a house, travel, an emergency fund or another event.</p>}
       <p className="muted">Goal allocations earmark money already in your accounts. They do not create a second expense or move funds.</p>
     </Panel>

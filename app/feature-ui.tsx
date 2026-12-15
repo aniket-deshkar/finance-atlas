@@ -6,6 +6,7 @@ import {
   linkExistingBill, obligations, paymentModes, recordBill, recordEmi, recordPendingCard, saveTransaction,
   type Obligation, type Save
 } from "../lib/finance";
+import { Icon } from "./icons";
 
 export const dateText = (date: string) => new Intl.DateTimeFormat("en-IN", {day: "numeric", month: "short", year: "numeric", timeZone: "UTC"})
   .format(new Date(date + "T12:00:00Z"));
@@ -64,7 +65,7 @@ export function Editor({title, close, busy, error, onSave, children, submit = "S
     };
   }, [initialFocus]);
   return <dialog ref={dialog} className={"feature-dialog " + className} aria-labelledby={titleId} onCancel={event => {event.preventDefault();if (!busy) close();}}>
-    <div className="dialog-heading"><h2 id={titleId}>{title}</h2><button type="button" disabled={busy} aria-label="Close editor" onClick={close}>×</button></div>
+    <div className="dialog-heading"><h2 id={titleId}>{title}</h2><button type="button" disabled={busy} aria-label="Close editor" onClick={close}><Icon name="close" /></button></div>
     {onSave ? <form onSubmit={async event => {
       event.preventDefault();
       setLocalError("");

@@ -29,6 +29,6 @@ export function PageBrief({ledger,view,month,asOf,target,allowAssistant = true}:
       <p className="atlas-brief-figures">{fact ? formatFact(fact,false) : allowAssistant ? "No supported numeric context is available for this page. Attach a document or another page in Assistant when needed." : "No supported numeric context is available for this page."}</p>
       <p>{prompt}</p>
     </details>
-    {allowAssistant && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("atlas-ask-page",{detail:{view,prompt,id:target}}))}>Ask Assistant <Icon name="right" /></button>}
+    {allowAssistant && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("atlas-ask-page",{detail:{view,prompt,id:target}}))}><Icon name="bot" /><span>Ask Assistant</span><Icon name="right" /></button>}
   </aside>;
 }

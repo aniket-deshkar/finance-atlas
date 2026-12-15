@@ -180,11 +180,11 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
       <strong>{item.title}</strong>
       <p>{item.source === "personal" ? (item.dueDate! <= asOf ? "Due · " : "Scheduled · ") + dateText(item.dueDate!) : item.detail}</p>
       {expanded && <div className="atlas-brief-item-actions">
-        {item.source === "personal" ? <button type="button" disabled={busy} onClick={() => void save(s => completeReminder(s, item.id))}>Mark complete</button> :
-          <><button type="button" onClick={() => {closeBrief();navigate(item.view, item.target);}}>Review <Icon name="right" /></button>
-          <button type="button" disabled={busy} onClick={() => void save(s => updateReview(s, item, "dismissed"))}>Dismiss</button></>}
+        {item.source === "personal" ? <button type="button" disabled={busy} onClick={() => void save(s => completeReminder(s, item.id))}><Icon name="check" /><span>Mark complete</span></button> :
+          <><button type="button" onClick={() => {closeBrief();navigate(item.view, item.target);}}><span>Review</span><Icon name="right" /></button>
+          <button type="button" disabled={busy} onClick={() => void save(s => updateReview(s, item, "dismissed"))}><Icon name="close" /><span>Dismiss</span></button></>}
         {item.source !== "personal" || item.dueDate! <= asOf ? <button type="button" disabled={busy}
-          onClick={() => void save(s => updateReview(s, item, "snoozed", dayShift(asOf, 1)))}>Snooze until tomorrow</button> : null}
+          onClick={() => void save(s => updateReview(s, item, "snoozed", dayShift(asOf, 1)))}><Icon name="clock" /><span>Snooze until tomorrow</span></button> : null}
       </div>}</div>
     </li>)}</ul>
     : <p className="atlas-brief-empty">{filter === "All" ? "You’re all caught up." : "Nothing to review here yet."}</p>;
@@ -256,7 +256,7 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
           value={filter}
           reduced={reduced}
           onChange={setFilter}
-          items={[{id: "All", label: "All"}, {id: "Reminders", label: "Reminders"}, {id: "Suggestions", label: "Suggestions"}]}
+          items={[{id: "All", label: "All", icon: "layers"}, {id: "Reminders", label: "Reminders", icon: "bell"}, {id: "Suggestions", label: "Suggestions", icon: "sparkle"}]}
         />
         <button type="button" onClick={() => setAdding(!adding)}><Icon name="plus" /> Reminder</button>
       </div>

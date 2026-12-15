@@ -7,7 +7,7 @@ import {
   type Account, type EntryKind, type Ledger
 } from "../lib/ledger";
 import { decryptVault, deriveKey, forgetSession, rememberSession, resumeSession, installVault, preference, readVault, saveSnapshot, saveVault, type Envelope } from "../lib/vault";
-import { cloudConfigured, connectCloud, disconnectCloud } from "../lib/cloud";
+import { cloudConfigured, connectCloud, disconnectCloud, resumeWebCloudSignIn } from "../lib/cloud";
 import { fetchSnapshot, readHead, type CloudHead } from "../lib/cloud-sync";
 import { AttentionPanel } from "./attention";
 import {personalReminders, snoozedAttention} from "../lib/attention";
@@ -402,6 +402,19 @@ export default function Page() {
       return () => {live = false;};
     }
     readVault().then(async value => {
+      try {
+        if (await resumeWebCloudSignIn()) {
+          if (value) {
+            if (live) navigate("Data & settings", "AI & providers");
+          } else {
+            const head = await readHead(AbortSignal.timeout(20_000));
+            if (live) {setWelcomeHead(head);setWelcomeConnected(true);}
+          }
+        }
+      } catch (problem) {
+        await disconnectCloud().catch(() => {});
+        if (live) setError(describe(problem));
+      }
       if (!live) return;
       setExisting(value);
       if (value) {
@@ -694,26 +707,26 @@ export default function Page() {
           <Icon name="search" /><span>{view === "Transactions" && search ? search : "Search workspace"}</span><kbd>{typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
         </button></div>
         <div className="topbar-actions">{showPeriod && <PeriodPicker key={view} label={monthLabel(month)}>
-        <span className="eyebrow">REPORTING PERIOD</span><div className="period-control"><button aria-label="Previous period" onClick={() => setMonth(monthShift(month, -1))}>‹</button>
-          <strong>{monthLabel(month)}</strong><button aria-label="Next period" onClick={() => setMonth(monthShift(month, 1))}>›</button>
-          </div><button className="quiet" onClick={() => setMonth(currentMonth(ledger, asOf))}>Current period</button></PeriodPicker>}
+        <div className="period-control"><button type="button" aria-label="Previous period" onClick={() => setMonth(monthShift(month, -1))}><Icon name="left" /></button>
+          <strong>{monthLabel(month)}</strong><button type="button" aria-label="Next period" onClick={() => setMonth(monthShift(month, 1))}><Icon name="right" /></button>
+          </div><button type="button" className="quiet" onClick={() => setMonth(currentMonth(ledger, asOf))}><Icon name="refresh" /><span>Current period</span></button></PeriodPicker>}
         {!privacy && <button className="icon-button atlas-bell" aria-label="Reminders and suggestions" aria-haspopup="dialog" onClick={openBrief}><Icon name="bell" /></button>}
         <button className="icon-button" aria-label={darkTheme ? "Switch to light theme" : "Switch to dark theme"} title={darkTheme ? "Switch to light theme" : "Switch to dark theme"}
           disabled={busy} onClick={() => {void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), theme: darkTheme ? "light" : "dark"}}}));}}><Icon name={darkTheme ? "sun" : "moon"} /></button>
         <button className="icon-button" aria-label={row(ledger.settings.appearance).private ? "Show amounts" : "Hide amounts"} aria-pressed={row(ledger.settings.appearance).private === true}
-          disabled={busy} onClick={() => {setSearch("");void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), private: !row(s.settings.appearance).private}}}));}}><Icon name="eye" /></button>
+          disabled={busy} onClick={() => {setSearch("");void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), private: !row(s.settings.appearance).private}}}));}}><Icon name={privacy ? "eyeOff" : "eye"} /></button>
         <button className="icon-button" aria-label="Settings" title="Settings" aria-current={view === "Data & settings" ? "page" : undefined} onClick={() => navigate("Data & settings")}><Icon name="settings" /></button>
         </div>
       </header>
       <div className={view === "Assistant" ? "sr-only" : "page-title atlas-content-enter"} key={view}><div><h1 id="workspace-heading" tabIndex={-1}>{view === "Overview" ? "Dashboard" : view === "Data & settings" ? "Settings" : view}</h1>
         {showPeriod && <p className="muted">{period.basis} · {formatDate(period.start)} to {formatDate(period.end)}</p>}</div>
         {!privacy && !["Data & settings", "Assistant"].includes(view) && <div className="atlas-page-actions">
-          {view === "Overview" && <button type="button" className="atlas-hero-import" onClick={openImport}><Icon name="file" /> Import statement</button>}
-          {view !== "Accounts" && <button className="primary atlas-quick-add" disabled={busy} onClick={quickEntry}>
-            {ledger.accounts.length ? "+ New transaction" : "Set up an account"}</button>}
-          {view === "Accounts" && <button className="primary atlas-quick-add" disabled={busy} onClick={() => {setError("");setAccountOpen(true);}}>+ Add account</button>}
+          {view === "Overview" && <button type="button" className="atlas-hero-import" onClick={openImport}><Icon name="file" /><span>Import statement</span></button>}
+          {view !== "Accounts" && <button className="primary atlas-quick-add" disabled={busy} aria-label={ledger.accounts.length ? "+ New transaction" : "Set up an account"} onClick={quickEntry}>
+            <Icon name="plus" /><span>{ledger.accounts.length ? "New transaction" : "Set up an account"}</span></button>}
+          {view === "Accounts" && <button className="primary atlas-quick-add" disabled={busy} aria-label="+ Add account" onClick={() => {setError("");setAccountOpen(true);}}><Icon name="plus" /><span>Add account</span></button>}
         </div>}</div>
-      {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><strong>Fictional demo workspace</strong><span>Explore the real screens and add sample transactions. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents.</span><button type="button" disabled={busy} onClick={() => void save(() => demoLedger(),true)}>Reset sample ledger</button></aside>}
+      {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><span className="atlas-demo-badge"><Icon name="sparkle" /><strong>Fictional demo workspace</strong></span><span>Explore the real screens and add sample transactions. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents.</span><button type="button" disabled={busy} onClick={() => void save(() => demoLedger(),true)}><Icon name="refresh" /><span>Reset sample ledger</span></button></aside>}
       {!privacy && <SectionNav ledger={ledger} view={view} navigate={navigate} />}
       {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} allowAssistant={!demoMode} />}
       {error && !entryOpen && !accountOpen && !briefOpen && <p className="error" role="alert">{privacy ? "The action could not be completed. Show amounts to see details." : error}</p>}

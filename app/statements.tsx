@@ -6,6 +6,7 @@ import { SlidingTabs, StatusBadge } from "./components-21st";
 import { addStatement, field, hasReversal, latestStatement, minor, money, reportPeriod, row, rows, statementAmounts, type Row } from "../lib/ledger";
 import { activeLinks, addMonths, confirmStatementEmi, loans, postedRows, recordPendingCard, removeUnsettledStatement, reverseEntry, schedule, sum, updateStatement, type Obligation } from "../lib/finance";
 import { accountName, amount, dateText, Editor, Input, Panel, PaymentEditor, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
+import { Icon } from "./icons";
 
 export function StatementsView(props: FeatureProps & {focusedCard?: string; onImport: (account: string) => void}) {
   const {ledger, month, asOf, save, busy} = props;
@@ -26,7 +27,7 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
     <Stats items={[["Billed this period", sum(statements.filter(st => field(st, "statementDate") >= period.start && field(st, "statementDate") <= period.end).map(st => minor(st.billAmount)))],
       ["Recorded repayments", sum(postedRows(ledger, period.start, period.end, asOf).filter(t => t.type === "cardPayment" && (!card || t.toId === card)).map(t => t.signed))],
       ["Current statement dues", sum(latest.map(st => statementAmounts(ledger, st, asOf).due))], ["Pending settlements", sum(pending.map(p => minor(p.amount)))]]} />
-    <Panel title="Card statements" action={<button type="button" onClick={() => props.onImport(card || ledger.accounts.find(a => a.type === "credit")?.id || "")}>Import card transactions</button>}>
+    <Panel title="Card statements" action={<button type="button" onClick={() => props.onImport(card || ledger.accounts.find(a => a.type === "credit")?.id || "")}><Icon name="file" /><span>Import card transactions</span></button>}>
       <div className="atlas-explore-toolbar">
         <SlidingTabs
           variant="neutral"
@@ -34,7 +35,7 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
           value={layout}
           reduced={reduced}
           onChange={setLayout}
-          items={[{id: "list", label: "List"}, {id: "cards", label: "Cards"}]}
+          items={[{id: "list", label: "List", icon: "layers"}, {id: "cards", label: "Cards", icon: "card"}]}
         />
         <div className="filter-row">
           <label>Credit card<select value={card} onChange={e => setCard(e.target.value)}><option value="">All credit cards</option>{ledger.accounts.filter(a => a.type === "credit").map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
@@ -45,13 +46,13 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
         const totals = statementAmounts(ledger, st, asOf), current = latest.includes(st);
         return <tr key={field(st, "id")}><td><strong>{accountName(ledger, st.cardId)}</strong><small>{st.statementDate as string}</small></td><td>{st.dueDate as string}</td>
           <td>{money(totals.billed)}</td><td>{money(totals.paid)}</td><td>{current ? money(totals.due) : "Carried into newer snapshot"}</td>
-          <td><div className="button-row">{current && totals.due > 0 && <button onClick={() => choosePayment(st)}>Record payment</button>}<button onClick={() => setEditing(st)}>Edit</button><button onClick={() => setBreakdown(st)}>EMI breakdown</button></div></td></tr>;
+          <td><div className="button-row">{current && totals.due > 0 && <button onClick={() => choosePayment(st)}><Icon name="check" /><span>Record payment</span></button>}<button onClick={() => setEditing(st)}><Icon name="edit" /><span>Edit</span></button><button onClick={() => setBreakdown(st)}><Icon name="sliders" /><span>EMI breakdown</span></button></div></td></tr>;
       })}</Table> : <div className="plan-grid">{selected.map(st => {
         const total = statementAmounts(ledger, st, asOf), current = latest.includes(st);
         return <article className="plan-card" key={field(st, "id")}><h3>{accountName(ledger, st.cardId)}</h3><p className="muted">Issued {dateText(field(st, "statementDate"))} · due {dateText(field(st, "dueDate"))}</p>
           <dl className="compact-details"><dt>Total billed</dt><dd>{money(total.billed)}</dd><dt>Settled</dt><dd>{money(total.paid)}</dd><dt>Current due</dt><dd>{current ? money(total.due) : "Superseded snapshot"}</dd></dl>
-          <div className="button-row">{current && total.due > 0 && <button className="primary" onClick={() => choosePayment(st)}>Record payment</button>}
-            <button onClick={() => setEditing(st)}>Edit statement</button><button onClick={() => setBreakdown(st)}>EMI breakdown</button></div></article>;
+          <div className="button-row">{current && total.due > 0 && <button className="primary" onClick={() => choosePayment(st)}><Icon name="check" /><span>Record payment</span></button>}
+            <button onClick={() => setEditing(st)}><Icon name="edit" /><span>Edit statement</span></button><button onClick={() => setBreakdown(st)}><Icon name="sliders" /><span>EMI breakdown</span></button></div></article>;
       })}</div>}
     </Panel>
     <Panel title="Payment history" subtitle="Original settled values remain intact after reversals">
