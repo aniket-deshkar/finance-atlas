@@ -215,8 +215,8 @@ body:has(.atlas-welcome) {
   body:has(.atlas-welcome) .atlas-caps-warn { color: #fbbf24; }
   body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit { background: #a6e2c9; border-color: #a6e2c9; color: #102b33; }
   body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit:hover { background: color-mix(in srgb, #a6e2c9 88%, #ffffff); color: #102b33; }
-  body:has(.atlas-welcome) .atlas-welcome-cloud button { color: #edf5f0; background: #1d2e2b; border-color: #5b7268; }
-  body:has(.atlas-welcome) .atlas-welcome-cloud button:hover { background: #263b35; }
+  body:has(.atlas-welcome) .atlas-welcome-cloud > button { color: #edf5f0; background: #1d2e2b; border-color: #5b7268; }
+  body:has(.atlas-welcome) .atlas-welcome-cloud > button:hover { background: #263b35; }
 }
 
 .atlas-login-lights { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
@@ -304,14 +304,14 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
   .atlas-welcome-card { padding-block: .65rem; }
   .atlas-welcome-card-top { margin-bottom: .45rem; }
   .atlas-welcome-card form { margin-top: .45rem; gap: .35rem; }
-  .atlas-welcome-card .atlas-welcome-cloud { margin-top: .4rem; padding-top: .4rem; }
+  .atlas-welcome-card .atlas-welcome-cloud { margin-top: .45rem; padding-bottom: .45rem; }
 }
 @media (min-width: 721px) and (max-height: 600px) {
   .atlas-welcome[data-state="create"] .atlas-welcome-card form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .atlas-welcome[data-state="create"] .atlas-welcome-card form > :is(button, .atlas-welcome-error) { grid-column: 1 / -1; }
 }
 @media (max-height: 450px) {
-  #atlas-welcome-note, .atlas-welcome-cloud small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  #atlas-welcome-note, .atlas-welcome-cloud small, #atlas-passphrase-hint, .atlas-generate-pill { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (max-height: 380px) {
   .atlas-welcome { padding-block: .25rem; }
@@ -319,6 +319,7 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
   .atlas-welcome-card-top { margin-bottom: .35rem; }
   .atlas-welcome-card .atlas-welcome-brand { font-size: 1rem; }
   .atlas-welcome-card .atlas-welcome-brand > span { width: 1.8rem; height: 1.8rem; }
+  .atlas-welcome-cloud > button { min-height: 36px; }
   .atlas-welcome-card form { gap: .35rem; margin-top: .4rem; }
   .atlas-welcome-field :is(input, .atlas-welcome-password), .atlas-welcome-card button.atlas-welcome-submit { min-height: 40px; }
   .atlas-welcome-field .atlas-welcome-password input { min-height: 36px; }
@@ -1474,3 +1475,24 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 .workspace[data-motion="reduced"] .atlas-atmosphere-orbit {
   animation: none !important; transform: none !important;
 }
+
+/* Security Hub & Recovery Kit layout */
+.atlas-security-grid { display: grid; gap: .75rem; margin-top: .4rem; }
+.atlas-security-item {
+  display: flex; align-items: center; justify-content: space-between; gap: .85rem 1.25rem; flex-wrap: wrap;
+  padding: .85rem 0; border-top: 1px solid var(--line);
+}
+.atlas-security-item strong { display: inline-flex; align-items: center; gap: .45rem; font-size: .9rem; color: var(--ink); }
+.atlas-security-item strong .icon { width: 1rem; height: 1rem; color: var(--green); }
+.atlas-security-item p { margin: .22rem 0 0; max-width: 52ch; line-height: 1.45; }
+.atlas-recovery-box {
+  display: grid; gap: .6rem; padding: .95rem 1rem; border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--green) 8%, transparent);
+}
+.atlas-recovery-code {
+  display: block; padding: .6rem .8rem; border-radius: 8px;
+  background: var(--white); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .92rem; letter-spacing: .04em; overflow-wrap: anywhere; user-select: all;
+}
+.atlas-rekey-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; align-items: end; }
+@media (max-width: 520px) { .atlas-rekey-field { grid-template-columns: minmax(0, 1fr); } }

@@ -2,13 +2,26 @@ import type {Auth} from "firebase/auth";
 import {desktopInvoke, isDesktop} from "./desktop";
 import {base64} from "./files";
 
+export type CloudIdentity = {
+  uid: string;
+  email: string | null;
+  name: string | null;
+};
+
 const apiKey = process.env.NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY;
-const authDomain = process.env.NEXT_PUBLIC_ATLAS_FIREBASE_AUTH_DOMAIN;
 const projectId = process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT;
 const origin = process.env.NEXT_PUBLIC_ATLAS_ORIGIN;
-export const cloudConfigured = process.env.NEXT_PUBLIC_ATLAS_DEMO !== "true" && Boolean(apiKey && authDomain && projectId && origin && /^https:\/\/[a-z0-9-]+\.web\.app$/.test(origin));
+const authDomain = origin && /^https:\/\/[a-z0-9-]+\.web\.app$/.test(origin) ? new URL(origin).hostname : undefined;
+export const cloudConfigured = process.env.NEXT_PUBLIC_ATLAS_DEMO !== "true" && Boolean(apiKey && projectId && authDomain);
 let auth: Auth | undefined;
 let sdk: Promise<{client: Auth; firebase: typeof import("firebase/auth")}> | undefined;
+const redirectKey = "atlas-google-sign-in";
+let redirectResult: Promise<boolean> | undefined;
+
+export function getCloudUser(): CloudIdentity | null {
+  const user = auth?.currentUser;
+  return user ? {uid: user.uid, email: user.email, name: user.displayName} : null;
+}
 
 async function getCloudAuth() {
   if (!cloudConfigured) throw Error("Cloud access has not been configured for this build.");
@@ -30,25 +43,83 @@ function toUrlBase64(bytes: Uint8Array) {
   return base64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+function requireWebCloudOrigin() {
+  if (window.location.origin !== origin) throw Error("Open the configured Finance Atlas cloud site in your browser to sign in.");
+}
+
+export async function startWebCloudSignIn(signal: AbortSignal): Promise<void> {
+  requireWebCloudOrigin();
+  const {client, firebase} = await getCloudAuth();
+  signal.throwIfAborted();
+  const provider = new firebase.GoogleAuthProvider();
+  provider.setCustomParameters({prompt: "select_account"});
+  try {
+    await firebase.signInWithPopup(client, provider);
+    signal.throwIfAborted();
+    try {
+      await checkedJson(await cloudFetch("/v1/sync/head", {signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)])}));
+      return;
+    } catch (error) {
+      await firebase.signOut(client).catch(() => {});
+      throw error;
+    }
+  } catch (error) {
+    const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      throw Error("Google sign-in was cancelled.");
+    }
+    if (code !== "auth/popup-blocked" && code !== "auth/operation-not-supported-in-this-environment") {
+      throw error;
+    }
+    sessionStorage.setItem(redirectKey, location.pathname);
+    const returnFromHistory = (event: PageTransitionEvent) => {if (event.persisted) location.reload();};
+    window.addEventListener("pageshow", returnFromHistory);
+    try {
+      await firebase.signInWithRedirect(client, provider);
+    } catch (redirectError) {
+      sessionStorage.removeItem(redirectKey);
+      window.removeEventListener("pageshow", returnFromHistory);
+      throw redirectError;
+    }
+  }
+}
+
+export function resumeWebCloudSignIn(): Promise<boolean> {
+  if (!cloudConfigured || isDesktop() || window.location.origin !== origin) return Promise.resolve(false);
+  if (redirectResult) return redirectResult;
+  if (sessionStorage.getItem(redirectKey) !== location.pathname) return Promise.resolve(false);
+  sessionStorage.removeItem(redirectKey);
+  redirectResult = (async () => {
+    requireWebCloudOrigin();
+    const {client, firebase} = await getCloudAuth();
+    try {
+      const result = await firebase.getRedirectResult(client);
+      if (!result) throw Error("Google sign-in did not finish. Try again in Chrome or Safari.");
+      await checkedJson(await cloudFetch("/v1/sync/head", {signal: AbortSignal.timeout(20_000)}));
+      return true;
+    } catch (error) {
+      await firebase.signOut(client).catch(() => {});
+      throw error;
+    }
+  })();
+  return redirectResult;
+}
+
 export async function connectCloud(signal: AbortSignal) {
-  if (!isDesktop() && window.location.origin !== origin) throw Error("Open the configured Finance Atlas cloud site to sign in.");
+  if (!isDesktop()) return startWebCloudSignIn(signal);
   const {client, firebase} = await getCloudAuth();
   try {
     signal.throwIfAborted();
-    if (!isDesktop()) {
-      await firebase.signInWithPopup(client, new firebase.GoogleAuthProvider());
-    } else {
-      const verifier = toUrlBase64(crypto.getRandomValues(new Uint8Array(32)));
-      const state = toUrlBase64(crypto.getRandomValues(new Uint8Array(32)));
-      const challenge = toUrlBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-      signal.throwIfAborted();
-      const code = await desktopInvoke<string>("desktop_pair", {challenge, state});
-      signal.throwIfAborted();
-      const response = await cloudFetch("/v1/auth/desktop/exchange", json({code, verifier}, signal), false);
-      const {token} = await checkedJson<{token: string}>(response);
-      signal.throwIfAborted();
-      await firebase.signInWithCustomToken(client, token);
-    }
+    const verifier = toUrlBase64(crypto.getRandomValues(new Uint8Array(32)));
+    const state = toUrlBase64(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = toUrlBase64(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+    signal.throwIfAborted();
+    const code = await desktopInvoke<string>("desktop_pair", {challenge, state});
+    signal.throwIfAborted();
+    const response = await cloudFetch("/v1/auth/desktop/exchange", json({code, verifier}, signal), false);
+    const {token} = await checkedJson<{token: string}>(response);
+    signal.throwIfAborted();
+    await firebase.signInWithCustomToken(client, token);
     signal.throwIfAborted();
     await checkedJson(await cloudFetch("/v1/sync/head", {signal}));
   } catch (error) {
@@ -66,13 +137,15 @@ export async function disconnectCloud() {
 
 export const cloudConnected = () => Boolean(auth?.currentUser);
 
-export function watchCloudConnection(listener: (connected: boolean) => void) {
+export function watchCloudConnection(listener: (connected: boolean, user: CloudIdentity | null) => void) {
   if (!cloudConfigured) return () => {};
   let closed = false;
   let stop: (() => void) | undefined;
   void getCloudAuth().then(({client, firebase}) => {
-    if (!closed) stop = firebase.onAuthStateChanged(client, user => {if (!closed) listener(Boolean(user));});
-  }).catch(() => {if (!closed) listener(false);});
+    if (!closed) stop = firebase.onAuthStateChanged(client, user => {
+      if (!closed) listener(Boolean(user), user ? {uid: user.uid, email: user.email, name: user.displayName} : null);
+    });
+  }).catch(() => {if (!closed) listener(false, null);});
   return () => {closed = true;stop?.();};
 }
 

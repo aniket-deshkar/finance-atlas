@@ -2,6 +2,7 @@
 
 import {motion, useReducedMotion} from "motion/react";
 import {useEffect, useState, type FormEvent, type KeyboardEvent} from "react";
+import {generateStrongPassphrase} from "../lib/vault";
 import {Icon} from "./icons";
 
 export function GoogleMark() {
@@ -18,11 +19,18 @@ type WelcomeProps = {
   existing: boolean;
   remoteVault: boolean;
   connected: boolean;
+  cloudEmail?: string | null;
   cloudAvailable: boolean;
   desktop: boolean;
   busy: boolean;
   error: string;
+  hasPasskey?: boolean;
+  hasRecovery?: boolean;
+  lockoutUntil?: number;
   connect: () => void;
+  disconnect?: () => void;
+  unlockPasskey?: () => void;
+  unlockRecovery?: (code: string) => Promise<void>;
   submit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
@@ -38,19 +46,52 @@ function strengthInfo(value: string) {
 }
 
 export function Welcome(props: WelcomeProps) {
-  const {checking, existing, remoteVault, connected, cloudAvailable, desktop, busy, error, connect, submit} = props;
+  const {
+    checking, existing, remoteVault, connected, cloudEmail, cloudAvailable,
+    desktop, busy, error, hasPasskey, hasRecovery, lockoutUntil = 0,
+    connect, disconnect, unlockPasskey, unlockRecovery, submit
+  } = props;
   const [revealed, setRevealed] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [draft, setDraft] = useState("");
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [copiedGenerated, setCopiedGenerated] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const reduced = Boolean(useReducedMotion());
-  useEffect(() => { setRevealed(false); setDraft(""); }, [existing, remoteVault, checking]);
+  useEffect(() => {
+    setRevealed(false); setDraft(""); setRecoveryMode(false); setRecoveryCode(""); setCopiedGenerated(false);
+  }, [existing, remoteVault, checking]);
+  useEffect(() => {
+    if (!lockoutUntil || lockoutUntil <= Date.now()) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [lockoutUntil]);
+  const cooldownSeconds = lockoutUntil > now ? Math.ceil((lockoutUntil - now) / 1000) : 0;
   const unlocking = existing || remoteVault;
   const title = checking ? "Open Finance Atlas" : remoteVault ? "Unlock your cloud workspace" : existing ? "Unlock your workspace" : "Create a workspace";
   const description = checking ? "Checking for an encrypted vault on this device." : unlocking
-    ? "Enter the passphrase you chose for this vault."
-    : "Choose a passphrase to encrypt your workspace on this device.";
+    ? "Sign in with Google or unseal your device vault locally."
+    : "Sign in with Google for cloud backup & AI, and seal your local vault.";
   const strength = !unlocking ? strengthInfo(draft) : {level: 0, label: ""};
   const checkCaps = (event: KeyboardEvent<HTMLInputElement>) => setCapsLock(event.getModifierState("CapsLock"));
+
+  function applyGenerated() {
+    const generated = generateStrongPassphrase();
+    setDraft(generated);
+    setRevealed(true);
+    const passInput = document.getElementById("vault-passphrase") as HTMLInputElement | null;
+    const confirmInput = document.getElementById("vault-confirm") as HTMLInputElement | null;
+    if (passInput) passInput.value = generated;
+    if (confirmInput) confirmInput.value = generated;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(generated).then(() => {
+        setCopiedGenerated(true);
+        window.setTimeout(() => setCopiedGenerated(false), 2200);
+      }).catch(() => {});
+    }
+  }
 
   return <main className="atlas-welcome" data-state={checking ? "checking" : unlocking ? "unlock" : "create"}>
     <div className="atlas-login-lights" aria-hidden="true">
@@ -96,39 +137,87 @@ export function Welcome(props: WelcomeProps) {
         <h1 id="atlas-welcome-title">{title}</h1>
         <p id="atlas-welcome-note">{description}</p>
         {checking ? <p role={error ? "alert" : "status"} className={error ? "error" : "muted"}>{error || "Checking local storage…"}</p> : <>
-          {connected && !existing && <p className="atlas-welcome-connected" role="status"><GoogleMark /> Google connected. Enter your vault passphrase to continue.</p>}
-          <form onSubmit={event => {setRevealed(false); setDraft(""); setCapsLock(false); submit(event);}} aria-describedby="atlas-welcome-note">
-            <input type="text" name="username" autoComplete="username" defaultValue="finance-atlas-vault" className="sr-only" tabIndex={-1} aria-hidden="true" readOnly />
-            <div className="atlas-welcome-field">
-              <label htmlFor="vault-passphrase">Vault passphrase</label>
-              <div className="atlas-welcome-password">
-                <input id="vault-passphrase" name="passphrase" type={revealed ? "text" : "password"} required minLength={unlocking ? 1 : 12}
-                  maxLength={128} autoComplete={unlocking ? "current-password" : "new-password"} aria-invalid={Boolean(error)}
-                  aria-describedby={!unlocking ? "atlas-passphrase-hint" : undefined} spellCheck={false} disabled={busy}
-                  onChange={event => {if (!unlocking) setDraft(event.target.value);}}
-                  onKeyUp={checkCaps} onKeyDown={checkCaps} />
-                <button type="button" aria-label={revealed ? "Hide passphrase" : "Show passphrase"} aria-pressed={revealed}
-                  onClick={() => setRevealed(value => !value)}><Icon name={revealed ? "eyeOff" : "eye"} /></button>
-              </div>
-              {capsLock && <small className="atlas-caps-warn" role="status">Caps Lock is on</small>}
-              {!unlocking && (
-                <div className="atlas-passphrase-meter">
-                  {strength.level > 0 && <div className="atlas-strength-bars" data-level={strength.level} aria-hidden="true"><span /><span /><span /></div>}
-                  <small id="atlas-passphrase-hint">{strength.label || "12 characters minimum"}</small>
+          {cloudAvailable && <div className="atlas-welcome-cloud" data-connected={connected}>
+            {connected ? <div className="atlas-welcome-google-status">
+              <div className="atlas-welcome-connected" role="status">
+                <GoogleMark />
+                <div>
+                  <strong>Google connected</strong>
+                  {cloudEmail && <small>{cloudEmail}</small>}
                 </div>
-              )}
-            </div>
-            {!unlocking && <div className="atlas-welcome-field"><label htmlFor="vault-confirm">Confirm passphrase</label>
-              <input id="vault-confirm" name="confirm" type={revealed ? "text" : "password"} required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} /></div>}
-            {error && <p className="error atlas-welcome-error" role="alert">{error}</p>}
-            <button type="submit" className="primary atlas-welcome-submit" disabled={busy}>
-              <span className="atlas-submit-label"><Icon name={unlocking ? "unlock" : "shield"} /><span>{busy ? "Working…" : unlocking ? "Unlock workspace" : "Create workspace"}</span></span><Icon name="right" />
-            </button>
-          </form>
-          {cloudAvailable && !existing && !connected && <div className="atlas-welcome-cloud">
-            <button type="button" disabled={busy} onClick={connect}><GoogleMark /> Continue with Google</button>
-            <small>Google connects cloud sync and AI separately. Your passphrase never leaves your device.</small>
+              </div>
+              {disconnect && <button type="button" className="atlas-welcome-signout" disabled={busy} onClick={disconnect}>
+                <Icon name="logout" /><span>Sign out</span>
+              </button>}
+            </div> : <>
+              <button type="button" disabled={busy} onClick={connect}><GoogleMark /> Continue with Google</button>
+              <small>Native Google sign-in for encrypted cloud sync &amp; AI. Your vault passphrase never leaves this device.</small>
+            </>}
           </div>}
+          {unlocking && hasPasskey && unlockPasskey && !recoveryMode && (
+            <button type="button" className="atlas-passkey-btn" disabled={busy || cooldownSeconds > 0} onClick={unlockPasskey}>
+              <Icon name="fingerprint" /><span>Unlock with Passkey / Biometrics</span><Icon name="right" />
+            </button>
+          )}
+          {recoveryMode && unlockRecovery ? (
+            <form onSubmit={event => {
+              event.preventDefault();
+              void unlockRecovery(recoveryCode);
+            }} aria-describedby="atlas-welcome-note">
+              <div className="atlas-welcome-field">
+                <label htmlFor="vault-recovery">Recovery key</label>
+                <input id="vault-recovery" name="recoveryKey" type="text" required minLength={20} maxLength={64}
+                  autoComplete="off" spellCheck={false} disabled={busy} placeholder="ATLAS-XXXX-XXXX-..."
+                  value={recoveryCode} onChange={event => setRecoveryCode(event.target.value)} />
+                <small>One-time recovery key saved from Security settings.</small>
+              </div>
+              {error && <p className="error atlas-welcome-error" role="alert">{error}</p>}
+              <button type="submit" className="primary atlas-welcome-submit" disabled={busy || cooldownSeconds > 0}>
+                <span className="atlas-submit-label"><Icon name="key" /><span>{busy ? "Working…" : "Unlock with recovery key"}</span></span><Icon name="right" />
+              </button>
+              <button type="button" className="quiet atlas-welcome-mode-switch" disabled={busy} onClick={() => setRecoveryMode(false)}>
+                Use vault passphrase instead
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={event => {setRevealed(false); setDraft(""); setCapsLock(false); submit(event);}} aria-describedby="atlas-welcome-note">
+              <input type="text" name="username" autoComplete="username" defaultValue="finance-atlas-vault" className="sr-only" tabIndex={-1} aria-hidden="true" readOnly />
+              <div className="atlas-welcome-field">
+                <div className="atlas-field-label-row">
+                  <label htmlFor="vault-passphrase">Vault passphrase</label>
+                  {!unlocking && <button type="button" className="atlas-generate-pill" disabled={busy} onClick={applyGenerated}>
+                    <Icon name={copiedGenerated ? "check" : "key"} /><span>{copiedGenerated ? "Copied strong key" : "Generate"}</span>
+                  </button>}
+                </div>
+                <div className="atlas-welcome-password">
+                  <input id="vault-passphrase" name="passphrase" type={revealed ? "text" : "password"} required minLength={unlocking ? 1 : 12}
+                    maxLength={128} autoComplete={unlocking ? "current-password" : "new-password"} aria-invalid={Boolean(error)}
+                    aria-describedby={!unlocking ? "atlas-passphrase-hint" : undefined} spellCheck={false} disabled={busy || cooldownSeconds > 0}
+                    onChange={event => {if (!unlocking) setDraft(event.target.value);}}
+                    onKeyUp={checkCaps} onKeyDown={checkCaps} />
+                  <button type="button" aria-label={revealed ? "Hide passphrase" : "Show passphrase"} aria-pressed={revealed}
+                    onClick={() => setRevealed(value => !value)}><Icon name={revealed ? "eyeOff" : "eye"} /></button>
+                </div>
+                {capsLock && <small className="atlas-caps-warn" role="status">Caps Lock is on</small>}
+                {!unlocking && (
+                  <div className="atlas-passphrase-meter">
+                    {strength.level > 0 && <div className="atlas-strength-bars" data-level={strength.level} aria-hidden="true"><span /><span /><span /></div>}
+                    <small id="atlas-passphrase-hint">{strength.label || "12 characters minimum"}</small>
+                  </div>
+                )}
+              </div>
+              {!unlocking && <div className="atlas-welcome-field"><label htmlFor="vault-confirm">Confirm passphrase</label>
+                <input id="vault-confirm" name="confirm" type={revealed ? "text" : "password"} required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} /></div>}
+              {cooldownSeconds > 0 && <p className="error atlas-welcome-error" role="alert">Too many unlock attempts. Try again in {cooldownSeconds}s.</p>}
+              {!cooldownSeconds && error && <p className="error atlas-welcome-error" role="alert">{error}</p>}
+              <button type="submit" className="primary atlas-welcome-submit" disabled={busy || cooldownSeconds > 0}>
+                <span className="atlas-submit-label"><Icon name={unlocking ? "unlock" : "shield"} /><span>{busy ? "Working…" : cooldownSeconds > 0 ? `Locked (${cooldownSeconds}s)` : unlocking ? "Unlock workspace" : "Create workspace"}</span></span><Icon name="right" />
+              </button>
+              {unlocking && hasRecovery && unlockRecovery && <button type="button" className="quiet atlas-welcome-mode-switch" disabled={busy} onClick={() => setRecoveryMode(true)}>
+                Forgot passphrase? Use recovery key
+              </button>}
+            </form>
+          )}
         </>}
         {desktop && <p className="atlas-welcome-desktop"><Icon name="shield" /> Finance Atlas for Windows</p>}
       </motion.div>

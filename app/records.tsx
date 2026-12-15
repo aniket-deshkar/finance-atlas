@@ -9,7 +9,8 @@ import { cardCycle, cardUsage, cashMetrics, categoryActual, debtRows, matchRecor
   repeatingPayments, settingsV6, simulateDebt, sum } from "../lib/finance";
 import { attachReceipt, base64, csvEncode, decodeStatementFile, detectStatementAccount, download, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, receiptArchive, reviewStatement, statementColumns, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
 import { accountName, amount, Check, dateText, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
-import { deriveKey, deviceBackupLimit, deviceRecord, exportDeviceRecords, hasDeviceRecords, openEncryptedBackup, restoreDeviceRecords, serializeEnvelope, snapshots, type Envelope } from "../lib/vault";
+import { createRecoverySlot, deriveKey, deviceBackupLimit, deviceRecord, exportDeviceRecords, forgetSession, generateStrongPassphrase, hasDeviceRecords, hasRecoverySlot, openEncryptedBackup, removeRecoverySlot, restoreDeviceRecords, serializeEnvelope, snapshots, type Envelope } from "../lib/vault";
+import { enrollPasskey, getEnrolledPasskey, passkeySupported, removePasskey, type PasskeySlot } from "../lib/passkey";
 import { documentDigest, saveDocumentIndex } from "./documents";
 import { readPdf, rowKey, statementCsvFromText } from "../lib/documents";
 import type { BackupControls } from "./backup";
@@ -416,8 +417,12 @@ export function ReceiptsView({ledger, save, busy}: FeatureProps) {
     </Panel></div>;
 }
 
-export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; envelope: Envelope; vaultKey: CryptoKey; backups: BackupControls; previewRestore: (ledger: Ledger) => void}) {
-  const {ledger, asOf, month, save, busy, backups, envelope, vaultKey, previewRestore, section} = props;
+export function SettingsExtras(props: FeatureProps & {
+  section: SettingsGroup; envelope: Envelope; vaultKey: CryptoKey; backups: BackupControls;
+  cloudEmail?: string | null; rekeyPassphrase?: (current: string, next: string) => Promise<void>;
+  previewRestore: (ledger: Ledger) => void;
+}) {
+  const {ledger, asOf, month, save, busy, backups, envelope, vaultKey, cloudEmail, rekeyPassphrase, previewRestore, section} = props;
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const cfg = settingsV6(ledger);
   const ui = row(ledger.settings.uiCustomization), savedOrder = Array.isArray(ui.tabOrder) ? ui.tabOrder as string[] : [];
@@ -437,6 +442,15 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
   const [libraryAcknowledged, setLibraryAcknowledged] = useState(false);
   const [ledgerRestore, setLedgerRestore] = useState("Not confirmed in this session. If a previous restore was interrupted, inspect the workspace before trying again.");
   const [libraryRestore, setLibraryRestore] = useState("Not confirmed in this session. If a previous restore was interrupted, inspect the device library before trying again.");
+  const [passkeySlot, setPasskeySlot] = useState<PasskeySlot | null>(null);
+  const [recoveryCreatedAt, setRecoveryCreatedAt] = useState<string | null>(null);
+  const [securityModal, setSecurityModal] = useState<"passkey" | "recovery" | "rekey" | null>(null);
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [securityError, setSecurityError] = useState("");
+  const [securityNotice, setSecurityNotice] = useState("");
+  const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState("");
+  const [copiedRecovery, setCopiedRecovery] = useState(false);
+  const [rekeyDraft, setRekeyDraft] = useState("");
   const deviceOperation = useRef<AbortController | null>(null);
   useEffect(() => () => {deviceOperation.current?.abort();}, [section, vaultKey]);
   useEffect(() => {
@@ -460,6 +474,17 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
     window.addEventListener("atlas-ledger-backup-restored", restored);
     return () => {active = false;window.removeEventListener("atlas-documents-changed", refresh);window.removeEventListener("atlas-device-records-changed", refresh);window.removeEventListener("atlas-device-library-restored", refresh);window.removeEventListener("atlas-ledger-backup-restored", restored);};
   }, [section, vaultKey, envelope.salt]);
+  useEffect(() => {
+    if (section !== "Data, backup & security") return;
+    const scope = base64(envelope.salt);
+    let active = true;
+    void Promise.all([getEnrolledPasskey(scope), hasRecoverySlot(scope)]).then(([pk, rec]) => {
+      if (!active) return;
+      setPasskeySlot(pk ?? null);
+      setRecoveryCreatedAt(rec ?? null);
+    }).catch(() => {});
+    return () => {active = false;};
+  }, [section, envelope.salt, envelope.revision]);
   useEffect(() => {setLedgerPrepared(false);setLedgerBackupError("");setLedgerAcknowledged(false);}, [envelope.revision]);
   useEffect(() => {setLedgerRestore("Not confirmed in this session. If a previous restore was interrupted, inspect the workspace before trying again.");setLibraryRestore("Not confirmed in this session. If a previous restore was interrupted, inspect the device library before trying again.");}, [section, vaultKey]);
 
@@ -486,7 +511,7 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
     return "Encrypted device backup prepared.";
   }
   return <>
-    {section === "Data, backup & security" && <><Panel title="Workspace lock">
+    {section === "Data, backup & security" && <><Panel title="Workspace lock & session security">
       <form className="filter-row" onSubmit={event => {
         event.preventDefault();
         const minutes = Number(new FormData(event.currentTarget).get("idleMinutes"));
@@ -496,7 +521,85 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
           options={[{id:"0",name:"Off"},{id:"5",name:"5 minutes"},{id:"15",name:"15 minutes"},{id:"30",name:"30 minutes"},{id:"60",name:"60 minutes"}]} />
         <button disabled={busy}>Save vault preferences</button>
       </form>
-      <p className="muted">Unlock with your vault passphrase after inactivity. Unsaved form edits are discarded when the vault locks.</p>
+      <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.keepTabSession !== false} disabled={busy}
+        onCheckedChange={({checked}) => {
+          if (!checked) void forgetSession().catch(() => {});
+          void save(s => ({...s, settings:{...s.settings,dailyV6:{...settingsV6(s),keepTabSession:checked}}}));
+        }}>
+        <Switch.HiddenInput />
+        <Switch.Label>Keep unlocked across tab refreshes
+          <small className="muted">When off, the vault key stays strictly non-extractable in RAM and locks on every refresh.</small></Switch.Label>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+      <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.lockOnHide === true} disabled={busy}
+        onCheckedChange={({checked}) => void save(s => ({...s, settings:{...s.settings,dailyV6:{...settingsV6(s),lockOnHide:checked}}}))}>
+        <Switch.HiddenInput />
+        <Switch.Label>Lock immediately when tab hides or device sleeps
+          <small className="muted">Locking in one browser tab automatically locks all open Finance Atlas tabs.</small></Switch.Label>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+      <p className="muted">Unlock with your passkey or vault passphrase after locking. Unsaved form edits are discarded when the vault locks.</p>
+    </Panel><Panel title="Passkey, recovery key & passphrase" subtitle="Manage zero-knowledge credentials stored strictly on this device.">
+      {securityNotice && <p className="notice" role="status">{securityNotice}</p>}
+      {generatedRecoveryKey && <div className="atlas-recovery-box" role="region" aria-label="Recovery key kit">
+        <strong>Save your one-time recovery key</strong>
+        <p className="muted">Store this somewhere safe outside this browser. It will not be shown again once dismissed.</p>
+        <code className="atlas-recovery-code">{generatedRecoveryKey}</code>
+        <div className="button-row">
+          <button type="button" onClick={() => {
+            if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+              void navigator.clipboard.writeText(generatedRecoveryKey).then(() => {
+                setCopiedRecovery(true);window.setTimeout(() => setCopiedRecovery(false), 2000);
+              }).catch(() => {});
+            }
+          }}><Icon name={copiedRecovery ? "check" : "copy"} /><span>{copiedRecovery ? "Copied" : "Copy key"}</span></button>
+          <button type="button" onClick={() => download("Finance_Atlas_Recovery_Key_" + asOf + ".txt",
+            "Finance Atlas Recovery Key\nCreated: " + new Date().toISOString() + "\nKey: " + generatedRecoveryKey + "\n\nKeep this file offline and private.\n")}>
+            <Icon name="download" /><span>Download .txt kit</span></button>
+          <button type="button" onClick={() => setGeneratedRecoveryKey("")}>Done</button>
+        </div>
+      </div>}
+      <div className="atlas-security-grid">
+        <div className="atlas-security-item">
+          <div>
+            <strong><Icon name="fingerprint" /> Biometric Passkey</strong>
+            <p className="muted">{!passkeySupported() ? "WebAuthn passkeys require HTTPS or localhost." : passkeySlot ? `Enrolled (${new Date(passkeySlot.createdAt).toLocaleDateString("en-IN")}) · Touch ID / Face ID / Windows Hello.` : "Add a hardware-backed passkey for fast unlock after signing in."}</p>
+          </div>
+          <div className="button-row">
+            {passkeySupported() && <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("passkey");}}>
+              <Icon name="fingerprint" /><span>{passkeySlot ? "Replace passkey" : "Enroll passkey"}</span>
+            </button>}
+            {passkeySlot && <button type="button" disabled={busy || securityBusy} onClick={() => void removePasskey(base64(envelope.salt)).then(() => {setPasskeySlot(null);setSecurityNotice("Passkey removed from this device.");})}>
+              <Icon name="trash" /><span>Remove</span>
+            </button>}
+          </div>
+        </div>
+        <div className="atlas-security-item">
+          <div>
+            <strong><Icon name="key" /> Recovery Key Kit</strong>
+            <p className="muted">{recoveryCreatedAt ? `Active (${new Date(recoveryCreatedAt).toLocaleDateString("en-IN")}) · Unlocks vault if you forget your passphrase.` : "Generate an offline recovery code so strong passphrases never risk permanent lockout."}</p>
+          </div>
+          <div className="button-row">
+            <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("recovery");}}>
+              <Icon name="key" /><span>{recoveryCreatedAt ? "Rotate recovery key" : "Create recovery key"}</span>
+            </button>
+            {recoveryCreatedAt && <button type="button" disabled={busy || securityBusy} onClick={() => void removeRecoverySlot(base64(envelope.salt)).then(() => {setRecoveryCreatedAt(null);setGeneratedRecoveryKey("");setSecurityNotice("Recovery key removed from this device.");})}>
+              <Icon name="trash" /><span>Remove</span>
+            </button>}
+          </div>
+        </div>
+        {rekeyPassphrase && <div className="atlas-security-item">
+          <div>
+            <strong><Icon name="shield" /> Vault Passphrase</strong>
+            <p className="muted">Rotate your passphrase with a fresh 16-byte salt and re-encrypt your ledger and device library atomically.</p>
+          </div>
+          <div className="button-row">
+            <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setRekeyDraft("");setSecurityModal("rekey");}}>
+              <Icon name="edit" /><span>Change passphrase</span>
+            </button>
+          </div>
+        </div>}
+      </div>
     </Panel><Panel title="Back up this workspace" subtitle="Two separate encrypted files cover different parts of this device.">
       <p>The ledger file contains transactions and attached receipts. The device library file contains document originals, extracted records and Assistant history. Cloud ledger sync does not include the device library.</p>
       <p className="muted">These files are separate snapshots and may contain data from different times. Other devices may have their own documents and chat history.</p>
@@ -708,6 +811,74 @@ export function SettingsExtras(props: FeatureProps & {section: SettingsGroup; en
       {recovery.map(item => <div className="button-row section-gap" key={item.day}><span>{item.day}</span><button onClick={() => {setRecovery(null);setEncrypted(serializeEnvelope(item.envelope));}}>Preview restore</button>
         {base64(item.envelope.salt) !== base64(envelope.salt) && <button onClick={() => {setDeviceMessage("");setRecovery(null);setPastDevice(item.envelope);}}>Export device records</button>}</div>)}
       {!recovery.length && <p className="muted">A local recovery copy is created shortly after saving or opening the workspace.</p>}</Editor>}
+    {securityModal === "passkey" && <Editor title="Enroll biometric passkey" {...props} busy={busy || securityBusy}
+      close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Enroll passkey" onSave={async data => {
+        setSecurityBusy(true);setSecurityError("");
+        try {
+          const slot = await enrollPasskey(envelope, String(data.get("passphrase") ?? ""), cloudEmail || "Finance Atlas Vault");
+          setPasskeySlot(slot);
+          setSecurityNotice("Biometric passkey registered for fast unlock on this device.");
+          setSecurityModal(null);
+          return true;
+        } finally {
+          setSecurityBusy(false);
+        }
+      }}>
+      <p>Verify your current vault passphrase to bind a device biometric passkey (Touch ID, Face ID, or Windows Hello). Your passphrase stays on-device.</p>
+      <Input name="passphrase" label="Current vault passphrase" type="password" maxLength={128} />
+      {securityError && <p className="error" role="alert">{securityError}</p>}
+    </Editor>}
+    {securityModal === "recovery" && <Editor title={recoveryCreatedAt ? "Rotate recovery key" : "Create recovery key"} {...props} busy={busy || securityBusy}
+      close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Generate recovery key" onSave={async data => {
+        setSecurityBusy(true);setSecurityError("");
+        try {
+          const result = await createRecoverySlot(envelope, String(data.get("passphrase") ?? ""));
+          setRecoveryCreatedAt(result.createdAt);
+          setGeneratedRecoveryKey(result.recoveryKey);
+          setCopiedRecovery(false);
+          setSecurityNotice("One-time recovery key created. Copy or download it now.");
+          setSecurityModal(null);
+          return true;
+        } finally {
+          setSecurityBusy(false);
+        }
+      }}>
+      <p>Verify your current vault passphrase to create a single offline recovery key slot on this device.</p>
+      <Input name="passphrase" label="Current vault passphrase" type="password" maxLength={128} />
+      {securityError && <p className="error" role="alert">{securityError}</p>}
+    </Editor>}
+    {securityModal === "rekey" && rekeyPassphrase && <Editor title="Change vault passphrase" {...props} busy={busy || securityBusy}
+      close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Rotate passphrase" onSave={async data => {
+        const currentPass = String(data.get("currentPassphrase") ?? "");
+        const nextPass = String(data.get("nextPassphrase") ?? "");
+        const confirmPass = String(data.get("confirmPassphrase") ?? "");
+        if (nextPass.length < 12 || nextPass !== confirmPass) {
+          throw new Error("Choose a new passphrase of at least 12 characters and confirm it.");
+        }
+        setSecurityBusy(true);
+        try {
+          await rekeyPassphrase(currentPass, nextPass);
+          setPasskeySlot(null);
+          setRecoveryCreatedAt(null);
+          setGeneratedRecoveryKey("");
+          setSecurityNotice("Passphrase changed and local records re-encrypted. Re-enroll passkey or recovery key if used.");
+          setSecurityModal(null);
+          return true;
+        } finally {
+          setSecurityBusy(false);
+        }
+      }}>
+      <p>Re-encrypts your ledger and local documents with a fresh salt. Existing passkeys and recovery kits on this device will need to be re-created afterward.</p>
+      <Input name="currentPassphrase" label="Current passphrase" type="password" maxLength={128} />
+      <div className="atlas-rekey-field">
+        <label>New passphrase
+          <input name="nextPassphrase" type="text" minLength={12} maxLength={128} required value={rekeyDraft}
+            onChange={e => setRekeyDraft(e.target.value)} placeholder="At least 12 characters" />
+        </label>
+        <button type="button" onClick={() => setRekeyDraft(generateStrongPassphrase())}><Icon name="key" /><span>Generate strong</span></button>
+      </div>
+      <Input name="confirmPassphrase" label="Confirm new passphrase" type="password" maxLength={128} />
+    </Editor>}
   </>;
 }
 

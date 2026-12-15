@@ -4,7 +4,7 @@ import {useReducedMotion} from "motion/react";
 import {SlidingTabs} from "./components-21st";
 import {createPortal} from "react-dom";
 import {addReminder, analysisContext, attentionItems, completeReminder, reviewProposals, updateReview, type AgentResult} from "../lib/attention";
-import {checkedJson, cloudConfigured, cloudConnected, cloudFetch, connectCloud, disconnectCloud, json} from "../lib/cloud";
+import {checkedJson, cloudConfigured, cloudConnected, cloudFetch, connectCloud, disconnectCloud, getCloudUser, json, watchCloudConnection, type CloudIdentity} from "../lib/cloud";
 import {fetchSnapshot, publishSnapshot, readHead, type CloudHead} from "../lib/cloud-sync";
 import {base64, download} from "../lib/files";
 import {dayShift, money, row, rows} from "../lib/ledger";
@@ -24,7 +24,7 @@ const message = (problem: unknown) => problem instanceof Error ? problem.message
 
 export function AttentionPanel({ledger, month, asOf, busy, save, error: saveError, visible, open, onOpen, onClose, privacy, envelope, vaultKey, navigate, restore, reissue, cloudMount}: Props) {
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
-  const [connected, setConnected] = useState(cloudConnected), [working, setWorking] = useState(false), [syncEnabled, setSyncEnabled] = useState(false);
+  const [connected, setConnected] = useState(cloudConnected), [cloudUser, setCloudUser] = useState<CloudIdentity | null>(getCloudUser), [working, setWorking] = useState(false), [syncEnabled, setSyncEnabled] = useState(cloudConnected);
   const [conflict, setConflict] = useState<Conflict | null>(null), [notice, setNotice] = useState(""), [error, setError] = useState("");
   const [review, setReview] = useState<"settings" | "brief" | null>(null), [approved, setApproved] = useState("");
   const [adding, setAdding] = useState(false), [reminderError, setReminderError] = useState("");
@@ -42,7 +42,13 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
 
   useEffect(() => {
     mounted.current = true;
-    return () => {mounted.current = false;operation.current?.abort();void disconnectCloud().catch(() => {});};
+    const stopWatch = watchCloudConnection((isConnected, identity) => {
+      if (!mounted.current) return;
+      setConnected(isConnected);
+      setCloudUser(identity);
+      if (isConnected) setSyncEnabled(true);
+    });
+    return () => {mounted.current = false;operation.current?.abort();stopWatch();};
   }, []);
 
   async function run(work: (signal: AbortSignal) => Promise<void>) {
@@ -190,7 +196,9 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
     : <p className="atlas-brief-empty">{filter === "All" ? "You’re all caught up." : "Nothing to review here yet."}</p>;
 
   return <>{cloudMount && createPortal(<section className="panel stack" aria-label="Cloud connection">
-    <div className="panel-head"><h2>Cloud connection</h2>
+    <div className="panel-head"><div><h2>Cloud connection</h2>
+      {connected && cloudUser?.email && <p className="muted">Signed in as <strong>{cloudUser.email}</strong></p>}
+    </div>
       <div className="button-row">{cloudConfigured && (connected ? <>
         <button type="button" disabled={working || busy} onClick={() => {
           autoAttempted.current = envelope.revision;

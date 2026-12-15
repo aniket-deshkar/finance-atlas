@@ -6,8 +6,9 @@ import {
   kinds, money, monthLabel, monthShift, reportPeriod, row, rows, statementAmounts, today, validDate,
   type Account, type EntryKind, type Ledger
 } from "../lib/ledger";
-import { decryptVault, deriveKey, forgetSession, rememberSession, resumeSession, installVault, preference, readVault, saveSnapshot, saveVault, type Envelope } from "../lib/vault";
-import { cloudConfigured, connectCloud, disconnectCloud, resumeWebCloudSignIn } from "../lib/cloud";
+import { clearUnlockGuard, decryptVault, deriveKey, forgetSession, hasRecoverySlot, installVault, preference, readUnlockGuard, readVault, recordUnlockFailure, rekeyVaultPassphrase, rememberSession, rememberSessionKey, resumeSession, saveSnapshot, saveVault, unlockWithRecoveryKey, type Envelope } from "../lib/vault";
+import { cloudConfigured, connectCloud, disconnectCloud, getCloudUser, resumeWebCloudSignIn, watchCloudConnection, type CloudIdentity } from "../lib/cloud";
+import { getEnrolledPasskey, unlockWithPasskey } from "../lib/passkey";
 import { fetchSnapshot, readHead, type CloudHead } from "../lib/cloud-sync";
 import { AttentionPanel } from "./attention";
 import {personalReminders, snoozedAttention} from "../lib/attention";
@@ -218,6 +219,10 @@ export default function Page() {
   const [existing, setExisting] = useState<Envelope | null | undefined>();
   const [welcomeHead, setWelcomeHead] = useState<CloudHead | null>(null);
   const [welcomeConnected, setWelcomeConnected] = useState(false);
+  const [cloudIdentity, setCloudIdentity] = useState<CloudIdentity | null>(null);
+  const [hasPasskey, setHasPasskey] = useState(false);
+  const [hasRecovery, setHasRecovery] = useState(false);
+  const [lockoutUntil, setLockoutUntil] = useState(0);
   const [session, setSession] = useState<Session | null>(null);
   const selectedTheme = session ? row(session.ledger.settings.appearance).theme === "dark" ? "dark" : "light" : null;
   useEffect(() => {
@@ -272,7 +277,29 @@ export default function Page() {
   const importRequest = useRef(0);
   const backups = useDailyBackup(session?.envelope);
   const idleMinutes = session ? Number(settingsV6(session.ledger).idleLockMinutes) : 0;
+  const lockOnHide = session ? settingsV6(session.ledger).lockOnHide === true : false;
   const unlocked = !!session;
+  const lockChannel = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const channel = new BroadcastChannel("finance-atlas-lock");
+    lockChannel.current = channel;
+    channel.onmessage = event => {
+      if (event.data?.type === "lock" && activeSession.current) lockWorkspace(true);
+    };
+    return () => {
+      lockChannel.current = null;
+      channel.close();
+    };
+  }, []);
+  useEffect(() => {
+    if (!unlocked || !lockOnHide) return;
+    const onHide = () => {
+      if (document.visibilityState === "hidden" && activeSession.current && !busyRef.current) lockWorkspace(false);
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [unlocked, lockOnHide]);
   useEffect(() => {
     const restoreRoute = () => {
       const url = new URL(window.location.hash.slice(1) || "/overview", window.location.origin);
@@ -383,6 +410,32 @@ export default function Page() {
   }, [session]);
 
   useEffect(() => {
+    if (demoMode || !cloudConfigured) return;
+    return watchCloudConnection((connected, identity) => {
+      setWelcomeConnected(connected);
+      setCloudIdentity(identity);
+      if (!connected) setWelcomeHead(null);
+    });
+  }, [demoMode]);
+
+  useEffect(() => {
+    if (demoMode) return;
+    const scope = existing ? base64(existing.salt) : welcomeHead?.salt ?? "";
+    if (!scope) {
+      setHasPasskey(false);setHasRecovery(false);
+      return;
+    }
+    let active = true;
+    void Promise.all([getEnrolledPasskey(scope), hasRecoverySlot(scope), readUnlockGuard()]).then(([pk, rec, guard]) => {
+      if (!active) return;
+      setHasPasskey(Boolean(pk));
+      setHasRecovery(Boolean(rec));
+      setLockoutUntil(guard.lockedUntil > Date.now() ? guard.lockedUntil : 0);
+    }).catch(() => {});
+    return () => {active = false;};
+  }, [demoMode, existing, welcomeHead, session]);
+
+  useEffect(() => {
     let live = true;
     if (demoMode) {
       if (window.location.origin !== "https://finance-atlas-demo-28fd15da.web.app" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") {
@@ -404,11 +457,11 @@ export default function Page() {
     readVault().then(async value => {
       try {
         if (await resumeWebCloudSignIn()) {
-          if (value) {
-            if (live) navigate("Data & settings", "AI & providers");
-          } else {
-            const head = await readHead(AbortSignal.timeout(20_000));
-            if (live) {setWelcomeHead(head);setWelcomeConnected(true);}
+          const head = value ? null : await readHead(AbortSignal.timeout(20_000));
+          if (live) {
+            setWelcomeHead(head);
+            setWelcomeConnected(true);
+            setCloudIdentity(getCloudUser());
           }
         }
       } catch (problem) {
@@ -438,15 +491,16 @@ export default function Page() {
   }, []);
 
   async function connectWelcome() {
-    if (busyRef.current || existing !== null) return;
+    if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError("");
     try {
       const signal = AbortSignal.timeout(125_000);
       await connectCloud(signal);
-      setWelcomeHead(await readHead(signal));
       setWelcomeConnected(true);
+      setCloudIdentity(getCloudUser());
+      if (!existing) setWelcomeHead(await readHead(signal));
     } catch (problem) {
       await disconnectCloud().catch(() => {});
       setError(describe(problem));
@@ -456,12 +510,57 @@ export default function Page() {
     }
   }
 
+  async function disconnectWelcome() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await disconnectCloud();
+      setWelcomeHead(null);
+      setWelcomeConnected(false);
+      setCloudIdentity(null);
+    } catch (problem) {
+      setError(describe(problem));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function activateUnlocked(key: CryptoKey, ledger: Ledger, envelope: Envelope, sessionPassphrase?: string, unlockNotice = "") {
+    await clearUnlockGuard().catch(() => {});
+    setLockoutUntil(0);
+    setWelcomeHead(null);
+    setExisting(envelope);
+    setClockDay(today());
+    setMonth(currentMonth(ledger, today()));
+    const cfg = settingsV6(ledger);
+    const keepSession = cfg.keepTabSession !== false;
+    if (keepSession) {
+      if (sessionPassphrase) await rememberSession(sessionPassphrase, envelope.salt, Number(cfg.idleLockMinutes)).catch(() => {});
+      else await rememberSessionKey(key, envelope.salt, Number(cfg.idleLockMinutes)).catch(() => {});
+    } else {
+      await forgetSession().catch(() => {});
+    }
+    const unlocked = {ledger, key, envelope};
+    sessionGeneration.current++;
+    activeSession.current = unlocked;
+    setSession(unlocked);
+    if (unlockNotice) setNotice(unlockNotice);
+  }
+
   async function unlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busyRef.current || existing === undefined) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const passphrase = String(data.get("passphrase") ?? "");
+    const guard = await readUnlockGuard().catch(() => ({failures: 0, lockedUntil: 0}));
+    if (guard.lockedUntil > Date.now()) {
+      setLockoutUntil(guard.lockedUntil);
+      return;
+    }
     if (!existing && !welcomeHead && (passphrase.length < 12 || passphrase !== data.get("confirm"))) {
       setError("Choose a passphrase of at least 12 characters and confirm it.");
       return;
@@ -479,23 +578,97 @@ export default function Page() {
       }
       const snapshot = existing ?? (welcomeHead ? await fetchSnapshot(welcomeHead, AbortSignal.timeout(45_000)) : null);
       const salt = snapshot?.salt ?? crypto.getRandomValues(new Uint8Array(16));
-      const key = await deriveKey(passphrase, salt);
+      const key = await deriveKey(passphrase, salt, false);
       const ledger = validateFinance(snapshot ? await decryptVault(snapshot, key) : blank(), today());
       if (snapshot && !existing) await installVault(snapshot, null);
       const envelope = snapshot ?? await saveVault(ledger, key, salt, null);
-      setWelcomeHead(null);
-      setWelcomeConnected(false);
-      setExisting(envelope);
-      setClockDay(today());
-      setMonth(currentMonth(ledger, today()));
-      const unlocked = {ledger, key, envelope};
-      await rememberSession(passphrase, salt, Number(settingsV6(ledger).idleLockMinutes)).catch(() => {});
-      sessionGeneration.current++;
-      activeSession.current = unlocked;
-      setSession(unlocked);
+      await activateUnlocked(key, ledger, envelope, passphrase);
     } catch (problem) {
-      setError((existing || welcomeHead) && problem instanceof DOMException && problem.name === "OperationError"
-        ? "Could not unlock the vault. Check the passphrase." : describe(problem));
+      if ((existing || welcomeHead) && problem instanceof DOMException && problem.name === "OperationError") {
+        const nextGuard = await recordUnlockFailure().catch(() => ({failures: 0, lockedUntil: 0}));
+        if (nextGuard.lockedUntil > Date.now()) setLockoutUntil(nextGuard.lockedUntil);
+        setError("Could not unlock the vault. Check the passphrase.");
+      } else {
+        setError(describe(problem));
+      }
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function unlockPasskeyAction() {
+    if (busyRef.current || existing === undefined) return;
+    const guard = await readUnlockGuard().catch(() => ({failures: 0, lockedUntil: 0}));
+    if (guard.lockedUntil > Date.now()) {
+      setLockoutUntil(guard.lockedUntil);
+      return;
+    }
+    setError("");
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const snapshot = existing ?? (welcomeHead ? await fetchSnapshot(welcomeHead, AbortSignal.timeout(45_000)) : null);
+      if (!snapshot) throw new Error("No encrypted vault found.");
+      const key = await unlockWithPasskey(snapshot, true);
+      const ledger = validateFinance(await decryptVault(snapshot, key), today());
+      if (snapshot && !existing) await installVault(snapshot, null);
+      await activateUnlocked(key, ledger, snapshot);
+    } catch (problem) {
+      setError(describe(problem));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function unlockRecoveryAction(code: string) {
+    if (busyRef.current || existing === undefined) return;
+    const guard = await readUnlockGuard().catch(() => ({failures: 0, lockedUntil: 0}));
+    if (guard.lockedUntil > Date.now()) {
+      setLockoutUntil(guard.lockedUntil);
+      return;
+    }
+    setError("");
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const snapshot = existing ?? (welcomeHead ? await fetchSnapshot(welcomeHead, AbortSignal.timeout(45_000)) : null);
+      if (!snapshot) throw new Error("No encrypted vault found.");
+      const key = await unlockWithRecoveryKey(snapshot, code, true);
+      const ledger = validateFinance(await decryptVault(snapshot, key), today());
+      if (snapshot && !existing) await installVault(snapshot, null);
+      await activateUnlocked(key, ledger, snapshot, undefined, "Unlocked using your recovery key. Update your passphrase in Settings → Data, backup & security.");
+    } catch (problem) {
+      const nextGuard = await recordUnlockFailure().catch(() => ({failures: 0, lockedUntil: 0}));
+      if (nextGuard.lockedUntil > Date.now()) setLockoutUntil(nextGuard.lockedUntil);
+      setError(problem instanceof DOMException && problem.name === "OperationError" ? "Recovery key did not match this vault." : describe(problem));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function rekeyPassphraseAction(currentPassphrase: string, nextPassphrase: string) {
+    const current = activeSession.current;
+    if (!current || busyRef.current) throw new Error("Workspace is busy.");
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const keepSession = settingsV6(current.ledger).keepTabSession !== false;
+      const rotated = await rekeyVaultPassphrase(current.envelope, currentPassphrase, nextPassphrase, keepSession);
+      const ledger = validateFinance(rotated.ledger, today());
+      const updated = {ledger, key: rotated.key, envelope: rotated.envelope};
+      if (keepSession) await rememberSession(nextPassphrase, rotated.envelope.salt, Number(settingsV6(ledger).idleLockMinutes)).catch(() => {});
+      sessionGeneration.current++;
+      activeSession.current = updated;
+      setSession(updated);
+      setExisting(rotated.envelope);
+      setHasPasskey(false);
+      setHasRecovery(false);
+      setNotice("Vault passphrase rotated and local records re-encrypted.");
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -625,8 +798,10 @@ export default function Page() {
     requestAnimationFrame(() => workspaceScroll().scrollTo({top: previous.scroll}));
   }
 
-  function lock() {
+  const lock = () => lockWorkspace(false);
+  function lockWorkspace(fromBroadcast = false) {
     if (demoMode) {window.location.reload();return;}
+    if (!fromBroadcast) lockChannel.current?.postMessage({type: "lock"});
     void forgetSession().catch(() => {});
     window.history.replaceState({atlas: true}, "", "#/overview");
     setNavDrawer(false);
@@ -668,8 +843,10 @@ export default function Page() {
   }
 
   if (!session) return <Welcome checking={existing === undefined} existing={Boolean(existing)}
-    remoteVault={Boolean(welcomeHead)} connected={welcomeConnected} cloudAvailable={cloudConfigured}
-    desktop={desktop} busy={busy} error={error} connect={() => void connectWelcome()} submit={unlock} />;
+    remoteVault={Boolean(welcomeHead)} connected={welcomeConnected} cloudEmail={cloudIdentity?.email} cloudAvailable={cloudConfigured}
+    desktop={desktop} busy={busy} error={error} hasPasskey={hasPasskey} hasRecovery={hasRecovery} lockoutUntil={lockoutUntil}
+    connect={() => void connectWelcome()} disconnect={() => void disconnectWelcome()}
+    unlockPasskey={() => void unlockPasskeyAction()} unlockRecovery={unlockRecoveryAction} submit={unlock} />;
 
   const { ledger } = session;
   const asOf = clockDay;
@@ -777,7 +954,8 @@ export default function Page() {
             if (await save(() => preview, true)) {setMonth(currentMonth(preview, today()));setPreview(null);window.dispatchEvent(new Event("atlas-ledger-backup-restored"));}
           }}>Replace local workspace</button><button disabled={busy} onClick={() => setPreview(null)}>Cancel</button></div>
       </div></Section>}
-      <SettingsExtras {...featureProps} section={settingsSection} envelope={session.envelope} vaultKey={session.key} backups={backups} previewRestore={restored => {
+      <SettingsExtras {...featureProps} section={settingsSection} envelope={session.envelope} vaultKey={session.key} backups={backups}
+        cloudEmail={cloudIdentity?.email} rekeyPassphrase={rekeyPassphraseAction} previewRestore={restored => {
         if (activeSession.current?.key === session.key && renderGeneration === sessionGeneration.current) setPreview(validateFinance(restored, today()));
       }} />
       {settingsSection === "Transaction tools" && <AutomationSettings {...featureProps} />}

@@ -14,18 +14,25 @@ const storeName = "workspace";
 const resumeToken = "atlas-tab-session";
 
 // The tab holds the wrapping secret. IndexedDB contains only the wrapped vault key.
-export async function rememberSession(passphrase: string, salt: Uint8Array<ArrayBuffer>, idleMinutes = 30) {
+export async function rememberSessionKey(key: CryptoKey, salt: Uint8Array<ArrayBuffer>, idleMinutes = 30) {
   await forgetSession();
   const token = crypto.randomUUID();
   const secret = crypto.getRandomValues(new Uint8Array(32));
-  const wrappingKey = await crypto.subtle.importKey("raw", secret, "AES-GCM", false, ["wrapKey"]);
+  try {
+    const wrappingKey = await crypto.subtle.importKey("raw", secret, "AES-GCM", false, ["wrapKey"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const wrapped = await crypto.subtle.wrapKey("raw", key, wrappingKey, {name: "AES-GCM", iv, additionalData: salt});
+    const minutes = [5, 15, 30, 60].includes(idleMinutes) ? idleMinutes : 30;
+    await preference("session/" + token, {wrapped, iv, salt: base64(salt), expires: Date.now() + minutes * 60_000});
+    sessionStorage.setItem(resumeToken, JSON.stringify({token, secret: base64(secret)}));
+  } finally {
+    secret.fill(0);
+  }
+}
+
+export async function rememberSession(passphrase: string, salt: Uint8Array<ArrayBuffer>, idleMinutes = 30) {
   const key = await deriveKey(passphrase, salt, true);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const wrapped = await crypto.subtle.wrapKey("raw", key, wrappingKey, {name: "AES-GCM", iv, additionalData: salt});
-  const minutes = [5, 15, 30].includes(idleMinutes) ? idleMinutes : 30;
-  await preference("session/" + token, {wrapped, iv, salt: base64(salt), expires: Date.now() + minutes * 60_000});
-  sessionStorage.setItem(resumeToken, JSON.stringify({token, secret: base64(secret)}));
-  secret.fill(0);
+  await rememberSessionKey(key, salt, idleMinutes);
 }
 
 export async function resumeSession(envelope: Envelope): Promise<CryptoKey | undefined> {
@@ -357,4 +364,253 @@ export async function snapshots(): Promise<{day: string; envelope: Envelope}[]> 
       tx.onabort = () => reject(tx.error);
     });
   } finally {db.close();}
+}
+
+const recoveryPrefix = "recovery/";
+const unlockGuardKey = "unlock-guard";
+const passphraseChars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#%";
+const recoveryChars = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+export type RecoverySlot = {
+  version: 1;
+  wrappedKey: string;
+  iv: string;
+  salt: string;
+  createdAt: string;
+};
+
+export type UnlockGuard = {
+  failures: number;
+  lockedUntil: number;
+};
+
+function randomString(alphabet: string, length: number): string {
+  const limit = Math.floor(256 / alphabet.length) * alphabet.length;
+  let out = "";
+  const buf = new Uint8Array(length * 2);
+  while (out.length < length) {
+    crypto.getRandomValues(buf);
+    for (const byte of buf) {
+      if (byte < limit) {
+        out += alphabet[byte % alphabet.length];
+        if (out.length === length) break;
+      }
+    }
+  }
+  buf.fill(0);
+  return out;
+}
+
+/**
+ * Generates a high-entropy passphrase (>= 22 chars) guaranteeing uppercase, lowercase, digit, and symbol.
+ */
+export function generateStrongPassphrase(): string {
+  const core = randomString(passphraseChars, 18);
+  const guarantee =
+    randomString("ABCDEFGHJKMNPQRSTUVWXYZ", 1) +
+    randomString("abcdefghjkmnpqrstuvwxyz", 1) +
+    randomString("23456789", 1) +
+    randomString("!@#%", 1);
+  const raw = core + guarantee;
+  return [raw.slice(0, 5), raw.slice(5, 10), raw.slice(10, 15), raw.slice(15)].join("-");
+}
+
+export async function readUnlockGuard(): Promise<UnlockGuard> {
+  const state = await preference<UnlockGuard>(unlockGuardKey);
+  if (!state || typeof state.failures !== "number") return {failures: 0, lockedUntil: 0};
+  return {failures: state.failures, lockedUntil: Number(state.lockedUntil) || 0};
+}
+
+export async function recordUnlockFailure(): Promise<UnlockGuard> {
+  const current = await readUnlockGuard();
+  const failures = current.failures + 1;
+  const cooldownMs = failures >= 5 ? Math.min(300_000, 15_000 * 2 ** (failures - 5)) : 0;
+  const next = {failures, lockedUntil: cooldownMs ? Date.now() + cooldownMs : 0};
+  await preference(unlockGuardKey, next);
+  return next;
+}
+
+export async function clearUnlockGuard(): Promise<void> {
+  await preference(unlockGuardKey, {failures: 0, lockedUntil: 0});
+}
+
+async function deriveRecoveryWrapKey(recoveryInput: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  const normalized = recoveryInput.trim().toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/^ATLAS/, "");
+  if (normalized.length < 20) throw new Error("Enter the full recovery key (for example ATLAS-XXXX-...).");
+  const recoverySalt = new Uint8Array(salt.length + 12);
+  recoverySalt.set(encoder.encode("atlas-rec-1:"), 0);
+  recoverySalt.set(salt, 12);
+  const bytes = encoder.encode(normalized);
+  try {
+    const material = await crypto.subtle.importKey("raw", bytes, "PBKDF2", false, ["deriveKey"]);
+    return await crypto.subtle.deriveKey(
+      {name: "PBKDF2", salt: recoverySalt, iterations: 250000, hash: "SHA-256"},
+      material, {name: "AES-GCM", length: 256}, false, ["wrapKey", "unwrapKey"]
+    );
+  } finally {
+    bytes.fill(0);
+    recoverySalt.fill(0);
+  }
+}
+
+export async function hasRecoverySlot(scope: string): Promise<string | undefined> {
+  if (!scope) return undefined;
+  const slot = await preference<RecoverySlot>(recoveryPrefix + scope);
+  return slot?.version === 1 && slot.salt === scope ? slot.createdAt : undefined;
+}
+
+export async function removeRecoverySlot(scope: string): Promise<void> {
+  await preference<RecoverySlot | null>(recoveryPrefix + scope, null);
+}
+
+/**
+ * Generates a one-time Recovery Key Kit wrapping the current vault key after verifying ownership.
+ */
+export async function createRecoverySlot(envelope: Envelope, passphrase: string): Promise<{recoveryKey: string; createdAt: string}> {
+  const scope = base64(envelope.salt);
+  const vaultKey = await deriveKey(passphrase, envelope.salt, true);
+  try {
+    await decryptVault(envelope, vaultKey);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "OperationError") {
+      throw new Error("Could not verify your vault passphrase.");
+    }
+    throw error;
+  }
+  const secret = randomString(recoveryChars, 24);
+  const formatted = "ATLAS-" + [0, 4, 8, 12, 16, 20].map(i => secret.slice(i, i + 4)).join("-");
+  const wrapKey = await deriveRecoveryWrapKey(formatted, envelope.salt);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const wrapped = await crypto.subtle.wrapKey("raw", vaultKey, wrapKey, {name: "AES-GCM", iv, additionalData: envelope.salt});
+  const createdAt = new Date().toISOString();
+  const slot: RecoverySlot = {
+    version: 1,
+    wrappedKey: base64(new Uint8Array(wrapped)),
+    iv: base64(iv),
+    salt: scope,
+    createdAt
+  };
+  await preference(recoveryPrefix + scope, slot);
+  return {recoveryKey: formatted, createdAt};
+}
+
+export async function unlockWithRecoveryKey(envelope: Envelope, recoveryInput: string, extractable = false): Promise<CryptoKey> {
+  const scope = base64(envelope.salt);
+  const slot = await preference<RecoverySlot>(recoveryPrefix + scope);
+  if (!slot || slot.salt !== scope) throw new Error("No recovery key is configured for this vault on this device.");
+  const wrapKey = await deriveRecoveryWrapKey(recoveryInput, envelope.salt);
+  return crypto.subtle.unwrapKey(
+    "raw", unbase64(slot.wrappedKey), wrapKey,
+    {name: "AES-GCM", iv: unbase64(slot.iv), additionalData: envelope.salt},
+    "AES-GCM", extractable, ["encrypt", "decrypt"]
+  );
+}
+
+/**
+ * Atomically rotates the vault passphrase, salt, ledger envelope, and all local encrypted deviceRecords.
+ */
+export async function rekeyVaultPassphrase(
+  envelope: Envelope,
+  currentPassphrase: string,
+  nextPassphrase: string,
+  extractable = false
+): Promise<{envelope: Envelope; key: CryptoKey; ledger: Ledger}> {
+  if (nextPassphrase.length < 12) throw new Error("Choose a new passphrase of at least 12 characters.");
+  const oldKey = await deriveKey(currentPassphrase, envelope.salt, false);
+  let ledger: Ledger;
+  try {
+    ledger = await decryptVault(envelope, oldKey);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "OperationError") {
+      throw new Error("Current passphrase is incorrect.");
+    }
+    throw error;
+  }
+
+  const newSalt = crypto.getRandomValues(new Uint8Array(16));
+  const newKey = await deriveKey(nextPassphrase, newSalt, extractable);
+  const ledgerBytes = encoder.encode(JSON.stringify(ledger));
+  const newIv = crypto.getRandomValues(new Uint8Array(12));
+  let newCiphertext: ArrayBuffer;
+  try {
+    newCiphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv: newIv, additionalData: aad}, newKey, ledgerBytes);
+  } finally {
+    ledgerBytes.fill(0);
+  }
+  const nextEnvelope: Envelope = {
+    version: 1,
+    revision: crypto.randomUUID(),
+    salt: newSalt,
+    iv: newIv,
+    ciphertext: newCiphertext
+  };
+
+  const oldScope = base64(envelope.salt);
+  const newScope = base64(newSalt);
+  const db = await database();
+  try {
+    const oldRecords = await new Promise<{oldKeyName: string; id: string; value: SealedRecord}[]>((resolve, reject) => {
+      const tx = db.transaction(recordsStore, "readonly");
+      const req = tx.objectStore(recordsStore).openCursor(scopeRange(oldScope));
+      const items: {oldKeyName: string; id: string; value: SealedRecord}[] = [];
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const fullKey = String(cursor.key);
+        items.push({oldKeyName: fullKey, id: fullKey.slice(oldScope.length + 1), value: cursor.value as SealedRecord});
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve(items);
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+
+    const migratedRecords: {oldKeyName: string; newKeyName: string; value: SealedRecord}[] = [];
+    for (const entry of oldRecords) {
+      const clear = await crypto.subtle.decrypt(
+        {name: "AES-GCM", iv: entry.value.iv, additionalData: deviceAad(entry.oldKeyName)},
+        oldKey, entry.value.data
+      );
+      try {
+        const newKeyName = newScope + "/" + entry.id;
+        const recordIv = crypto.getRandomValues(new Uint8Array(12));
+        const sealedData = await crypto.subtle.encrypt(
+          {name: "AES-GCM", iv: recordIv, additionalData: deviceAad(newKeyName)},
+          newKey, clear
+        );
+        migratedRecords.push({oldKeyName: entry.oldKeyName, newKeyName, value: {iv: recordIv, data: sealedData}});
+      } finally {
+        new Uint8Array(clear).fill(0);
+      }
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([storeName, recordsStore, "preferences"], "readwrite");
+      const ledgerStore = tx.objectStore(storeName);
+      const devStore = tx.objectStore(recordsStore);
+      const prefStore = tx.objectStore("preferences");
+      let conflict = false;
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(conflict ? new Error("The workspace changed in another tab. Try again.") : tx.error);
+      const existingReq = ledgerStore.get("ledger");
+      existingReq.onsuccess = () => {
+        const current = existingReq.result as Envelope | undefined;
+        if (current?.revision !== envelope.revision) {
+          conflict = true;
+          tx.abort();
+          return;
+        }
+        ledgerStore.put(nextEnvelope, "ledger");
+        for (const item of migratedRecords) {
+          devStore.delete(item.oldKeyName);
+          devStore.put(item.value, item.newKeyName);
+        }
+        prefStore.delete("passkey/" + oldScope);
+        prefStore.delete(recoveryPrefix + oldScope);
+      };
+    });
+  } finally {
+    db.close();
+  }
+  await forgetSession().catch(() => {});
+  return {envelope: nextEnvelope, key: newKey, ledger};
 }
