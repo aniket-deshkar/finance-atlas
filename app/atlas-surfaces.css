@@ -1334,3 +1334,143 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
   }
   .workspace .atlas-preference-body .appearance-controls { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
 }
+
+/* ==========================================================================
+   SHOPIFY EDITIONS LAYER — ARCHITECTURAL GRAPHICS, SPECULAR EDGES & MOTION
+   ========================================================================== */
+.atlas-atmosphere { isolation: isolate; }
+.atlas-atmosphere-grid {
+  position: absolute; inset: -6rem -4rem; pointer-events: none; opacity: .55;
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 14%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(ellipse 85% 70% at 50% 18%, #000 18%, transparent 82%);
+  transform: translate3d(0, calc(var(--atlas-drift, 0px) * -0.18), 0);
+}
+.workspace[data-theme="dark"] .atlas-atmosphere-grid {
+  opacity: .34;
+  background-image: radial-gradient(color-mix(in srgb, #7ce3bd 24%, transparent) 1px, transparent 1px);
+}
+.atlas-atmosphere-orbit {
+  position: absolute; top: -22rem; left: 50%; width: min(76rem, 115vw); aspect-ratio: 1;
+  translate: -50% 0; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--green) 11%, transparent), transparent 62%);
+  transform: translate3d(0, calc(var(--atlas-drift, 0px) * 0.35), 0);
+}
+
+/* Lock Screen Editions coordinates & rotating compass rings */
+.atlas-login-grid {
+  position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--green) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--green) 7%, transparent) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 75% 75% at 32% 48%, #000 10%, transparent 78%);
+}
+.atlas-login-rings {
+  position: absolute; left: 18%; top: 50%; width: min(44rem, 72vw); height: auto;
+  translate: -50% -50%; pointer-events: none; color: color-mix(in srgb, var(--green) 22%, transparent);
+}
+.atlas-editions-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 20%, transparent);
+}
+.atlas-pillar-icon {
+  display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 8px;
+  background: color-mix(in srgb, var(--green) 10%, transparent); color: var(--green); flex: none;
+  transition: transform .22s cubic-bezier(.22, 1, .36, 1), background-color .2s ease;
+}
+.atlas-welcome-pillars li:hover .atlas-pillar-icon {
+  transform: scale(1.06); background: color-mix(in srgb, var(--green) 16%, transparent);
+}
+.atlas-welcome-card {
+  box-shadow: var(--shadow-lg), inset 0 1px 0 color-mix(in srgb, #ffffff 55%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  .atlas-welcome-card {
+    box-shadow: var(--shadow-lg), inset 0 1px 0 #ffffff1c;
+  }
+}
+
+/* Specular rim highlights, chart telemetry glow & micro-interactions */
+.workspace .atlas-net-worth,
+.workspace .balance-hero.atlas-worth,
+.workspace .atlas-mini-card {
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 42%, transparent), 0 8px 28px -12px #0f171514;
+}
+.workspace[data-theme="dark"] .atlas-net-worth,
+.workspace[data-theme="dark"] .balance-hero.atlas-worth,
+.workspace[data-theme="dark"] .atlas-mini-card {
+  box-shadow: inset 0 1px 0 #7ce3bd29, inset 0 0 0 1px #7ce3bd1c, 0 14px 36px -14px #00000075;
+}
+.workspace .atlas-chart-trace {
+  filter: drop-shadow(0 3px 8px color-mix(in srgb, var(--green) 24%, transparent));
+}
+.workspace[data-theme="dark"] .atlas-chart-trace {
+  filter: drop-shadow(0 4px 10px color-mix(in srgb, var(--atlas-accent) 34%, transparent));
+}
+.workspace .atlas-chart-point::after {
+  content: ""; position: absolute; inset: -5px; border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--green) 55%, transparent); pointer-events: none;
+}
+.workspace .atlas-21-bar-col:hover .atlas-21-bar,
+.workspace .atlas-21-bar-col[data-active="true"] .atlas-21-bar {
+  filter: brightness(1.06);
+}
+.workspace .atlas-21-kpi-icon,
+.workspace .atlas-nav-icon,
+.workspace .atlas-brand-icon,
+.workspace .atlas-brief-mark,
+.workspace .assistant-mark,
+.workspace .atlas-assistant-orbit {
+  transition: transform .22s cubic-bezier(.22, 1, .36, 1), background-color .18s ease, box-shadow .22s ease;
+}
+.workspace .atlas-21-metric-cell:hover .atlas-21-kpi-icon {
+  transform: scale(1.08);
+}
+.workspace .atlas-inline-link .icon,
+.workspace .atlas-page-brief button .icon:last-child,
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-starters > button > .icon:last-child,
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-message-sources button .icon:last-child {
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1);
+}
+.workspace .atlas-inline-link:hover .icon,
+.workspace .atlas-page-brief button:hover .icon:last-child,
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-chat-starters > button:hover > .icon:last-child,
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-message-sources button:hover .icon:last-child {
+  transform: translateX(2px);
+}
+
+/* Assistant Editions orbit & floating button luminescence */
+:is(.workspace, .assistant-sheet) .atlas-chat .atlas-assistant-orbit {
+  position: relative;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--green) 6%, transparent), inset 0 1px 0 color-mix(in srgb, #ffffff 35%, transparent);
+}
+.assistant-sheet {
+  box-shadow: var(--shadow-lg), inset 0 1px 0 color-mix(in srgb, #ffffff 35%, transparent);
+}
+:is(:root[data-theme="dark"], html:has(.workspace[data-theme="dark"])) .assistant-sheet {
+  box-shadow: var(--shadow-lg), inset 0 1px 0 #7ce3bd26, 0 0 0 1px #252f38;
+}
+.workspace > .content .assistant-floating:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--atlas-action) 34%, transparent);
+}
+
+/* Keyframes active only when motion is allowed */
+@keyframes atlas-login-spin { to { transform: rotate(360deg); } }
+@keyframes atlas-beacon-pulse {
+  0% { transform: scale(.85); opacity: .85; }
+  75% { transform: scale(1.9); opacity: 0; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .atlas-login-rings { animation: atlas-login-spin 90s linear infinite; }
+  .workspace[data-motion="full"] .atlas-chart-point::after {
+    animation: atlas-beacon-pulse 2.6s cubic-bezier(.22, 1, .36, 1) infinite;
+  }
+}
+.workspace[data-motion="reduced"] .atlas-chart-point::after,
+.workspace[data-motion="reduced"] .atlas-atmosphere-grid,
+.workspace[data-motion="reduced"] .atlas-atmosphere-orbit {
+  animation: none !important; transform: none !important;
+}

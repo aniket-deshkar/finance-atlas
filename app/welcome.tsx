@@ -53,27 +53,41 @@ export function Welcome(props: WelcomeProps) {
   const checkCaps = (event: KeyboardEvent<HTMLInputElement>) => setCapsLock(event.getModifierState("CapsLock"));
 
   return <main className="atlas-welcome" data-state={checking ? "checking" : unlocking ? "unlock" : "create"}>
-    <div className="atlas-login-lights" aria-hidden="true"><i /><i /><i /></div>
-    <section className="atlas-welcome-story" aria-hidden="true">
+    <div className="atlas-login-lights" aria-hidden="true">
+      <div className="atlas-login-grid" />
+      <svg className="atlas-login-rings" viewBox="0 0 600 600" fill="none">
+        <circle cx="300" cy="300" r="148" stroke="currentColor" strokeWidth="1" strokeDasharray="4 6" />
+        <circle cx="300" cy="300" r="218" stroke="currentColor" strokeWidth="1" />
+        <circle cx="300" cy="300" r="286" stroke="currentColor" strokeWidth="1" strokeDasharray="2 8" />
+      </svg>
+      <i /><i /><i />
+    </div>
+    <motion.section
+      className="atlas-welcome-story"
+      aria-hidden="true"
+      initial={reduced ? false : {opacity: 0, y: 12}}
+      animate={{opacity: 1, y: 0}}
+      transition={reduced ? {duration: 0} : {duration: 0.4, ease: [0.22, 1, 0.36, 1]}}
+    >
       <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
       <div className="atlas-welcome-editorial">
-        <span className="atlas-welcome-badge">Local-first encrypted vault</span>
+        <span className="atlas-welcome-badge"><i className="atlas-editions-dot" aria-hidden="true" />Local-first encrypted vault · Edition 02</span>
         <h2>Private ledger. Zero lock-in.</h2>
         <p>Track bank accounts, credit cards, statements, and goals inside an AES-256-GCM vault sealed right on this device.</p>
       </div>
       <ul className="atlas-welcome-pillars">
-        <li><Icon name="shield" /><span>AES-256-GCM encryption · 600k PBKDF2 rounds</span></li>
-        <li><Icon name="file" /><span>Automatic bank &amp; credit card statement mapping</span></li>
-        <li><Icon name="sparkle" /><span>Opt-in encrypted Google Cloud sync &amp; AI</span></li>
+        <li><span className="atlas-pillar-icon"><Icon name="shield" /></span><span>AES-256-GCM encryption · 600k PBKDF2 rounds</span></li>
+        <li><span className="atlas-pillar-icon"><Icon name="file" /></span><span>Automatic bank &amp; credit card statement mapping</span></li>
+        <li><span className="atlas-pillar-icon"><Icon name="sparkle" /></span><span>Opt-in encrypted Google Cloud sync &amp; AI</span></li>
       </ul>
-    </section>
+    </motion.section>
 
     <section className="atlas-welcome-entry" aria-labelledby="atlas-welcome-title">
       <motion.div
         className="atlas-welcome-card"
-        initial={reduced ? false : {opacity: 0, y: 10, scale: 0.99}}
+        initial={reduced ? false : {opacity: 0, y: 14, scale: 0.985}}
         animate={{opacity: 1, y: 0, scale: 1}}
-        transition={reduced ? {duration: 0} : {duration: 0.34, ease: [0.22, 1, 0.36, 1]}}
+        transition={reduced ? {duration: 0} : {duration: 0.38, delay: 0.05, ease: [0.22, 1, 0.36, 1]}}
       >
         <div className="atlas-welcome-card-top">
           <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>

@@ -1,4 +1,5 @@
 import {useEffect, useEffectEvent, useRef, useState, type ReactNode} from "react";
+import {motion, useReducedMotion} from "motion/react";
 import {Button, Dialog, Portal, Textarea} from "@chakra-ui/react";
 import {assistantFact, localAnswer, usd, type Fact, type Model, type Turn, type Usage, type WebSource} from "../lib/assistant";
 import {attributedAnswer, publicTopic, publicTopicLabels, savingsAnswer} from "../lib/finance-answers";
@@ -99,6 +100,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   renderDocuments: (onReference: (document: AttachedDocument) => void) => ReactNode;
 }) {
   const full = view === "Assistant";
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [floating, setFloating] = useState(false);
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -299,14 +301,25 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
           <h2>{full ? "What’s your next money move?" : "Ask about your money"}</h2>
           <p>{full ? "Check your spending, plan a goal, or look up a payment." : "Choose a prompt below or ask your own question."}</p>
         </div>}
-        {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 4).map(item => <button
-          type="button" key={item.label} aria-label={item.label} title={item.text} onClick={() => chooseStarter(item)}>
+        {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 4).map((item, idx) => <motion.button
+          type="button" key={item.label} aria-label={item.label} title={item.text} onClick={() => chooseStarter(item)}
+          initial={reduced ? false : {opacity: 0, y: 8}}
+          animate={{opacity: 1, y: 0}}
+          transition={reduced ? {duration: 0} : {duration: 0.28, delay: idx * 0.045, ease: [0.22, 1, 0.36, 1]}}>
           <span className="atlas-starter-icon"><Icon name={item.icon} /></span><span className="atlas-starter-copy"><strong>{item.label}</strong><small>{item.text}</small></span><Icon name="right" />
-        </button>)}</div>}
+        </motion.button>)}</div>}
         {!memoryVisible && <p role="status" className="atlas-chat-loading-note">Opening encrypted conversation…</p>}
         {(memoryVisible ? turns : []).map((turn,i) => turn.role === "user"
-          ? <article className="atlas-message" data-role="user" key={i}><small className="sr-only">You</small><div className="atlas-message-bubble"><p>{turn.text}</p></div></article>
-          : <article className="atlas-message" data-role="assistant" key={i}>
+          ? <motion.article className="atlas-message" data-role="user" key={i}
+              initial={reduced ? false : {opacity: 0, y: 10, scale: 0.99}}
+              animate={{opacity: 1, y: 0, scale: 1}}
+              transition={reduced ? {duration: 0} : {duration: 0.24, ease: [0.22, 1, 0.36, 1]}}>
+              <small className="sr-only">You</small><div className="atlas-message-bubble"><p>{turn.text}</p></div>
+            </motion.article>
+          : <motion.article className="atlas-message" data-role="assistant" key={i}
+              initial={reduced ? false : {opacity: 0, y: 10, scale: 0.995}}
+              animate={{opacity: 1, y: 0, scale: 1}}
+              transition={reduced ? {duration: 0} : {duration: 0.28, ease: [0.22, 1, 0.36, 1]}}>
               <div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="bot" /></div>
               <div className="atlas-message-content">
                 <div className="atlas-message-head"><small>Assistant</small><button type="button" className="atlas-copy-btn" aria-label={copiedIndex === i ? "Copied response" : "Copy response"} title="Copy response" onClick={() => copyReply(turn.text, i)}><Icon name={copiedIndex === i ? "check" : "copy"} /></button></div>
@@ -317,7 +330,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
                     <a href={source.url} target="_blank" rel="noopener noreferrer"><span>{source.title}</span><Icon name="external" /></a>
                   </li>)}</ul></div>}
               </div>
-            </article>)}
+            </motion.article>)}
         {loading && <><article className="atlas-message" data-role="user"><small className="sr-only">You</small><div className="atlas-message-bubble"><p>{rawQuestion}</p></div></article>
           <article className="atlas-message" data-role="assistant"><div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="bot" /></div><div className="atlas-message-content"><div className="atlas-message-head"><small>Assistant</small></div><p className="atlas-thinking"><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Thinking through your figures…</p></div></article></>}
       </div>

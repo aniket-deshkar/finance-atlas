@@ -2,7 +2,7 @@
 
 **What if your financial life could answer back?** Bank accounts, card statements, due dates and savings goals often live in different places. Finance Atlas explores how to bring them into a private workspace, and how an assistant can help explain the numbers.
 
-Explore the [interactive fictional-data demo](https://finance-atlas-demo-28fd15da.web.app/) or open the [private workspace](https://project-28fd15da-8fbd-4bb6-99e.web.app/). The demo runs the real workspace on a separate browser origin with sample records, no login and on-device Assistant answers. Changes stay in the visitor's browser; do not enter real financial information. Cloud AI and owner backup are disabled in the demo. The private workspace supports on-device use; its Google-backed cloud features are restricted to the configured owner.
+Explore the [interactive fictional-data demo](https://finance-atlas-demo-28fd15da.web.app/) or open the [private workspace](https://myatlas.web.app/). The demo runs the real workspace on a separate browser origin with sample records, no login and on-device Assistant answers. Changes stay in the visitor's browser; do not enter real financial information. Cloud AI and owner backup are disabled in the demo. The private workspace supports on-device use; its Google-backed cloud features are restricted to the configured owner.
 
 ![Workspace welcome screen](docs/screenshots/welcome.png)
 

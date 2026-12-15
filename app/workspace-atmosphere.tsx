@@ -37,5 +37,10 @@ export function WorkspaceAtmosphere({reduced}: {reduced: boolean}) {
     };
   }, [reduced]);
 
-  return <div className="atlas-atmosphere" ref={layer} aria-hidden="true" />;
+  return (
+    <div className="atlas-atmosphere" ref={layer} aria-hidden="true">
+      <div className="atlas-atmosphere-grid" />
+      <div className="atlas-atmosphere-orbit" />
+    </div>
+  );
 }

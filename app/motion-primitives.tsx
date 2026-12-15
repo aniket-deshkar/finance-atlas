@@ -20,9 +20,9 @@ export function ViewStage({
     <motion.div
       key={viewKey}
       className={className}
-      initial={reduced ? false : {opacity: 0, y: 8}}
-      animate={{opacity: 1, y: 0}}
-      transition={reduced ? {duration: 0} : {duration: 0.24, ease: EASE_OUT}}
+      initial={reduced ? false : {opacity: 0, y: 10, scale: 0.994}}
+      animate={{opacity: 1, y: 0, scale: 1}}
+      transition={reduced ? {duration: 0} : {duration: 0.28, ease: EASE_OUT}}
     >
       {children}
     </motion.div>
@@ -43,12 +43,12 @@ export function StaggerTile({
   return (
     <motion.div
       className={className}
-      initial={reduced ? false : {opacity: 0, y: 8}}
-      animate={{opacity: 1, y: 0}}
+      initial={reduced ? false : {opacity: 0, y: 12, scale: 0.988}}
+      animate={{opacity: 1, y: 0, scale: 1}}
       transition={
         reduced
           ? {duration: 0}
-          : {duration: 0.26, delay: Math.min(index * 0.04, 0.2), ease: EASE_OUT}
+          : {duration: 0.32, delay: Math.min(index * 0.045, 0.24), ease: EASE_OUT}
       }
     >
       {children}

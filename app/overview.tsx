@@ -49,7 +49,10 @@ function HistoryChart({points, current, select, reduced}: {points: HistoryPoint[
             transition={reduced ? {duration: 0} : {duration: 0.72, ease: [0.22, 1, 0.36, 1]}}
           />
         </g>
-        {active && <line className="atlas-chart-marker" x1={active.x} x2={active.x} y1={active.y} y2="122" />}
+        {active && <>
+          <line className="atlas-chart-marker" x1={active.x} x2={active.x} y1={10} y2="122" />
+          <line className="atlas-chart-marker is-horizontal" x1="0" x2="720" y1={active.y} y2={active.y} />
+        </>}
       </svg>
       {active && <span className="atlas-chart-point" aria-hidden="true" style={{left: `${active.x / 720 * 100}%`, top: `${active.y / 126 * 100}%`}} />}
       <div className="atlas-chart-hit" style={{gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))`}}>
@@ -249,13 +252,16 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
 
       {widgetVisible(ledger, "kpiCards") && (
         <div className="atlas-cycle atlas-21-metrics" aria-label="Reporting period totals">
-          {metrics.map(metric => (
-            <button
+          {metrics.map((metric, idx) => (
+            <motion.button
               key={metric.label}
               type="button"
               className="atlas-kpi atlas-21-metric-cell"
               hidden={metric.target === "Payment calendar" && !widgetVisible(ledger, "upcomingBills")}
               onClick={() => navigate(metric.target)}
+              initial={reduced ? false : {opacity: 0, y: 10}}
+              animate={{opacity: 1, y: 0}}
+              transition={reduced ? {duration: 0} : {duration: 0.28, delay: 0.06 + idx * 0.04, ease: [0.22, 1, 0.36, 1]}}
             >
               <div className="atlas-21-kpi-top">
                 <small>{metric.label}</small>
@@ -269,7 +275,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
               ) : (
                 <span className="atlas-21-kpi-note" data-tone={metric.tone}>{metric.note}</span>
               )}
-            </button>
+            </motion.button>
           ))}
         </div>
       )}
