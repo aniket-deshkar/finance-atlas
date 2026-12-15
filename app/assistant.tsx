@@ -21,6 +21,22 @@ type Source = {view: View; id?: string};
 type AttachedDocument = ExtractedDocument & {staged?: Staged[]};
 const label = (view: View) => view === "Overview" ? "Dashboard" : view;
 const sourceViews = views.filter(view => !["Assistant", "Data & settings", "Documents", "Receipts", "Cashback", "Reconciliation"].includes(view));
+
+function renderInlineAmounts(line: string): ReactNode {
+  const parts = line.split(/(₹[\d,]+(?:\.\d{1,2})?)/g);
+  return parts.map((part, index) => index % 2 === 1 ? <span className="atlas-msg-num" key={index}>{part}</span> : part);
+}
+
+function FormattedAnswer({text}: {text: string}) {
+  const blocks = text.split(/\n{2,}/).filter(Boolean);
+  return <div className="atlas-message-body">{blocks.map((block, index) => {
+    const lines = block.split("\n").map(line => line.trimEnd()).filter(Boolean);
+    if (lines.length > 1 && lines.every(line => /^[-•]\s+/.test(line))) {
+      return <ul key={index}>{lines.map((line, i) => <li key={i}>{renderInlineAmounts(line.replace(/^[-•]\s+/, ""))}</li>)}</ul>;
+    }
+    return <p key={index}>{lines.map((line, i) => <span key={i}>{i > 0 && <br />}{renderInlineAmounts(line)}</span>)}</p>;
+  })}</div>;
+}
 const starters: {label: string; text: string; view: View; icon: IconName}[] = [
   {label: "Plan a trip", text: "Can I save ₹20,000 monthly for an international trip?", view: "Goals", icon: "goals"},
   {label: "Review my spending", text: "Am I within my budget?", view: "Monthly budget", icon: "wallet"},
@@ -105,8 +121,20 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   const conversation = useRef<HTMLDivElement>(null);
   const review = useRef<HTMLDivElement>(null);
   const [cloudStatus, setCloudStatus] = useState<"disconnected" | "loading" | "ready" | "error">("disconnected");
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const copyTimer = useRef<number | null>(null);
   const alive = useRef(true);
   const displayed = full || floating;
+  useEffect(() => () => {if (copyTimer.current) window.clearTimeout(copyTimer.current);}, []);
+  function copyReply(text: string, index: number) {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(text).then(() => {
+      if (!alive.current) return;
+      setCopiedIndex(index);
+      if (copyTimer.current) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => {if (alive.current) setCopiedIndex(null);}, 1600);
+    }).catch(() => {});
+  }
   useEffect(() => {
     const ask = (event: Event) => {
       if (privacy || loading) return;
@@ -251,57 +279,69 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   const empty = !turns.length && !loading;
   const chat = <section className={"atlas-chat assistant-workspace " + (full ? "panel atlas-content-enter" : "")} data-mode={full ? "page" : "sheet"} data-empty={empty}>
       <header className="atlas-chat-bar"><div className="atlas-chat-heading"><span className="assistant-mark"><Icon name="sparkle" /></span>
-        {full ? <strong>Assistant</strong> : <Dialog.Title>Assistant</Dialog.Title>}
+        <div className="atlas-chat-title-group">
+          {full ? <strong>Assistant</strong> : <Dialog.Title>Assistant</Dialog.Title>}
+          <div className="atlas-chat-subline">
+            <span className="atlas-chat-status" data-ready={cloudStatus === "ready" && Boolean(model)}>{cloudStatus === "ready" && model ? "Assistant ready" : "On-device"}</span>
+            <span aria-hidden="true">·</span>
+            <span className="atlas-memory-badge" title="Conversation is encrypted in this vault. Recent chat is included in the cloud review when selected.">{memoryReady ? `${turns.length} ${turns.length === 1 ? "message" : "messages"}` : "Opening memory…"}</span>
+          </div>
+        </div>
       </div><div className="atlas-chat-actions">
-        <span className="atlas-chat-status">{cloudStatus === "ready" && model ? "Assistant ready" : "On-device"}</span>
-        <span className="atlas-memory-badge" title="Conversation is encrypted in this vault. Recent chat is included in the cloud review when selected.">{memoryReady ? `Memory · ${turns.length} messages` : "Opening memory…"}</span>
+        {!privacy && turns.length > 0 && <button type="button" className="atlas-chat-tool" aria-label="Clear chat" title="Clear chat" disabled={loading} onClick={() => setConfirmClear(true)}><Icon name="trash" /></button>}
         {!full && <button type="button" className="atlas-chat-tool" aria-label="Open full Assistant" title="Open full Assistant" onClick={() => {navigate("Assistant");setFloating(false);}}><Icon name="expand" /></button>}
         {!full && <Dialog.CloseTrigger asChild><button className="atlas-chat-tool" aria-label="Close Assistant" title="Close Assistant" type="button"><Icon name="close" /></button></Dialog.CloseTrigger>}
-        {!privacy && full && turns.length > 0 && <button className="atlas-chat-tool" aria-label="Clear chat" title="Clear chat" disabled={loading} onClick={() => setConfirmClear(true)}><Icon name="trash" /></button>}
       </div></header>
       {privacy ? <p className="atlas-chat-private">Show amounts to open your conversation and send questions.</p> : <>
       <div ref={conversation} className="atlas-chat-history" role="log" aria-label="Conversation">
         {empty && <div className="atlas-chat-intro">
           <div className="atlas-assistant-orbit" aria-hidden="true"><Icon name="sparkle" /></div>
           <h2>{full ? "What’s your next money move?" : "Ask about your money"}</h2>
-          <p>{full ? "Check your spending, plan a goal, or look up a payment." : "Choose a prompt or ask your own question."}</p>
+          <p>{full ? "Check your spending, plan a goal, or look up a payment." : "Choose a prompt below or ask your own question."}</p>
         </div>}
-        {!memoryVisible && <p role="status">Opening encrypted conversation…</p>}
-        {(memoryVisible ? turns : []).map((turn,i) => <article className="atlas-message" data-role={turn.role} key={i}>
-          <small>{turn.role === "user" ? "You" : "Assistant"}</small><p>{turn.text}</p>
-          {turn.sources?.map(source => <button key={source.ref} onClick={() => {navigate(source.view,source.id);setFloating(false);}}>{source.label}</button>)}
-          {turn.web && <div className="atlas-chat-web"><strong>Public research</strong><p>{turn.web.answer}</p>
-            <ul>{turn.web.sources.map((source, index) => /^https:\/\//.test(source.url) && <li key={source.url + index}>
-              <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
-            </li>)}</ul></div>}
-        </article>)}
-        {loading && <><article className="atlas-message" data-role="user"><small>You</small><p>{rawQuestion}</p></article>
-          <article className="atlas-message" data-role="assistant"><small>Assistant</small><p><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Preparing your answer…</p></article></>}
+        {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 4).map(item => <button
+          type="button" key={item.label} aria-label={item.label} title={item.text} onClick={() => chooseStarter(item)}>
+          <span className="atlas-starter-icon"><Icon name={item.icon} /></span><span className="atlas-starter-copy"><strong>{item.label}</strong><small>{item.text}</small></span><Icon name="right" />
+        </button>)}</div>}
+        {!memoryVisible && <p role="status" className="atlas-chat-loading-note">Opening encrypted conversation…</p>}
+        {(memoryVisible ? turns : []).map((turn,i) => turn.role === "user"
+          ? <article className="atlas-message" data-role="user" key={i}><small className="sr-only">You</small><div className="atlas-message-bubble"><p>{turn.text}</p></div></article>
+          : <article className="atlas-message" data-role="assistant" key={i}>
+              <div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="sparkle" /></div>
+              <div className="atlas-message-content">
+                <div className="atlas-message-head"><small>Assistant</small><button type="button" className="atlas-copy-btn" aria-label={copiedIndex === i ? "Copied response" : "Copy response"} title="Copy response" onClick={() => copyReply(turn.text, i)}><Icon name={copiedIndex === i ? "check" : "copy"} /></button></div>
+                <FormattedAnswer text={turn.text} />
+                {Boolean(turn.sources?.length) && <div className="atlas-message-sources">{turn.sources!.map(source => <button type="button" key={source.ref} onClick={() => {navigate(source.view,source.id);setFloating(false);}}><span>{source.label}</span><Icon name="right" /></button>)}</div>}
+                {turn.web && <div className="atlas-chat-web"><strong>Public research</strong><p>{turn.web.answer}</p>
+                  <ul>{turn.web.sources.map((source, index) => /^https:\/\//.test(source.url) && <li key={source.url + index}>
+                    <a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+                  </li>)}</ul></div>}
+              </div>
+            </article>)}
+        {loading && <><article className="atlas-message" data-role="user"><small className="sr-only">You</small><div className="atlas-message-bubble"><p>{rawQuestion}</p></div></article>
+          <article className="atlas-message" data-role="assistant"><div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="sparkle" /></div><div className="atlas-message-content"><div className="atlas-message-head"><small>Assistant</small></div><p className="atlas-thinking"><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Thinking through your figures…</p></div></article></>}
       </div>
-      {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 4).map(item => <button
-        type="button" key={item.label} aria-label={item.label} title={item.text} onClick={() => chooseStarter(item)}>
-        <span className="atlas-starter-icon"><Icon name={item.icon} /></span><span className="atlas-starter-copy"><strong>{item.label}</strong><small>{item.text}</small></span><Icon name="right" />
-      </button>)}</div>}
       <form className="assistant-composer" onSubmit={event => {event.preventDefault();requestSend();}}>
         {attachments.length > 0 && <div className="atlas-chat-chips">{attachments.map(item => <button type="button" key={item.link.ref}
           disabled={loading} aria-label={"Remove reference to " + item.link.label}
           title={item.fact.start + " to " + item.fact.end}
           onClick={() => {if (item.link.view === "Documents") setLinkedDocument(null);
             else setSources(values => values.filter(x => x.view !== item.link.view));setApproval("");}}>{item.link.label}<Icon name="close" /></button>)}</div>}
-        <label><span className="sr-only">Your question</span><Textarea unstyled name="assistantQuestion" autoComplete="off" ref={composer} rows={2} maxLength={1600} value={question} disabled={loading} onChange={event => {
+        <label className="atlas-composer-field"><span className="sr-only">Your question</span><Textarea unstyled name="assistantQuestion" autoComplete="off" ref={composer} rows={1} maxLength={1600} value={question} disabled={loading} onChange={event => {
           setQuestion(event.target.value);setApproval("");
         }} onKeyDown={event => {if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();requestSend();
         }}} placeholder="Ask about your finances…" /></label>
         <div className="atlas-chat-composer-tools">
-          <div className="atlas-chat-attachments"><label><span className="sr-only">Reference another tab</span>
+          <div className="atlas-chat-attachments"><label className="atlas-context-picker"><span className="sr-only">Reference another tab</span>
+            <span className="atlas-context-pill" aria-hidden="true"><Icon name="plus" /><span>Add context</span><Icon name="down" className="atlas-context-caret" /></span>
             <select name="assistantReference" value="" disabled={loading} onChange={event => {if(event.target.value) attach({view:event.target.value as View});}}>
-              <option value="">+ Add context</option>{sourceViews.map(item => <option value={item} key={item}>{label(item)}</option>)}
+              <option value="">Add context</option>{sourceViews.map(item => <option value={item} key={item}>{label(item)}</option>)}
             </select></label>
-            {full && <button type="button" aria-expanded={attachment} disabled={loading} onClick={() => setAttachment(!attachment)}><Icon name="file" />Document</button>}
+            {full && <button type="button" aria-expanded={attachment} disabled={loading} onClick={() => setAttachment(!attachment)}><Icon name="file" /><span>Document</span></button>}
             {model && turns.length > 0 && <label className="atlas-chat-include-history"><input type="checkbox" name="includeHistory" disabled={loading} checked={includeHistory} onChange={event => {
               setIncludeHistory(event.target.checked);setApproval("");
-            }} />Recent chat</label>}
+            }} /><span>Recent chat</span></label>}
           </div>
           <Button unstyled type="submit" className="primary assistant-send" aria-label="Send question" title="Send question" disabled={!canSend}><Icon name="send" /></Button>
         </div>

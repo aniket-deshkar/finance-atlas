@@ -43,6 +43,8 @@ const paths = {
   transfer: <path d="M3 7h18m-4-4 4 4-4 4M21 17H3m4-4-4 4 4 4" />,
   house: <><path d="m3 10 9-7 9 7M5 9v12h14V9M9 21v-7h6v7" /></>,
   shield: <><path d="M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7zM8 12l3 3 5-6" /></>,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></>,
+  check: <path d="m5 12 5 5 10-10" />,
   more: <><circle cx="12" cy="5" r=".7" /><circle cx="12" cy="12" r=".7" /><circle cx="12" cy="19" r=".7" /></>
 } satisfies Record<string, ReactNode>;
 
