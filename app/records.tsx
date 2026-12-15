@@ -629,7 +629,7 @@ export function SettingsExtras(props: FeatureProps & {
         <div className="atlas-security-item">
           <div>
             <strong><Icon name="file" /> 2. Documents &amp; Assistant history</strong>
-            <p className="muted" role="status">{deviceBusy ? "Preparing device library…" : libraryPrepared ? "Download prepared. Check that your browser saved the file." : libraryStatus === "checking" ? "Checking this vault’s device library…" : libraryStatus === "empty" ? "No device library records were found for this vault on this device." : libraryStatus === "unknown" ? "Could not check this device library. Try the individual export below." : "Encrypted originals, extracted statements, and chat logs on this device."}</p>
+            <p className="muted" role="status">{deviceBusy ? "Preparing device library…" : libraryPrepared ? "Download prepared. Check that your browser saved the file." : libraryStatus === "checking" ? "Checking this vault’s device library…" : libraryStatus === "empty" ? "No device library records were found for this vault on this device." : libraryStatus === "unknown" ? "Could not check this device library. Try the individual export below." : "A separate device library backup is needed."}</p>
             <p className="muted">Cloud ledger sync does not include the device library.</p>
             <p className="muted" role="status">{libraryRestore}</p>
             {deviceMessage && <p role="status">{deviceMessage}</p>}
