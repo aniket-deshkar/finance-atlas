@@ -105,7 +105,7 @@ export function Welcome(props: WelcomeProps) {
               )}
             </div>
             {!unlocking && <div className="atlas-welcome-field"><label htmlFor="vault-confirm">Confirm passphrase</label>
-              <input id="vault-confirm" name="confirm" type="password" required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} /></div>}
+              <input id="vault-confirm" name="confirm" type={revealed ? "text" : "password"} required minLength={12} maxLength={128} autoComplete="new-password" disabled={busy} /></div>}
             {error && <p className="error atlas-welcome-error" role="alert">{error}</p>}
             <button type="submit" className="primary atlas-welcome-submit" disabled={busy}>
               {busy ? "Working…" : unlocking ? "Unlock workspace" : "Create workspace"}<Icon name="right" />

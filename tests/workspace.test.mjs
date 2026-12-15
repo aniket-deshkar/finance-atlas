@@ -189,58 +189,58 @@ test("HDFC PIXEL consolidated statement auto-detects card, parses all 9 rows, ma
   const pages = [[
     "Consolidated Summary of your PIXEL Card(s)",
     "HDFC BANK",
-    "Credit Card No.\t442144-xxxxxx-7057",
-    "Credit Card No.\t652989-xxxxxx-8078",
+    "Credit Card No.\t411111-xxxxxx-1042",
+    "Credit Card No.\t652000-xxxxxx-2088",
     "Statement Date\t25 Nov 2026\tBilling Cycle\t26 Oct - 25 Nov 2026",
     "OPENING BALANCE\tPAYMENTS/CREDITS\tPURCHASES/DEBITS\tFINANCE CHARGES\tTOTAL AMOUNT DUE",
     "₹3,775.18\t₹3,775.18\t₹6,128.42\t₹0.00\t₹6,128.42",
     "TOTAL CREDIT LIMIT\tAVAILABLE CREDIT LIMIT\tMINIMUM DUE\tDUE DATE",
     "₹30,000.00\t₹23,871.58\t₹306.42\t15 Dec 2026",
-    "Card no. XX7057 - Visa",
+    "Card no. XX1042 - Visa",
     "Domestic Transactions",
     "DATE & TIME\tTRANSACTION DESCRIPTION\tCASHPOINTS\tAMOUNT",
-    "29 Oct 2026, 13:44\tL N FOODS Nagpur IND\t+1\t₹130.00",
-    "30 Oct 2026, 12:09\tHP AUTOCARE CENTRE HIN NAGPUR IND\t₹212.48",
-    "06 Nov 2026, 15:49\tM S DOOZ PLANET NAGPUR IND\t+5\t₹548.00",
-    "06 Nov 2026, 14:58\tLIFE STYLE INTERNATION NAGPUR IND\t+34\t₹3,495.00",
+    "29 Oct 2026, 13:44\tBISTRO FOODS PUNE IND\t+1\t₹130.00",
+    "30 Oct 2026, 12:09\tNORTHSIDE AUTOCARE FUEL PUNE IND\t₹212.48",
+    "06 Nov 2026, 15:49\tMERCHANT MART PUNE IND\t+5\t₹548.00",
+    "06 Nov 2026, 14:58\tWESTSIDE CLOTHING PUNE IND\t+34\t₹3,495.00",
     "10 Nov 2026, 00:00\tPayment received - Debit card\t+₹3,775.18",
-    "12 Nov 2026, 13:57\tLALIT ATOMOBILES NAGPUR IND\t₹202.36",
-    "12 Nov 2026, 13:33\tM S DOOZ PLANET NAGPUR IND\t+5\t₹580.00",
-    "17 Nov 2026, 11:32\tINDUSTRIAL SERVICE STA NAGPUR IND\t₹260.58",
-    "18 Nov 2026, 14:35\tM S DOOZ PLANET NAGPUR IND\t+7\t₹700.00",
+    "12 Nov 2026, 13:57\tMETRO FUEL AUTOMOBILES PUNE IND\t₹202.36",
+    "12 Nov 2026, 13:33\tMERCHANT MART PUNE IND\t+5\t₹580.00",
+    "17 Nov 2026, 11:32\tHIGHWAY SERVICE STATION FUEL PUNE IND\t₹260.58",
+    "18 Nov 2026, 14:35\tMERCHANT MART PUNE IND\t+7\t₹700.00",
     "Reward Points Summary",
     "OPENING BALANCE\tEARNED\tDISBURSED\tCLOSING BALANCE",
     "1127\t52\t1128\t51"
   ].join("\n")];
 
   let ledger = addAccount(blank(), {id: "bank", name: "HDFC Savings", type: "bank", opening: 20000, openingDate: "2026-01-01", institution: "hdfc"});
-  ledger = addAccount(ledger, {id: "pixel7057", name: "HDFC PIXEL Visa", type: "credit", opening: 3775.18, openingDate: "2026-01-01", institution: "hdfc", messageEnding: "7057"});
-  ledger = addAccount(ledger, {id: "pixel8078", name: "HDFC PIXEL RuPay", type: "credit", opening: 0, openingDate: "2026-01-01", institution: "hdfc", messageEnding: "8078"});
+  ledger = addAccount(ledger, {id: "pixel1042", name: "HDFC PIXEL Visa", type: "credit", opening: 3775.18, openingDate: "2026-01-01", institution: "hdfc", messageEnding: "1042"});
+  ledger = addAccount(ledger, {id: "pixel2088", name: "HDFC PIXEL RuPay", type: "credit", opening: 0, openingDate: "2026-01-01", institution: "hdfc", messageEnding: "2088"});
 
   const detected = detectStatementAccount("pixel_nov_2026.pdf", pages.join("\n"), ledger);
-  assert.equal(detected?.accountId, "pixel7057");
+  assert.equal(detected?.accountId, "pixel1042");
   assert.equal(detected?.detectedKind, "credit");
 
-  // Also verify PUA-encoded card digits in raw PDF text still auto-detect pixel7057
-  const puaSample = pages[0].replace(/7057/g, encode("7057")).replace(/8078/g, encode("8078"));
-  assert.equal(detectStatementAccount("statement.pdf", puaSample, ledger)?.accountId, "pixel7057");
+  // Also verify PUA-encoded card digits in raw PDF text still auto-detect pixel1042
+  const puaSample = pages[0].replace(/1042/g, encode("1042")).replace(/2088/g, encode("2088"));
+  assert.equal(detectStatementAccount("statement.pdf", puaSample, ledger)?.accountId, "pixel1042");
 
   const csv = statementCsvFromText(pages);
   assert.ok(csv, "statementCsvFromText should parse plain-text HDFC PIXEL PDF");
 
-  const reviewed = reviewStatement(csv, ledger, "pixel7057", "2026-11-25");
+  const reviewed = reviewStatement(csv, ledger, "pixel1042", "2026-11-25");
   assert.deepEqual(reviewed.issues, []);
   assert.equal(reviewed.entries.length, 9);
   assert.deepEqual(reviewed.entries.map(item => [item.entry.date, item.entry.note, item.signed, item.entry.category, item.selected]), [
-    ["2026-10-29", "L N FOODS Nagpur IND", -13000, "Food", true],
-    ["2026-10-30", "HP AUTOCARE CENTRE HIN NAGPUR IND", -21248, "Transportation", true],
-    ["2026-11-06", "M S DOOZ PLANET NAGPUR IND", -54800, "Other Expenses", true],
-    ["2026-11-06", "LIFE STYLE INTERNATION NAGPUR IND", -349500, "Clothing", true],
+    ["2026-10-29", "BISTRO FOODS PUNE IND", -13000, "Food", true],
+    ["2026-10-30", "NORTHSIDE AUTOCARE FUEL PUNE IND", -21248, "Transportation", true],
+    ["2026-11-06", "MERCHANT MART PUNE IND", -54800, "Other Expenses", true],
+    ["2026-11-06", "WESTSIDE CLOTHING PUNE IND", -349500, "Clothing", true],
     ["2026-11-10", "Payment received - Debit card", 377518, "Other Expenses", false],
-    ["2026-11-12", "LALIT ATOMOBILES NAGPUR IND", -20236, "Transportation", true],
-    ["2026-11-12", "M S DOOZ PLANET NAGPUR IND", -58000, "Other Expenses", true],
-    ["2026-11-17", "INDUSTRIAL SERVICE STA NAGPUR IND", -26058, "Transportation", true],
-    ["2026-11-18", "M S DOOZ PLANET NAGPUR IND", -70000, "Other Expenses", true]
+    ["2026-11-12", "METRO FUEL AUTOMOBILES PUNE IND", -20236, "Transportation", true],
+    ["2026-11-12", "MERCHANT MART PUNE IND", -58000, "Other Expenses", true],
+    ["2026-11-17", "HIGHWAY SERVICE STATION FUEL PUNE IND", -26058, "Transportation", true],
+    ["2026-11-18", "MERCHANT MART PUNE IND", -70000, "Other Expenses", true]
   ]);
 
   const repaymentRow = reviewed.entries[4];
@@ -248,7 +248,7 @@ test("HDFC PIXEL consolidated statement auto-detects card, parses all 9 rows, ma
   const hint = inferStatementRowSuggestion(repaymentRow, ledger);
   assert.equal(hint?.type, "cardPayment");
   assert.equal(hint?.accountId, "bank");
-  assert.equal(hint?.toId, "pixel7057");
+  assert.equal(hint?.toId, "pixel1042");
 
   const mapped = reviewed.entries.map((item, idx) => idx === 4 && hint
     ? {...item, possible: "", selected: true, entry: {...item.entry, type: hint.type, accountId: hint.accountId, toId: hint.toId, category: ""}}

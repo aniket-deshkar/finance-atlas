@@ -722,11 +722,12 @@ export function ReportView({ledger, month, asOf}: FeatureProps) {
     </Panel><Panel title="Spending by category"><Table headers={["Category", "Planned", "Actual", "Difference"]}>
       {ledger.categories.expense.map(category => {
         const planned = minor(Number(row(row(ledger.budgets[month]).expense)[category]) || 0, 20_000_000_000), actual = categoryActual(ledger, month, "expense", category, asOf);
-        return <tr key={category}><td>{category}</td><td>{money(planned)}</td><td>{money(actual)}</td><td>{money(planned - actual)}</td></tr>;
+        const diff = planned - actual;
+        return <tr key={category}><td>{category}</td><td className="number">{money(planned)}</td><td className="number">{money(actual)}</td><td className={"number" + (diff > 0 ? " atlas-amt-pos" : diff < 0 ? " over-budget" : "")}>{money(diff)}</td></tr>;
       })}</Table></Panel>
     <Panel title="Largest expenses"><Table headers={["Date", "Description", "Category", "Amount"]}>{metrics.posted.filter(t => t.type === "expense" && t.signed > 0)
-      .sort((a, b) => b.signed - a.signed).slice(0, 10).map(t => <tr key={t.id}><td>{t.date}</td><td>{t.note}</td><td>{t.category}</td><td>{money(t.signed)}</td></tr>)}</Table></Panel>
+      .sort((a, b) => b.signed - a.signed).slice(0, 10).map(t => <tr key={t.id}><td>{t.date}</td><td>{t.note}</td><td>{t.category}</td><td className="number">{money(t.signed)}</td></tr>)}</Table></Panel>
     <Panel title="Upcoming cash payments"><Table headers={["Due", "Payment", "Amount"]}>{metrics.expected.filter(e => e.impact === "out").map(item =>
-      <tr key={item.id}><td>{item.date}</td><td>{item.name}</td><td>{money(item.amount)}</td></tr>)}</Table></Panel>
+      <tr key={item.id}><td>{item.date}</td><td>{item.name}</td><td className="number">{money(item.amount)}</td></tr>)}</Table></Panel>
   </div>;
 }

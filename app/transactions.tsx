@@ -74,7 +74,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
     <dl className="compact-details"><dt>Description</dt><dd>{detail.note || kinds[detail.type]}</dd><dt>Amount</dt><dd>{money(minor(detail.amount))}</dd>
       <dt>Date</dt><dd>{detail.date}</dd><dt>Account</dt><dd>{accountName(ledger, detail.accountId)}</dd><dt>Category</dt><dd>{detail.category || kinds[detail.type]}</dd>
       <dt>Linked plan</dt><dd>{String(detail.loanId || detail.serviceId || detail.billId || detail.cardStatementId || detail.receivableLoanId || "None")}</dd>
-      <dt>Reconciled</dt><dd>{row(row(ledger.settings.dailyV6).reconciled)[detail.id] ? "Yes" : "No"}</dd></dl>
+      <dt>Reconciled</dt><dd><StatusBadge tone={row(row(ledger.settings.dailyV6).reconciled)[detail.id] ? "success" : "neutral"} dot>{row(row(ledger.settings.dailyV6).reconciled)[detail.id] ? "Yes" : "No"}</StatusBadge></dd></dl>
     <div className="button-row section-gap"><button onClick={() => setOperation("notes")}>Edit description / category</button>
       {detail.date > asOf ? <><button onClick={() => setOperation("confirm")}>Confirm actual posting</button><button disabled={busy}
         onClick={() => setOperation("cancel")}>Cancel scheduled entry</button></> : !hasReversal(ledger, detail.id, asOf) && <button onClick={() => setOperation("reverse")}>Reverse entry</button>}
@@ -115,7 +115,7 @@ function SplitEditor(props: FeatureProps & {close: () => void}) {
     Array.from({length: count}, (_, i) => ({category: value(data, "category-" + i), amount: amount(data, "amount-" + i), note: value(data, "note-" + i)})), props.asOf))}>
     <Input name="date" label="Paid / charged on" type="date" initial={props.asOf} max={props.asOf} /><Input name="total" label="Total payment ₹" />
     <Select name="account" label="Payment account" options={props.ledger.accounts.map(a => ({id: a.id, name: a.name}))} />
-    <label>Number of parts<select value={count} onChange={e => setCount(Number(e.target.value))}>{[2, 3, 4, 5, 6, 8, 10, 12].map(n => <option key={n}>{n}</option>)}</select></label>
+    <label htmlFor="split-parts-count">Number of parts<select id="split-parts-count" name="splitParts" value={count} onChange={e => setCount(Number(e.target.value))}>{[2, 3, 4, 5, 6, 8, 10, 12].map(n => <option key={n}>{n}</option>)}</select></label>
     {Array.from({length: count}, (_, i) => <div className="split-part" key={i}><Select name={"category-" + i} label={"Part " + (i + 1) + " category"} options={props.ledger.categories.expense.map(c => ({id: c, name: c}))} />
       <Input name={"amount-" + i} label="Amount ₹" /><Input name={"note-" + i} label="Notes / tags" required={false} maxLength={1100} /></div>)}
   </Editor>;

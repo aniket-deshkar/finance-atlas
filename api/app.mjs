@@ -42,6 +42,9 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
   ]);
   app.addHook("onRequest", async (request, reply) => {
     reply.header("Cache-Control", "no-store");
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Referrer-Policy", "no-referrer");
+    reply.header("X-Frame-Options", "DENY");
     reply.header("X-Request-Id", request.id);
     const origin = request.headers.origin;
     if ((cloud || assistant || market) && origin && corsOrigins.has(origin)) {

@@ -282,7 +282,7 @@ function ObligationTable({items, ledger, asOf, choose}: {items: Obligation[]; le
   return <><Table headers={["Date", "Payment", "Account / card", "Amount", ""]}>{items.map(item =>
     <tr key={item.id}><td>{item.date}<small>{item.date < asOf ? "Overdue / unrecorded" : "Upcoming"}</small></td>
       <td>{item.name}<small>{item.kind}{item.projected ? " · estimate" : ""}</small></td><td>{accountName(ledger, item.accountId || item.cardId)}</td>
-      <td>{money(item.amount)}<small>{item.impact === "card" ? "Card charge" : item.impact === "in" ? "Expected inflow" : "Cash outflow"}</small></td>
+      <td className="number">{money(item.amount)}<small>{item.impact === "card" ? "Card charge" : item.impact === "in" ? "Expected inflow" : "Cash outflow"}</small></td>
       <td>{choose && (item.bill || item.installment || item.statement) && <button onClick={() => choose(item)}>{item.impact === "card" ? "Post" : "Pay"}</button>}</td></tr>)}</Table>
     {!items.length && <p className="empty-copy">No outstanding payments for this selection.</p>}</>;
 }
@@ -320,9 +320,9 @@ export function CalendarView(props: FeatureProps) {
       onChange={setStatus}
       items={[{id:"due", label:"To do"}, {id:"upcoming", label:"Upcoming"}, {id:"overdue", label:"Overdue"}, {id:"recorded", label:"Recorded"}, {id:"all", label:"Everything"}]}
     /><details className="atlas-filter-disclosure"><summary>Filter by event type{kind && <span> · Active</span>}</summary><div className="filter-row">
-      <label>Bill / event type<select value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option>
+      <label htmlFor="cal-event-kind">Bill / event type<select id="cal-event-kind" name="calKind" value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option>
         {[...new Set([...Object.keys(billKinds), "emi", "card", "expense", "income", "refund", "transfer", "vehicle", ...kinds])].map(id => <option key={id} value={id}>{billKinds[id] || id}</option>)}</select></label>
-      <label>Show<select value={status} onChange={e => setStatus(e.target.value)}>{["due", "upcoming", "overdue", "recorded", "all"].map(id => <option key={id}>{id}</option>)}</select></label>
+      <label htmlFor="cal-event-status">Show<select id="cal-event-status" name="calStatus" value={status} onChange={e => setStatus(e.target.value)}>{["due", "upcoming", "overdue", "recorded", "all"].map(id => <option key={id}>{id}</option>)}</select></label>
     </div></details><div className="calendar-layout"><div className="calendar-grid">
       {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(day => <span className="weekday" key={day}>{day}</span>)}
       {Array.from({length: new Date(period.start + "T12:00:00Z").getUTCDay()}, (_, i) => <span key={"pad" + i} />)}
@@ -330,7 +330,7 @@ export function CalendarView(props: FeatureProps) {
         aria-pressed={date === active} aria-label={dateText(date) + (date === asOf ? ", today" : "") + ", " + daily.length + (daily.length === 1 ? " event" : " events")} onClick={() => setSelected(date)}><span>{Number(date.slice(8))}{date.slice(8) === "01" && <small>{monthLabel(date.slice(0, 7)).split(" ")[0]}</small>}</span>
         {daily.length > 0 && <><span className="event-dots">{daily.slice(0, 3).map(e => <i key={e.id} className={e.status} />)}</span><small>{daily.length} event{daily.length > 1 ? "s" : ""}</small></>}</button>;})}
     </div><div className="day-agenda" aria-live="polite"><h3>{dateText(active)}</h3>{events.filter(e => e.date === active).map(e =>
-      <article className="agenda-entry" key={e.id}><span className="status">{e.status} · {billKinds[e.kind] || e.kind}</span><strong>{e.name}</strong>{e.amount !== null && <span>{money(e.amount)}</span>}
+      <article className="agenda-entry" key={e.id}><StatusBadge tone={e.status === "overdue" ? "warning" : e.status === "recorded" ? "success" : "info"} dot>{e.status} · {billKinds[e.kind] || e.kind}</StatusBadge><strong>{e.name}</strong>{e.amount !== null && <span className="number">{money(e.amount)}</span>}
         {e.item && (e.item.bill || e.item.installment || e.item.statement) && <button onClick={() => setPayment(e.item!)}>Record {e.item.impact === "card" ? "charge" : "payment"}</button>}</article>)}
       {!events.some(e => e.date === active) && <p className="empty-copy">No matching events on this day.</p>}</div></div>
     </Panel>
@@ -355,12 +355,12 @@ export function DailyView(props: FeatureProps) {
     <Stats items={[["Available after planned payments", available], ["Daily spending room", Math.floor(Math.max(0, available) / daysRemaining)],
       ["Upcoming cash payments", cash.expectedOutflow], ["Cash on hand", position.cash]]} />
     <Panel title="Daily timeline" subtitle="Recorded activity and scheduled events grouped by day">
-      <div className="filter-row"><label>Order<select value={sort} onChange={e => setSort(e.target.value)}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></select></label>
-        <label>Events<select value={kind} onChange={e => setKind(e.target.value)}>{["all", "income", "expense", "refund", "transfer", "cardPayment", "emi", "bill"].map(id => <option key={id}>{id}</option>)}</select></label></div>
+      <div className="filter-row"><label htmlFor="daily-sort-order">Order<select id="daily-sort-order" name="dailySort" value={sort} onChange={e => setSort(e.target.value)}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></select></label>
+        <label htmlFor="daily-event-kind">Events<select id="daily-event-kind" name="dailyKind" value={kind} onChange={e => setKind(e.target.value)}>{["all", "income", "expense", "refund", "transfer", "cardPayment", "emi", "bill"].map(id => <option key={id}>{id}</option>)}</select></label></div>
       <div className="daily-timeline">{dates.map(date => <section className="timeline-day" key={date}>
-        <header><h3>{dateText(date)}</h3><small>{date === asOf ? "Today" : new Intl.DateTimeFormat("en-IN", {weekday: "long", timeZone: "UTC"}).format(new Date(date))}</small></header>
+        <header><h3>{dateText(date)}</h3><small>{date === asOf ? "Today" : new Intl.DateTimeFormat("en-IN", {weekday: "long", timeZone: "UTC"}).format(new Date(date + "T12:00:00Z"))}</small></header>
         <div>{entries.filter(e => e.date === date).map(entry => <article className="timeline-event" key={entry.id}><span className="timeline-dot" />
-          <div><small>{entry.status} · {entry.kind}</small><strong>{entry.name}</strong></div><span>{money(entry.amount)}</span>
+          <div><StatusBadge tone={entry.status === "Overdue" ? "warning" : entry.status === "Recorded" ? "success" : entry.status === "Upcoming" ? "info" : "neutral"}>{entry.status} · {entry.kind}</StatusBadge><strong>{entry.name}</strong></div><span className="number">{money(entry.amount)}</span>
           {entry.item && (entry.item.bill || entry.item.installment || entry.item.statement) && <button onClick={() => setPayment(entry.item!)}>Record</button>}</article>)}</div>
       </section>)}</div>{!entries.length && <p className="empty-copy">No activity for this period.</p>}
     </Panel>{payment && <PaymentEditor {...props} item={payment} close={() => setPayment(null)} />}
@@ -452,7 +452,7 @@ export function GoalsView(props: FeatureProps) {
     {adjust && <Editor title="Adjust goal allocation" {...props} close={() => setAdjust(null)} onSave={data => save(s => {
       const requested = amount(data, "amount");
       const delta = requested * (value(data, "direction") === "withdraw" ? -1 : 1);
-      if (requested <= 0 || Number(adjust.saved) + delta < 0) throw new Error("Enter a positive amount within this goal's saved allocation.");
+      if (requested <= 0 || minor(adjust.saved) + minor(delta) < 0) throw new Error("Enter a positive amount within this goal's saved allocation.");
       return {...s, goals: rows(s.goals).map(g => g.id === adjust.id ? {...g, saved: (minor(g.saved) + minor(delta)) / 100} : g),
         settings: {...s.settings, goalMovements: [...rows(s.settings.goalMovements), {id: crypto.randomUUID(), goalId: adjust.id, amount: delta, date: asOf}]}};
     })}><Select name="direction" label="Action" initial="add" options={[{id: "add", name: "Add allocation"}, {id: "withdraw", name: "Withdraw allocation"}]} /><Input name="amount" label="Amount ₹" /></Editor>}
@@ -472,8 +472,8 @@ export function ForecastView({ledger, month, asOf}: FeatureProps) {
     <Panel title="12-month cash-flow plan" subtitle="Known schedules and recorded entries. Unplanned spending is outside this forecast.">
       <Table headers={["Period", "Expected inflow", "Actual outflow", "Expected outflow", "Bank EMIs left", "Card postings left", "Projected cash balance"]}>
         {forecasts.map(item => {running += item.inflow - item.outflow + item.expectedIncome - item.expectedOutflow; return <tr key={item.month}>
-          <td>{monthLabel(item.month)}<small>{item.start} → {item.end}</small></td><td>{money(item.expectedIncome)}</td><td>{money(item.outflow)}</td><td>{money(item.expectedOutflow)}</td>
-          <td>{money(item.bankEmiExpected)}</td><td>{money(item.cardEmiExpected)}</td><td>{money(running)}</td></tr>;})}
+          <td>{monthLabel(item.month)}<small>{item.start} → {item.end}</small></td><td className="number">{money(item.expectedIncome)}</td><td className="number">{money(item.outflow)}</td><td className="number">{money(item.expectedOutflow)}</td>
+          <td className="number">{money(item.bankEmiExpected)}</td><td className="number">{money(item.cardEmiExpected)}</td><td className="number">{money(running)}</td></tr>;})}
       </Table>
     </Panel>
   </div>;

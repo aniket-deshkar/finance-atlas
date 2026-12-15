@@ -1,5 +1,6 @@
 import {field, money, type Account, type Ledger} from "../lib/ledger";
 import {cardUsage} from "../lib/finance";
+import {StatusBadge} from "./components-21st";
 import {Icon} from "./icons";
 
 const institutions = [
@@ -44,7 +45,7 @@ export function AccountCard({account, ledger, asOf, amount, edit, statements}: {
   const usage = card ? cardUsage(ledger, account, asOf) : undefined;
   const type = card ? "Credit card" : account.type === "cash" ? "Cash" : "Bank account";
   return <article className="account atlas-account" data-kind={account.type}>
-    <div className="atlas-account-top"><InstitutionMark account={account} /><small>{type}</small></div>
+    <div className="atlas-account-top"><InstitutionMark account={account} /><StatusBadge tone={card ? "info" : "neutral"}>{type}</StatusBadge></div>
     <h3>{account.name}</h3>
     <div className="atlas-account-balance">
       <div><small>{card ? amount < 0 ? "Credit balance" : "Outstanding" : "Recorded balance"}</small><strong>{money(card ? Math.abs(amount) : amount)}</strong></div>

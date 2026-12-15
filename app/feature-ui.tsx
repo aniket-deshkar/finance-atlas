@@ -24,17 +24,20 @@ export function Stats({items}: {items: [string, number | string, string?][]}) {
 export function Input({name, label, initial = "", type = "text", required = true, ...props}: {
   name: string; label: string; initial?: string | number; type?: string; required?: boolean; min?: string | number; max?: string | number; step?: string | number; maxLength?: number; readOnly?: boolean
 }) {
-  return <label>{label}<input name={name} type={type} defaultValue={initial} required={required} {...props} /></label>;
+  const id = useId();
+  return <label htmlFor={id}>{label}<input id={id} name={name} type={type} defaultValue={initial} required={required} {...props} /></label>;
 }
 export function Select({name, label, initial = "", options, required = true, placeholder}: {
   name: string; label: string; initial?: string | number; options: {id: string; name: string}[]; required?: boolean; placeholder?: string
 }) {
-  return <label>{label}<select name={name} defaultValue={initial} required={required}>
+  const id = useId();
+  return <label htmlFor={id}>{label}<select id={id} name={name} defaultValue={initial} required={required}>
     <option value="">{placeholder ?? (required ? "Choose…" : "None")}</option>{options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
   </select></label>;
 }
 export function Check({name, label, initial = false}: {name: string; label: string; initial?: boolean}) {
-  return <label className="checkbox"><input name={name} type="checkbox" defaultChecked={initial} />{label}</label>;
+  const id = useId();
+  return <label className="checkbox" htmlFor={id}><input id={id} name={name} type="checkbox" defaultChecked={initial} />{label}</label>;
 }
 export function Table({headers, children}: {headers: string[]; children: ReactNode}) {
   return <div className="table-scroll"><table><thead><tr>{headers.map(label => <th key={label}>{label}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
@@ -124,9 +127,10 @@ export function PaymentEditor({item, ledger, asOf, save, close, busy, error}: {
 export function UpcomingChooser({ledger, asOf, monthEnd, save, busy, error}: {
   ledger: Ledger; asOf: string; monthEnd: string; save: Save; busy: boolean; error?: string
 }) {
+  const id = useId();
   const [selected, setSelected] = useState<Obligation | null>(null);
   const items = obligations(ledger, "1900-01-01", monthEnd, asOf).filter(item => item.bill || item.installment || item.statement);
-  return <><label className="upcoming-chooser">Choose a bill, EMI or card payment through {dateText(monthEnd)}<select value="" onChange={event => setSelected(items.find(item => item.id === event.target.value) ?? null)}>
+  return <><label className="upcoming-chooser" htmlFor={id}>Choose a bill, EMI or card payment through {dateText(monthEnd)}<select id={id} name="upcomingObligation" value="" onChange={event => setSelected(items.find(item => item.id === event.target.value) ?? null)}>
     <option value="">Ordinary transaction / choose an upcoming payment…</option>
     {items.map(item => <option key={item.id} value={item.id}>{item.date} · {item.name} · {money(item.amount)}</option>)}
   </select></label>

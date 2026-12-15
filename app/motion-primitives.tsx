@@ -1,44 +1,9 @@
 "use client";
 
-import {AnimatePresence, motion, animate} from "motion/react";
-import {useEffect, useRef, useState, type ReactNode} from "react";
+import {AnimatePresence, motion} from "motion/react";
+import type {ReactNode} from "react";
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
-
-export function AnimatedNumber({
-  value,
-  format,
-  reduced,
-}: {
-  value: number;
-  format: (n: number) => string;
-  reduced: boolean;
-}) {
-  const [display, setDisplay] = useState(value);
-  const previous = useRef(value);
-
-  useEffect(() => {
-    if (reduced || !Number.isFinite(value)) {
-      previous.current = value;
-      setDisplay(value);
-      return;
-    }
-    const start = Number.isFinite(previous.current) ? previous.current : 0;
-    if (start === value) return;
-    const controls = animate(start, value, {
-      duration: 0.45,
-      ease: EASE_OUT,
-      onUpdate: latest => setDisplay(Math.round(latest)),
-      onComplete: () => {
-        previous.current = value;
-        setDisplay(value);
-      },
-    });
-    return () => controls.stop();
-  }, [value, reduced]);
-
-  return <>{format(reduced ? value : display)}</>;
-}
 
 export function ViewStage({
   viewKey,

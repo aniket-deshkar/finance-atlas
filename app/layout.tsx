@@ -2,12 +2,6 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import "./features.css";
-import "./polish.css";
-import "./workspace.css";
-import "./modern.css";
-import "./workflows.css";
-import "./experience.css";
-import "./money-workspace.css";
 import "./atlas-design.css";
 import "./atlas-surfaces.css";
 
