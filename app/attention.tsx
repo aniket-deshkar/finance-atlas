@@ -1,7 +1,7 @@
 "use client";
 import {useEffect, useEffectEvent, useMemo, useRef, useState} from "react";
 import {useReducedMotion} from "motion/react";
-import {SlidingTabs} from "./components-21st";
+import {SlidingTabs, StatusBadge} from "./components-21st";
 import {createPortal} from "react-dom";
 import {addReminder, analysisContext, attentionItems, completeReminder, reviewProposals, updateReview, type AgentResult} from "../lib/attention";
 import {checkedJson, cloudConfigured, cloudConnected, cloudFetch, connectCloud, disconnectCloud, getCloudUser, json, watchCloudConnection, type CloudIdentity} from "../lib/cloud";
@@ -24,7 +24,7 @@ const message = (problem: unknown) => problem instanceof Error ? problem.message
 
 export function AttentionPanel({ledger, month, asOf, busy, save, error: saveError, visible, open, onOpen, onClose, privacy, envelope, vaultKey, navigate, restore, reissue, cloudMount}: Props) {
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
-  const [connected, setConnected] = useState(cloudConnected), [cloudUser, setCloudUser] = useState<CloudIdentity | null>(getCloudUser), [working, setWorking] = useState(false), [syncEnabled, setSyncEnabled] = useState(cloudConnected);
+  const [connected, setConnected] = useState<boolean | null>(() => cloudConnected() || (cloudConfigured ? null : false)), [cloudUser, setCloudUser] = useState<CloudIdentity | null>(getCloudUser), [working, setWorking] = useState(false), [syncEnabled, setSyncEnabled] = useState(cloudConnected);
   const [conflict, setConflict] = useState<Conflict | null>(null), [notice, setNotice] = useState(""), [error, setError] = useState("");
   const [review, setReview] = useState<"settings" | "brief" | null>(null), [approved, setApproved] = useState("");
   const [adding, setAdding] = useState(false), [reminderError, setReminderError] = useState("");
@@ -46,7 +46,7 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
       if (!mounted.current) return;
       setConnected(isConnected);
       setCloudUser(identity);
-      if (isConnected) setSyncEnabled(true);
+      setSyncEnabled(isConnected);
     });
     return () => {mounted.current = false;operation.current?.abort();stopWatch();};
   }, []);
@@ -196,20 +196,23 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
     : <p className="atlas-brief-empty">{filter === "All" ? "You’re all caught up." : "Nothing to review here yet."}</p>;
 
   return <>{cloudMount && createPortal(<section className="panel stack" aria-label="Cloud connection">
-    <div className="panel-head"><div><h2>Cloud connection</h2>
+    <div className="panel-head"><div><div className="atlas-cloud-head"><h2>Cloud connection</h2>
+      <StatusBadge tone={connected === null ? "neutral" : connected ? "success" : "neutral"} dot>
+        {connected === null ? "Checking" : connected ? (syncEnabled ? "Sync active" : "Connected") : "Offline"}
+      </StatusBadge></div>
       {connected && cloudUser?.email && <p className="muted">Signed in as <strong>{cloudUser.email}</strong></p>}
     </div>
-      <div className="button-row">{cloudConfigured && (connected ? <>
+      <div className="button-row">{cloudConfigured && (connected === null ? <span className="muted" role="status">Checking Google Cloud connection…</span> : connected ? <>
         <button type="button" disabled={working || busy} onClick={() => {
           autoAttempted.current = envelope.revision;
           if (!syncEnabled) setSyncEnabled(true);
           void run(signal => sync(envelope, signal));
-        }}>{syncEnabled ? "Sync now" : "Enable encrypted sync"}</button>
-        <button type="button" disabled={working || busy || privacy} onClick={() => {setReview(review === "settings" ? null : "settings");setApproved("");}}>Review data for AI analysis</button>
-        <button type="button" disabled={working} onClick={() => void run(async () => {await disconnectCloud();setConnected(false);setSyncEnabled(false);setConflict(null);setReview(null);setApproved("");})}>Disconnect cloud</button>
-      </> : <button type="button" disabled={working || busy} onClick={() => void run(async signal => {
+        }}><Icon name="refresh" /><span>{syncEnabled ? "Sync now" : "Enable encrypted sync"}</span></button>
+        <button type="button" disabled={working || busy || privacy} onClick={() => {setReview(review === "settings" ? null : "settings");setApproved("");}}><Icon name="shield" /><span>Review data for AI analysis</span></button>
+        <button type="button" disabled={working} onClick={() => void run(async () => {await disconnectCloud();setConnected(false);setSyncEnabled(false);setConflict(null);setReview(null);setApproved("");})}><Icon name="logout" /><span>Disconnect cloud</span></button>
+      </> : <button type="button" className="primary" disabled={working || busy} onClick={() => void run(async signal => {
         await connectCloud(signal);signal.throwIfAborted();setConnected(true);setNotice("Cloud connected. Your vault remains encrypted.");
-      })}>Connect to Google Cloud</button>)}</div>
+      })}><Icon name="globe" /><span>Connect to Google Cloud</span></button>)}</div>
     </div>
     {!cloudConfigured && <p className="muted">Local checks are available. Cloud sync and AI require a configured Finance Atlas deployment.</p>}
     {connected && !syncEnabled && <p className="muted">Enabling sync uploads the encrypted vault and keeps it current as you save changes during this session.</p>}

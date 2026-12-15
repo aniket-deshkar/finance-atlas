@@ -929,27 +929,66 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 }
 .workspace .atlas-brief-item .atlas-stat-icon { background: color-mix(in srgb, var(--green) 12%, transparent); border: 0; }
 
-/* Settings vertical hairline rail & clean sub-panels */
-.workspace .atlas-preferences { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); gap: clamp(1.2rem, 3vw, 2.4rem); align-items: start; }
+/* Settings grouped navigation rail, editorial banner & consistent element surfaces */
+.workspace .atlas-preferences { display: grid; grid-template-columns: 17.5rem minmax(0, 1fr); gap: clamp(1.25rem, 3vw, 2.5rem); align-items: start; }
 .workspace .atlas-preference-list {
-  display: grid; gap: 2px; padding: 0 .85rem 0 0; margin: 0; position: sticky; top: 4.5rem;
+  display: grid; gap: .9rem; padding: 0 1rem 0 0; margin: 0; position: sticky; top: 4.5rem;
   border: 0; border-inline-end: 1px solid var(--line); border-radius: 0; background: transparent; box-shadow: none; backdrop-filter: none;
 }
 .workspace[data-nav^="top"] .atlas-preference-list { top: 10.1rem; }
+.workspace .atlas-preference-cluster { display: grid; gap: 3px; }
+.workspace .atlas-preference-section-title {
+  padding: 0 .6rem .25rem; font-size: .64rem; font-weight: 680; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--muted);
+}
 .workspace .atlas-preference-list button.atlas-preference-tab {
-  display: flex; align-items: center; gap: .62rem; width: 100%; min-height: 36px; padding: .42rem .68rem;
-  border: 0; border-radius: 8px; background: transparent; box-shadow: none; white-space: nowrap;
-  font-size: .84rem; font-weight: 500; color: var(--muted); text-align: left; justify-content: flex-start;
+  position: relative; isolation: isolate;
+  display: flex; align-items: center; gap: .65rem; width: 100%; min-height: 44px; padding: .48rem .62rem;
+  border: 0; border-radius: 10px; background: transparent; box-shadow: none;
+  font-size: .84rem; font-weight: 530; color: var(--muted); text-align: left; justify-content: flex-start;
 }
-.workspace .atlas-preference-list button.atlas-preference-tab .icon { width: .95rem; height: .95rem; opacity: .78; flex: none; }
-.workspace .atlas-preference-list button.atlas-preference-tab:hover { background: var(--hover); color: var(--ink); }
+.workspace .atlas-preference-indicator {
+  position: absolute; inset: 0; z-index: -1; border-radius: 10px;
+  background: color-mix(in srgb, var(--green) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--green) 22%, transparent);
+}
+.workspace .atlas-preference-icon {
+  display: inline-grid; place-items: center; width: 1.78rem; height: 1.78rem; border-radius: 8px; flex: none;
+  background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--muted);
+  transition: background-color .16s ease, color .16s ease, transform .18s ease;
+}
+.workspace .atlas-preference-icon .icon { width: .92rem; height: .92rem; opacity: .9; flex: none; }
+.workspace .atlas-preference-list button.atlas-preference-tab:hover { background: color-mix(in srgb, var(--hover) 72%, transparent); color: var(--ink); }
 .workspace .atlas-preference-list button.atlas-preference-tab:is([aria-selected="true"], [data-selected]) {
-  background: color-mix(in srgb, var(--hover) 88%, var(--white)); color: var(--ink); font-weight: 580; box-shadow: none; border: 0;
+  background: transparent; color: var(--ink); font-weight: 600; box-shadow: none; border: 0;
 }
-.workspace .atlas-preference-list button.atlas-preference-tab:is([aria-selected="true"], [data-selected]) .icon { opacity: 1; color: var(--green); }
-.workspace .atlas-preference-copy { min-width: 0; display: grid; gap: .16rem; text-align: left; }
-.workspace .atlas-preference-copy small { color: var(--muted); font-size: .68rem; line-height: 1.3; font-weight: 400; }
-.workspace .atlas-preference-heading > .atlas-stat-icon { width: 2.25rem; height: 2.25rem; border-radius: 999px; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); border: 0; }
+.workspace .atlas-preference-list button.atlas-preference-tab:is([aria-selected="true"], [data-selected]) .atlas-preference-icon {
+  background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green);
+}
+.workspace .atlas-preference-copy { min-width: 0; flex: 1; display: grid; gap: .12rem; text-align: left; }
+.workspace .atlas-preference-label { font-size: .84rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace .atlas-preference-copy small { color: var(--muted); font-size: .69rem; line-height: 1.3; font-weight: 420; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.workspace .atlas-preference-banner {
+  position: relative; overflow: hidden; display: flex; align-items: center; gap: .9rem;
+  padding: .95rem 1.05rem; margin-bottom: .35rem; border-radius: 14px;
+  background: color-mix(in srgb, var(--green) 5%, var(--white));
+  border: 1px solid color-mix(in srgb, var(--green) 14%, var(--line));
+}
+.workspace[data-theme="dark"] .atlas-preference-banner {
+  background: color-mix(in srgb, var(--green) 7%, #14181e);
+  border-color: color-mix(in srgb, var(--green) 22%, var(--line));
+}
+.workspace .atlas-preference-emblem {
+  width: 2.55rem; height: 2.55rem; border-radius: 12px;
+  background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); border: 0;
+}
+.workspace .atlas-preference-emblem .icon { width: 1.22rem; height: 1.22rem; }
+.workspace .atlas-preference-title-copy { min-width: 0; display: grid; gap: .12rem; }
+.workspace .atlas-preference-kicker {
+  font-size: .64rem; font-weight: 680; letter-spacing: .12em; text-transform: uppercase; color: var(--green);
+}
+.workspace .atlas-preference-banner h2 { margin: 0; font-size: 1.15rem; font-weight: 660; letter-spacing: -.03em; }
+.workspace .atlas-preference-banner p { margin: 0; font-size: .8rem; color: var(--muted); }
 .workspace .atlas-preference-body { gap: 0; }
 .workspace .atlas-preference-body .panel { background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding-inline: 0; }
 .workspace .atlas-preference-body .panel .panel-head { border-bottom: 0; }
@@ -958,17 +997,75 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 .workspace .atlas-preference-body .settings-disclosure {
   width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; padding: .95rem 0; margin-top: .5rem;
 }
+.workspace .atlas-preference-body .settings-disclosure > summary,
+.workspace .atlas-legacy-settings > summary {
+  display: flex; align-items: center; gap: .5rem; cursor: pointer; font-weight: 620;
+}
+.workspace .atlas-preference-body .settings-disclosure > summary .icon,
+.workspace .atlas-legacy-settings > summary .icon { width: .95rem; height: .95rem; color: var(--green); flex: none; }
 .workspace .atlas-preference-body .panel > .settings-disclosure { margin-top: .85rem; }
+
+/* Settings visual telemetry cards, pills & uniform file selectors */
+.workspace .atlas-settings-telemetry {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .65rem;
+  padding: .75rem .9rem; margin-bottom: 1rem; border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+}
+.workspace .atlas-settings-telemetry > div { display: grid; gap: .25rem; align-content: start; min-width: 0; }
+.workspace .atlas-settings-telemetry > div > span { font-size: .72rem; color: var(--muted); }
+.workspace .atlas-settings-telemetry > div > strong { font-size: .95rem; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+.workspace .atlas-switch-title { display: inline-flex; align-items: center; gap: .45rem; }
+.workspace .atlas-switch-title .icon,
+.workspace .appearance-controls strong .icon { width: .95rem; height: .95rem; color: var(--green); flex: none; }
+.workspace .appearance-controls strong { display: inline-flex; align-items: center; gap: .45rem; }
+.workspace .atlas-cloud-head { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.workspace .atlas-usage-meter {
+  display: grid; gap: .45rem; padding: .75rem .9rem; border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+}
+.workspace .atlas-usage-meter span { font-size: .82rem; font-weight: 600; }
+.workspace .atlas-usage-meter strong { font-size: .84rem; font-variant-numeric: tabular-nums; }
+.workspace .atlas-cat-pills { display: flex; flex-wrap: wrap; gap: .38rem; margin-bottom: .9rem; }
+.workspace .atlas-cat-pill {
+  display: inline-flex; align-items: center; padding: .22rem .62rem; border-radius: 999px; font-size: .76rem; font-weight: 560;
+  background: color-mix(in srgb, var(--green) 10%, transparent); color: var(--green);
+}
+.workspace .atlas-file-label-box {
+  display: grid; gap: .38rem; width: 100%; max-width: 28rem; font-size: .8rem; font-weight: 580; color: var(--ink);
+}
+.workspace .atlas-file-label-box input[type="file"] {
+  font-size: .8rem; padding: .35rem .5rem; border-radius: var(--radius-sm);
+  border: 1px dashed var(--line); background: color-mix(in srgb, var(--ink) 2.5%, transparent); color: var(--muted);
+}
+.workspace .atlas-file-label-box input[type="file"]::file-selector-button {
+  min-height: 30px; padding: .2rem .68rem; margin-inline-end: .6rem; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--white); color: var(--ink); font: inherit; font-weight: 580; cursor: pointer;
+}
+.workspace .atlas-file-label-box input[type="file"]::file-selector-button:hover { background: var(--hover); }
+.workspace .navigation-order section h3 { font-size: .82rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: .5rem; }
+.workspace .navigation-order .button-row { justify-content: flex-start; padding: .3rem 0; }
+.workspace .navigation-order .button-row > span { flex: 1; font-size: .86rem; font-weight: 540; }
+
 @media (max-width: 860px) {
   .workspace .atlas-preferences { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .workspace .atlas-preference-list {
-    position: static; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 4px;
-    border-inline-end: 0; border-bottom: 1px solid var(--line); padding: 0 0 .55rem;
+    position: static; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: .35rem;
+    border-inline-end: 0; border-bottom: 1px solid var(--line); padding: 0 0 .65rem;
     -webkit-overflow-scrolling: touch;
   }
   .workspace .atlas-preference-list::-webkit-scrollbar { display: none; }
-  .workspace .atlas-preference-list button.atlas-preference-tab { flex: none; width: auto; min-height: 38px; padding: .42rem .75rem; white-space: nowrap; font-size: .82rem; }
+  .workspace .atlas-preference-cluster { display: contents; }
+  .workspace .atlas-preference-section-title,
   .workspace .atlas-preference-copy small { display: none; }
+  .workspace .atlas-preference-list button.atlas-preference-tab {
+    flex: none; width: auto; min-height: 38px; padding: .36rem .72rem; white-space: nowrap; font-size: .81rem; border-radius: 999px;
+  }
+  .workspace .atlas-preference-list button.atlas-preference-tab:is([aria-selected="true"], [data-selected]) {
+    background: color-mix(in srgb, var(--green) 13%, transparent);
+    border: 1px solid color-mix(in srgb, var(--green) 24%, transparent);
+  }
+  .workspace .atlas-preference-icon { width: 1.45rem; height: 1.45rem; background: transparent; }
 }
 
 /* ==========================================================================

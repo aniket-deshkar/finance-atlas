@@ -7,7 +7,7 @@ import {
   type Account, type EntryKind, type Ledger
 } from "../lib/ledger";
 import { clearUnlockGuard, decryptVault, deriveKey, forgetSession, hasRecoverySlot, installVault, preference, readUnlockGuard, readVault, recordUnlockFailure, rekeyVaultPassphrase, rememberSession, rememberSessionKey, resumeSession, saveSnapshot, saveVault, unlockWithRecoveryKey, type Envelope } from "../lib/vault";
-import { cloudConfigured, connectCloud, disconnectCloud, getCloudUser, resumeWebCloudSignIn, watchCloudConnection, type CloudIdentity } from "../lib/cloud";
+import { cloudConfigured, connectCloud, disconnectCloud, getCloudUser, restoreCloudConnection, resumeWebCloudSignIn, watchCloudConnection, type CloudIdentity } from "../lib/cloud";
 import { getEnrolledPasskey, unlockWithPasskey } from "../lib/passkey";
 import { fetchSnapshot, readHead, type CloudHead } from "../lib/cloud-sync";
 import { AttentionPanel } from "./attention";
@@ -218,7 +218,7 @@ export default function Page() {
   useEffect(() => {setDesktop(isDesktop());}, []);
   const [existing, setExisting] = useState<Envelope | null | undefined>();
   const [welcomeHead, setWelcomeHead] = useState<CloudHead | null>(null);
-  const [welcomeConnected, setWelcomeConnected] = useState(false);
+  const [welcomeConnected, setWelcomeConnected] = useState<boolean | null>(() => cloudConfigured ? null : false);
   const [cloudIdentity, setCloudIdentity] = useState<CloudIdentity | null>(null);
   const [hasPasskey, setHasPasskey] = useState(false);
   const [hasRecovery, setHasRecovery] = useState(false);
@@ -456,7 +456,8 @@ export default function Page() {
     }
     readVault().then(async value => {
       try {
-        if (await resumeWebCloudSignIn()) {
+        const redirected = await resumeWebCloudSignIn();
+        if (redirected || (!value && await restoreCloudConnection())) {
           const head = value ? null : await readHead(AbortSignal.timeout(20_000));
           if (live) {
             setWelcomeHead(head);
@@ -465,7 +466,6 @@ export default function Page() {
           }
         }
       } catch (problem) {
-        await disconnectCloud().catch(() => {});
         if (live) setError(describe(problem));
       }
       if (!live) return;
@@ -843,7 +843,8 @@ export default function Page() {
   }
 
   if (!session) return <Welcome checking={existing === undefined} existing={Boolean(existing)}
-    remoteVault={Boolean(welcomeHead)} connected={welcomeConnected} cloudEmail={cloudIdentity?.email} cloudAvailable={cloudConfigured}
+    remoteVault={Boolean(welcomeHead)} connected={welcomeConnected === true} cloudEmail={cloudIdentity?.email} cloudAvailable={cloudConfigured}
+    checkingCloud={welcomeConnected === null}
     desktop={desktop} busy={busy} error={error} hasPasskey={hasPasskey} hasRecovery={hasRecovery} lockoutUntil={lockoutUntil}
     connect={() => void connectWelcome()} disconnect={() => void disconnectWelcome()}
     unlockPasskey={() => void unlockPasskeyAction()} unlockRecovery={unlockRecoveryAction} submit={unlock} />;
@@ -959,11 +960,11 @@ export default function Page() {
         if (activeSession.current?.key === session.key && renderGeneration === sessionGeneration.current) setPreview(validateFinance(restored, today()));
       }} />
       {settingsSection === "Transaction tools" && <AutomationSettings {...featureProps} />}
-      {settingsSection === "Data, backup & security" && <details className="panel atlas-legacy-settings"><summary>Legacy ledger import and export</summary>
+      {settingsSection === "Data, backup & security" && <details className="panel atlas-legacy-settings"><summary><Icon name="file" /><span>Legacy ledger import and export</span></summary>
         <p className="muted">Move a Finance Atlas version 1 ledger into this vault, or export a readable JSON file.</p>
-        <label className="upload">Preview JSON backup<input type="file" name="localBackup" accept=".json,.zip,application/json,application/zip" disabled={busy}
+        <label className="upload atlas-file-label-box"><span>Preview JSON backup</span><input type="file" name="localBackup" accept=".json,.zip,application/json,application/zip" disabled={busy}
           onChange={event => {const file = event.target.files?.[0]; if (file) void readImport(file); event.target.value = "";}} /></label>
-        <button onClick={() => download(ledger)}>Download unencrypted JSON</button>
+        <button type="button" onClick={() => download(ledger)}><Icon name="download" /><span>Download unencrypted JSON</span></button>
       </details>}
       </SettingsLayout>}
       {accountEdit && <Editor title={"Account & balance · " + accountEdit.name} {...featureProps} close={() => setAccountEdit(null)}
