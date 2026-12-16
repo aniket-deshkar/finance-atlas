@@ -40,6 +40,16 @@ The workspace SHALL offer the same conversation in the floating Assistant and th
 - **THEN** the worker SHALL use its Google Cloud identity to send the attached facts to Model Garden
 - **AND** the workspace SHALL show the processing location and include the run in the cloud usage budget
 
+### Requirement: Review Assistant drafts before saving
+
+The Assistant SHALL recognize requests to record a transaction or add a one-time reminder on the device and open the corresponding form with recognized fields filled in. The user SHALL be able to supply or correct fields before saving.
+
+#### Scenario: Record a transaction or reminder from a chat request
+
+- **WHEN** the user asks the Assistant to record a transaction or set a dated reminder
+- **THEN** the workspace opens the appropriate review form without sending the request to a cloud model
+- **AND** the workspace writes the record only when the user saves it using the existing validation
+
 ### Requirement: Bounded attention analysis
 
 The API SHALL accept only the expected summary fields, enforce analysis quotas, and filter worker proposals against the submitted facts.

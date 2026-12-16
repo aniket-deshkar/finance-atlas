@@ -2,6 +2,7 @@ import {useEffect, useEffectEvent, useRef, useState, type ReactNode} from "react
 import {motion, useReducedMotion} from "motion/react";
 import {Button, Dialog, Portal, Textarea} from "@chakra-ui/react";
 import {assistantFact, localAnswer, usd, type Fact, type Model, type Turn, type Usage, type WebSource} from "../lib/assistant";
+import {parseAssistantAction, type AssistantDraft} from "../lib/assistant-actions";
 import {attributedAnswer, publicTopic, publicTopicLabels, savingsAnswer} from "../lib/finance-answers";
 import {checkedJson, cloudConfigured, cloudFetch, json, watchCloudConnection} from "../lib/cloud";
 import {field, row} from "../lib/ledger";
@@ -103,9 +104,10 @@ export function AssistantSettings({cloudControls}: FeatureProps & {cloudControls
   </section></div>;
 }
 
-export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, privacy, navigate, renderDocuments}: FeatureProps & {
+export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, privacy, navigate, renderDocuments, onDraft}: FeatureProps & {
   view: View; target: string; vaultKey: CryptoKey; scope: string; privacy: boolean; navigate: (view: View, id?: string) => void;
   renderDocuments: (onReference: (document: AttachedDocument) => void) => ReactNode;
+  onDraft: (draft: AssistantDraft) => boolean;
 }) {
   const full = view === "Assistant";
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
@@ -264,7 +266,14 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   }
 
   const requestSend = () => {
-    if (!canSend) return;
+    if (!canSend || controller.current) return;
+    const action = parseAssistantAction(rawQuestion, ledger, asOf);
+    if (action) {
+      if (action.kind === "help") setMessage(action.message);
+      else if (action.kind === "transaction" && !ledger.accounts.length) setMessage("Add an account in Accounts before drafting a transaction.");
+      else if (onDraft(action)) {setMessage("");setQuestion("");setFloating(false);}
+      return;
+    }
     const onDevice = attributedAnswer(ledger, rawQuestion, asOf, previousQuestion) ?? savingsAnswer(ledger, rawQuestion, asOf, topic);
     if (onDevice !== undefined || topic && usePublicSearch) void send(onDevice ?? "");
     else void send();
@@ -294,7 +303,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
         {empty && <div className="atlas-chat-intro">
           <div className="atlas-assistant-orbit" aria-hidden="true"><Icon name="bot" /></div>
           <h2>{full ? "What’s your next money move?" : "Ask about your money"}</h2>
-          <p>{full ? "Check your spending, plan a goal, or look up a payment." : "Choose a prompt below or ask your own question."}</p>
+          <p>{full ? "Draft a transaction, set a reminder, or ask about your finances." : "Choose a prompt or ask for a transaction or reminder."}</p>
         </div>}
         {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 4).map((item, idx) => <motion.button
           type="button" key={item.label} aria-label={item.label} title={item.text} onClick={() => chooseStarter(item)}

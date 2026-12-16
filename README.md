@@ -46,7 +46,7 @@ Run `npm run eval` for the unit, browser and API-to-ADK checks. The [QA and eval
 | Receipts and reports | Encrypted image/PDF attachments, full data-and-receipts ZIP archives, monthly printable report, CSV exports and an audit XLSX workbook |
 | Documents | Local CSV and PDF extraction, password prompts, encrypted originals, statement matching and opt-in verified bank CSV posting |
 | Tax, investments and vehicles | Salary and interest tax estimates, portfolio activity and dated valuations, scheme comparison, vehicle expense links and renewal reminders |
-| Assistant | Floating and full-page conversation, contextual figures, local history and optional cloud replies with Vertex models |
+| Assistant | Floating and full-page conversation, transaction and reminder drafts for review, contextual figures, local history and optional cloud replies with Vertex models |
 | Settings | Appearance and navigation, finance and automation, AI models and usage, and data and backup |
 
 Recorded transactions and settled payment history use reversal records for financial corrections. A plan's changed EMI amount applies to future installments. Its schedule continues to show each recorded installment's original value. Money Given plans are excluded from personal debt and EMI totals. Their real bank debits and charges on your cards still affect those accounts.

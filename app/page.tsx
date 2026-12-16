@@ -11,7 +11,8 @@ import { cloudConfigured, connectCloud, disconnectCloud, getCloudUser, restoreCl
 import { getEnrolledPasskey, unlockWithPasskey } from "../lib/passkey";
 import { fetchSnapshot, readHead, type CloudHead } from "../lib/cloud-sync";
 import { AttentionPanel } from "./attention";
-import {personalReminders, snoozedAttention} from "../lib/attention";
+import {addReminder, personalReminders, snoozedAttention} from "../lib/attention";
+import type {AssistantDraft, TransactionDraft} from "../lib/assistant-actions";
 import {collectionTag} from "../lib/finance-answers";
 import { Icon } from "./icons";
 import { Overview } from "./overview";
@@ -131,30 +132,34 @@ const entryTypeMeta: Record<EntryKind, {icon: "expense" | "income" | "transfer" 
   refund: {icon: "refresh", tone: "amber"}
 };
 
-function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImport }: FeatureProps & {close: () => void; onImport: () => void}) {
+function TransactionForm({ledger, save, asOf, close, busy, error, month, onImport, draft, onRecorded}: FeatureProps & {
+  close: () => void; onImport: () => void; draft?: TransactionDraft; onRecorded?: () => void;
+}) {
   const [mode, setMode] = useState<"Manual" | "Paste alert" | "Record payment">("Manual");
-  const [type, setType] = useState<EntryKind | "">("expense");
+  const [type, setType] = useState<EntryKind | "">(draft?.type ?? "expense");
   const [templateId, setTemplateId] = useState("");
   const [alert, setAlert] = useState<AlertSuggestion | MessageDraft | null>(null);
   const message = alert && "fingerprint" in alert ? alert : null;
   const [alertRevision, setAlertRevision] = useState(0);
-  const [destination, setDestination] = useState(ledger.accounts.find(a => a.type === "credit")?.id || "");
-  const [sourceAccount, setSourceAccount] = useState("");
-  const [transferDestination, setTransferDestination] = useState("");
+  const [destination, setDestination] = useState(draft ? draft.destinationId : ledger.accounts.find(a => a.type === "credit")?.id || "");
+  const [sourceAccount, setSourceAccount] = useState(draft?.accountId ?? "");
+  const [transferDestination, setTransferDestination] = useState(draft?.destinationId ?? "");
   const [showPeople, setShowPeople] = useState(false);
-  const [showMeta, setShowMeta] = useState(Boolean(alert && !alert.date));
+  const [showMeta, setShowMeta] = useState(Boolean(draft));
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const templates = rows(settingsV6(ledger).merchantTemplates);
   const template = templates.find(t => t.id === templateId);
   const accounts = ledger.accounts.filter(account => !["income", "transfer", "cardPayment"].includes(type) || account.type !== "credit");
-  const source = accounts.some(account => account.id === sourceAccount) ? sourceAccount : !message && accounts.length === 1 ? accounts[0].id : "";
+  const source = accounts.some(account => account.id === sourceAccount) ? sourceAccount : !draft && !message && accounts.length === 1 ? accounts[0].id : "";
   const transferAccounts = accounts.filter(account => account.id !== source);
   const receiving = transferAccounts.some(account => account.id === transferDestination) ? transferDestination :
-    source && transferAccounts.length === 1 ? transferAccounts[0].id : "";
+    !draft && source && transferAccounts.length === 1 ? transferAccounts[0].id : "";
   const categories = type === "income" ? ledger.categories.income : ledger.categories.expense;
   const statements = type === "cardPayment" ? rows(ledger.settings.cardStatements).filter(st => st.cardId === destination &&
     field(st, "statementDate") <= asOf && statementAmounts(ledger, st, asOf).due > 0) : [];
   const period = displayPeriod(ledger, month, asOf);
+  const suggested = !alert && !template ? draft : undefined;
+  const defaultDate = alert ? alert.date : suggested?.date ?? asOf;
   return <div className="atlas-transaction-composer">
     <SlidingTabs
       variant="neutral"
@@ -187,7 +192,6 @@ function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImpo
       if (!type) return;
       const statement = statements.find(item => item.id === data.get("statement"));
       if (await save(current => {
-        const defaultDate = alert ? alert.date : asOf;
         const defaultMode = message?.paymentMode || "Other";
         const record = () => saveTransaction(current, {
         id: crypto.randomUUID(), type, date: value(data, "date") || defaultDate, accountId: value(data, "account"),
@@ -198,7 +202,7 @@ function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImpo
         person: value(data, "person"), collection: collectionTag(value(data, "collection"))
         }, asOf);
         return message ? recordMessage(current, message.fingerprint, record) : record();
-      })) close();
+      })) {onRecorded?.();close();}
     }}>
       <fieldset className="atlas-compose-fields" disabled={busy}>
       <div className="atlas-span atlas-type-pills" role="group" aria-label="Transaction type">
@@ -215,7 +219,7 @@ function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImpo
           {(Object.keys(kinds) as EntryKind[]).map(kind => <option key={kind} value={kind}>{kinds[kind]}</option>)}
         </select>
       </div>
-      <label className="atlas-compose-amount">Amount ₹<input name="amount" placeholder="0.00" inputMode="decimal" defaultValue={alert?.amount || Number(template?.amount) || ""} required /></label>
+      <label className="atlas-compose-amount">Amount ₹<input name="amount" placeholder="0.00" inputMode="decimal" defaultValue={alert?.amount || Number(template?.amount) || suggested?.amount || ""} required /></label>
       <label>{type === "transfer" || type === "cardPayment" ? "Pay from" : "Account"}<select name="account" required value={source} onChange={event => setSourceAccount(event.target.value)}>
         <option value="">Choose account</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
       {type === "transfer" && <label>Transfer to<select name="destination" required value={receiving} onChange={event => setTransferDestination(event.target.value)}><option value="">Choose destination</option>
@@ -226,9 +230,11 @@ function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImpo
         <label>Card statement paid<select key={destination} name="statement" defaultValue=""><option value="">Prepayment / no statement link</option>
           {statements.map(statement => <option key={field(statement, "id")} value={field(statement, "id")}>{formatDate(field(statement, "statementDate"))} · {money(statementAmounts(ledger, statement, asOf).due)} due</option>)}
         </select></label></>}
-      {type && type !== "transfer" && type !== "cardPayment" && <label>Category<select name="category" required defaultValue={field(template ?? {}, "category")}>
+      {type && type !== "transfer" && type !== "cardPayment" && <label>Category<select name="category" required key={draft ? type : undefined}
+        defaultValue={suggested ? categories.find(category => category === suggested.category) ?? "" : field(template ?? {}, "category")}>
+        {draft && <option value="">Choose category</option>}
         {categories.map(category => <option key={category}>{category}</option>)}</select></label>}
-      <label className="atlas-transaction-note">Notes <span>(optional)</span><input name="note" maxLength={1200} defaultValue={field(template ?? {}, "note")} placeholder="Merchant, detail or #tag" /></label>
+      <label className="atlas-transaction-note">Notes <span>(optional)</span><input name="note" maxLength={1200} defaultValue={suggested?.note ?? field(template ?? {}, "note")} placeholder="Merchant, detail or #tag" /></label>
       <div className="atlas-span atlas-compose-toggles">
         <button type="button" className="atlas-disclosure-toggle" aria-expanded={showPeople} onClick={() => setShowPeople(v => !v)}>
           <Icon name="sliders" /><span>Person &amp; collection</span><Icon name={showPeople ? "up" : "down"} />
@@ -245,7 +251,7 @@ function TransactionForm({ ledger, save, asOf, close, busy, error, month, onImpo
       </DisclosureDrawer></div>
       <div className="atlas-span" hidden={!showMeta}><DisclosureDrawer open={showMeta} reduced={reduced}>
         <div className="atlas-entry-options"><div className="filter-row">
-        <label>Date<input name="date" type="date" required={showMeta} defaultValue={alert ? alert.date : asOf} /></label>
+        <label>Date<input name="date" type="date" required={showMeta} defaultValue={defaultDate} /></label>
         <label>Payment mode<select name="mode" defaultValue={message?.paymentMode || "Other"}><option>Other</option><option>UPI</option><option>Bank transfer</option><option>Auto-debit</option><option>Cash</option><option>Credit card</option></select></label>
         <label className="checkbox"><input name="confirmDuplicate" type="checkbox" />Confirm this is a separate identical entry</label>
         {type === "expense" && <><label className="checkbox"><input name="subscription" type="checkbox" />This expense is a subscription</label>
@@ -312,6 +318,7 @@ export default function Page() {
   }, []);
   const [busy, setBusy] = useState(false);
   const [entryOpen, setEntryOpen] = useState(false);
+  const [assistantDraft, setAssistantDraft] = useState<{draft: AssistantDraft; generation: number} | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
@@ -324,6 +331,7 @@ export default function Page() {
   const activeSession = useRef<Session | null>(null);
   const sessionGeneration = useRef(0);
   const renderGeneration = sessionGeneration.current;
+  const activeDraft = assistantDraft?.generation === renderGeneration ? assistantDraft.draft : null;
   const idleMinutes = session ? Number(settingsV6(session.ledger).idleLockMinutes) : 0;
   const lockOnHide = session ? settingsV6(session.ledger).lockOnHide === true : false;
   const unlocked = !!session;
@@ -356,6 +364,7 @@ export default function Page() {
       const accountId = url.searchParams.get("account") ?? "";
       navigation.current = {view: destination, accountId, scroll: 0};
       setView(destination);setFocusedCard(accountId);setEntryOpen(false);setAccountOpen(false);setBriefOpen(false);setCommandOpen(false);setNavDrawer(false);
+      setAssistantDraft(null);
       setError("");setNotice("");
       setBackDepth(Number(window.history.state?.atlasDepth) || 0);
       requestAnimationFrame(() => workspaceScroll().scrollTo({top: 0}));
@@ -812,6 +821,7 @@ export default function Page() {
     setFocusedCard(accountId);
     if (!demoMode && destination === "Data & settings" && accountId === "AI & providers") setSettingsSection("AI & providers");
     setEntryOpen(false);
+    setAssistantDraft(null);
     setAccountOpen(false);
     setBriefOpen(false);
     if (destination !== "Transactions") setSearch("");
@@ -832,6 +842,7 @@ export default function Page() {
   }
 
   function goBack() {
+    if (activeDraft) {setAssistantDraft(null);setError("");return;}
     if (entryOpen) {setEntryOpen(false);return;}
     if (backDepth > 0) {window.history.back();return;}
     const previous = previousRoutes.current.pop() ?? {view: "Overview" as View, accountId: "", scroll: 0};
@@ -861,6 +872,7 @@ export default function Page() {
     setError("");
     setView("Overview");
     setEntryOpen(false);
+    setAssistantDraft(null);
     setAccountOpen(false);setCommandOpen(false);setBriefOpen(false);
     setAccountEdit(null);
     readVault().then(setExisting).catch(() => setError("Could not refresh the local vault."));
@@ -883,6 +895,13 @@ export default function Page() {
   const collapsed = hasSidebar && (customization.sidebarCollapsed === true || placement === "compact" && customization.sidebarCollapsed !== false);
   const reduceMotion = row(ledger.settings.appearance).reduceMotion === true || systemReducedMotion === true;
   const privacy = row(ledger.settings.appearance).private === true;
+  const reviewAssistantDraft = (draft: AssistantDraft) => {
+    if (!activeSession.current || renderGeneration !== sessionGeneration.current || busyRef.current || privacy || activeDraft) return false;
+    setError("");setNotice("");
+    setAssistantDraft({draft, generation: renderGeneration});
+    return true;
+  };
+  const closeEntry = () => {setEntryOpen(false);setAssistantDraft(null);setError("");};
   const deviceProps = {vaultKey:session.key, scope:base64(session.envelope.salt)};
   const availableViews = orderedViews(ledger);
   const openDocuments = () => navigate("Documents");
@@ -1000,9 +1019,21 @@ export default function Page() {
         }}>Remove unused account</button>
       </Editor>}
       </ViewStage>}
-      {!privacy && entryOpen && !accountOpen && <Editor title="New transaction" close={() => {setEntryOpen(false);setError("");}} busy={busy}
+      {!privacy && (entryOpen || activeDraft?.kind === "transaction") && !accountOpen && <Editor
+        title={activeDraft?.kind === "transaction" ? "Review transaction" : "New transaction"} close={closeEntry} busy={busy}
         className="atlas-quick-dialog" initialFocus='[name="amount"]'>
-        <TransactionForm {...featureProps} close={() => {setEntryOpen(false);setError("");}} onImport={openImport} />
+        <TransactionForm {...featureProps} close={closeEntry} onImport={openImport}
+          draft={activeDraft?.kind === "transaction" ? activeDraft : undefined}
+          onRecorded={activeDraft?.kind === "transaction" ? () => setNotice("Transaction recorded.") : undefined} />
+      </Editor>}
+      {!privacy && activeDraft?.kind === "reminder" && <Editor title="Review reminder" close={closeEntry} busy={busy} error={error}
+        submit="Save reminder" initialFocus='[name="reminderTitle"]' onSave={async data => {
+          const saved = await save(current => addReminder(current, value(data, "reminderTitle"), value(data, "reminderDate"), asOf));
+          if (saved) setNotice("Reminder saved in Atlas Brief.");
+          return saved;
+        }}>
+        <Input name="reminderTitle" label="Remind me to" initial={activeDraft.title} maxLength={120} />
+        <Input name="reminderDate" label="On" type="date" initial={activeDraft.date} min={asOf} />
       </Editor>}
       {!privacy && accountOpen && <Editor title="Add an account" close={() => {setAccountOpen(false);setError("");}} busy={busy}
         className="atlas-quick-dialog" initialFocus='[name="name"]'>
@@ -1012,7 +1043,7 @@ export default function Page() {
         navigate={view => {setSearch("");navigate(view);}} search={query => {navigate("Transactions");setSearch(query);}}
         add={quickEntry} brief={openBrief} />}
       {!demoMode && <Assistant key={deviceProps.scope} {...featureProps} {...deviceProps} view={view} target={focusedCard}
-        privacy={privacy} navigate={navigate} renderDocuments={onReference => view === "Documents" || view === "Reconciliation" ?
+        privacy={privacy} navigate={navigate} onDraft={reviewAssistantDraft} renderDocuments={onReference => view === "Documents" || view === "Reconciliation" ?
           <p>Open the full Assistant to reference an extracted document.</p> : <DocumentsView {...featureProps} {...deviceProps} onReference={onReference} />} />}
     </main>
     <MobileDock available={availableViews} view={view} drawer={navDrawer} privacy={privacy} busy={busy} navigate={destination => {

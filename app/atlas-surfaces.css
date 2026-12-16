@@ -2,29 +2,36 @@
 
 :root, .workspace[data-theme="light"] {
   color-scheme: light;
-  --paper: #f2f5f3;
+  --paper: #f4f6f5;
   --white: #ffffff;
-  --ink: #0f1715;
+  --ink: #0c1714;
   --muted: #4b5954;
-  --line: #d6ded9;
-  --dark: #0d1614;
+  --line: #d4ddd8;
+  --dark: #0a1412;
   --purple: #0d6b61;
   --green: #0d6b61;
-  --blue: #164e63;
+  --blue: #0284c7;
   --red: #be123c;
   --gold: #b45309;
   --sand: #fef3c7;
   --mint: #ddf3ea;
   --sky: #e0eef4;
   --lilac: #e2f2eb;
-  --hover: #e7eeea;
+  --hover: #e8efeb;
   --hero: linear-gradient(142deg, #ffffff 0%, #f1f8f5 58%, #e3f2eb 100%);
   --shadow: 0 2px 10px #0f17150a;
   --shadow-lg: 0 20px 56px #0f17151f;
   --atlas-brief-surface: #e5f2ec;
   --atlas-accent: #a6e2c9;
-  --atlas-accent-ink: #081c18;
-  --atlas-action: #0d6b61;
+  --atlas-accent-ink: #061c17;
+  --atlas-action: #0b4a3e;
+  --btn-surface: #ffffff;
+  --btn-border: #d0dad4;
+  --btn-shadow: 0 1px 2px #0a14120c, inset 0 1px 0 #ffffff;
+  --btn-hover-shadow: 0 4px 12px -4px #0a14121a;
+  --btn-primary-bg: linear-gradient(180deg, #115346 0%, #0b372e 100%);
+  --btn-primary-hover: linear-gradient(180deg, #146354 0%, #0d453a 100%);
+  --btn-primary-shadow: 0 1px 3px #08231d38, 0 6px 16px -6px #0b4a3e55, inset 0 1px 0 #ffffff2e;
   --atlas-glass: #ffffffeb;
   --atlas-glass-edge: #cfd7d0;
   --atlas-aura-violet: #b6ded244;
@@ -33,36 +40,43 @@
   --atlas-secondary-contour: #699c8e1a;
   --radius-lg: 14px;
   --radius-md: 10px;
-  --radius-sm: 8px;
+  --radius-sm: 9px;
 }
 
 :root[data-theme="dark"], html:has(.workspace[data-theme="dark"]), .workspace[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #080a0c;
-  --white: #14181e;
+  --paper: #07090c;
+  --white: #10141a;
   --ink: #f5f7fa;
   --muted: #a6b2bd;
-  --line: #2a333d;
-  --dark: #06080a;
+  --line: #212a34;
+  --dark: #050709;
   --purple: #7ce3bd;
   --green: #7ce3bd;
-  --blue: #7dd3fc;
+  --blue: #38bdf8;
   --red: #fda4af;
   --gold: #fcd34d;
   --sand: #3b2f16;
-  --mint: #18362e;
+  --mint: #16332b;
   --sky: #162e38;
-  --lilac: #1a3830;
-  --hover: #1e252d;
-  --hero: linear-gradient(138deg, #0b1e19 0%, #102b24 58%, #13353e 100%);
+  --lilac: #18362e;
+  --hover: #1b222c;
+  --hero: linear-gradient(138deg, #071915 0%, #0d2721 55%, #0e2432 100%);
   --shadow: 0 8px 28px #00000033;
   --shadow-lg: 0 24px 64px #00000070;
-  --atlas-brief-surface: #1b2c28;
-  --atlas-accent: #7ce3bd;
-  --atlas-accent-ink: #081c18;
-  --atlas-action: #7ce3bd;
-  --atlas-glass: #14181ee8;
-  --atlas-glass-edge: #2a333d;
+  --atlas-brief-surface: #172723;
+  --atlas-accent: #8ee8c5;
+  --atlas-accent-ink: #051813;
+  --atlas-action: #9df0ce;
+  --btn-surface: #161c24;
+  --btn-border: #28323e;
+  --btn-shadow: 0 1px 2px #00000045, inset 0 1px 0 #ffffff14;
+  --btn-hover-shadow: 0 6px 16px -6px #00000070;
+  --btn-primary-bg: linear-gradient(180deg, #b9f7de 0%, #83e6be 100%);
+  --btn-primary-hover: linear-gradient(180deg, #ccfae8 0%, #97edc9 100%);
+  --btn-primary-shadow: 0 2px 14px -3px #7ce3bd4d, inset 0 1px 0 #ffffff99;
+  --atlas-glass: #10141aeb;
+  --atlas-glass-edge: #26303c;
   --atlas-aura-violet: #2c625236;
   --atlas-aura-mint: #386a562c;
   --atlas-contour: #82ba9b22;
@@ -112,45 +126,95 @@ html::-webkit-scrollbar, body::-webkit-scrollbar, *::-webkit-scrollbar { display
   padding-bottom: calc(5.5rem + var(--assistant-nav-offset));
 }
 
-/* Retouch button, input & focus controls */
+/* Shopify Editions Interactive Button System */
 .workspace button {
-  transition: background-color .16s ease, border-color .16s ease, color .16s ease, transform .12s ease;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .18s ease, transform .14s cubic-bezier(.22, 1, .36, 1);
+  letter-spacing: -.01em;
 }
-.workspace button .icon, .assistant-sheet button .icon { width: .92rem; height: .92rem; flex: none; }
-.workspace .button-row button { min-height: 34px; padding: .34rem .72rem; font-size: .8rem; font-weight: 540; gap: .38rem; }
+.workspace button .icon, .assistant-sheet button .icon { width: .96rem; height: .96rem; flex: none; }
+.workspace .button-row button {
+  min-height: 35px; padding: .38rem .85rem; font-size: .8rem; font-weight: 580; gap: .42rem;
+  border-radius: 999px;
+  border: 1px solid var(--btn-border);
+  background: var(--btn-surface);
+  color: var(--ink);
+  box-shadow: var(--btn-shadow);
+}
 .workspace .icon-button .icon { width: 1.05rem; height: 1.05rem; }
 .workspace .assistant-floating .icon { width: 1.25rem; height: 1.25rem; }
 .atlas-submit-label, .workspace .atlas-demo-badge { display: inline-flex; align-items: center; gap: .48rem; }
 .atlas-submit-label .icon, .atlas-welcome-submit > .icon { width: 1rem; height: 1rem; flex: none; }
 .workspace .atlas-demo-badge { color: var(--green); }
-.workspace .dialog-heading > button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 8px; }
+.workspace .dialog-heading > button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 9px; }
 .workspace .dialog-heading > button .icon { width: 1.05rem; height: 1.05rem; }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace[data-motion="full"] button:active:not(:disabled) { transform: scale(.985); }
+  .workspace[data-motion="full"] button:hover:not(:disabled) { transform: translateY(-1px); }
+  .workspace[data-motion="full"] button:active:not(:disabled) { transform: scale(.975); }
 }
-.workspace button:not(.atlas-21-tab-thumb) { border-radius: var(--radius-sm); }
+.workspace button:not(.atlas-21-tab-thumb):not(.atlas-type-pill):not(.atlas-preference-tab):not(.atlas-theme-card):not(.atlas-export-card):not(.atlas-disclosure-toggle) {
+  border-radius: 10px;
+}
 .workspace button:is(.back-button, .icon-button, .atlas-period-trigger) {
-  border-color: transparent; background: transparent; color: var(--ink);
+  border-color: transparent; background: transparent; color: var(--ink); box-shadow: none; border-radius: 999px;
 }
 .workspace button:is(.atlas-search-trigger) {
-  border-color: transparent; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink);
+  border: 1px solid var(--btn-border); background: var(--btn-surface); color: var(--ink);
+  border-radius: 999px; box-shadow: var(--btn-shadow);
 }
-.workspace button:is(.pagination button, .dialog-actions button:not(.primary), .atlas-page-actions button:not(.primary)) {
-  border-color: var(--line); background: var(--white); color: var(--ink);
+.workspace :is(
+  .pagination button,
+  .dialog-actions button:not(.primary),
+  .atlas-page-actions button:not(.primary),
+  .atlas-explore-toolbar button:not(.primary),
+  .atlas-account .button-row button:not(.primary),
+  .plan-card .button-row button:not(.primary),
+  table button:not(.primary):not(.danger)
+) {
+  border: 1px solid var(--btn-border);
+  background: var(--btn-surface);
+  color: var(--ink);
+  box-shadow: var(--btn-shadow);
+  border-radius: 999px;
+  min-height: 34px;
+  padding: .36rem .88rem;
+  font-size: .8rem;
+  font-weight: 580;
 }
-.workspace button:hover:not(:disabled) {
+.workspace :is(.atlas-page-actions button:not(.primary), .dialog-actions button:not(.primary)) {
+  min-height: 38px; padding: .44rem .98rem; font-size: .835rem;
+}
+.workspace button:not(.primary):not(.danger):hover:not(:disabled) {
   background: var(--hover);
-  border-color: color-mix(in srgb, var(--ink) 22%, var(--line));
+  border-color: color-mix(in srgb, var(--ink) 20%, var(--line));
+}
+.workspace :is(
+  .pagination button,
+  .dialog-actions button:not(.primary),
+  .atlas-page-actions button:not(.primary),
+  .atlas-explore-toolbar button:not(.primary),
+  .atlas-account .button-row button:not(.primary),
+  .plan-card .button-row button:not(.primary),
+  .button-row button:not(.primary):not(.danger),
+  table button:not(.primary):not(.danger)
+):hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--green) 36%, var(--btn-border));
+  box-shadow: var(--btn-hover-shadow);
+}
+.workspace button:is(.back-button, .icon-button, .atlas-period-trigger):hover:not(:disabled) {
+  border-color: transparent; box-shadow: none;
 }
 button.primary, .workspace .atlas-page-actions .atlas-quick-add {
-  background: var(--atlas-action); border-color: var(--atlas-action); color: #ffffff; font-weight: 600;
-  box-shadow: 0 1px 2px #0f171514, inset 0 1px #ffffff24;
+  background: var(--btn-primary-bg); border: 1px solid transparent; color: #ffffff; font-weight: 620;
+  border-radius: 999px; min-height: 38px; padding: .44rem 1.05rem; font-size: .835rem;
+  box-shadow: var(--btn-primary-shadow);
 }
 button.primary:hover:not(:disabled), .workspace .atlas-page-actions .atlas-quick-add:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--atlas-action) 86%, var(--ink));
-  border-color: color-mix(in srgb, var(--atlas-action) 86%, var(--ink));
+  background: var(--btn-primary-hover);
+  border-color: transparent;
   color: #ffffff;
+  box-shadow: 0 4px 18px -4px #0b4a3e66, inset 0 1px 0 #ffffff40;
 }
+.workspace :is(button.primary, .atlas-quick-add) .icon [stroke] { stroke: currentColor; }
 :root[data-theme="dark"] button.primary, .workspace[data-theme="dark"] button.primary,
 .workspace[data-theme="dark"] .atlas-page-actions .atlas-quick-add,
 .workspace[data-theme="dark"] .atlas-page-actions .atlas-quick-add:hover {
@@ -158,14 +222,17 @@ button.primary:hover:not(:disabled), .workspace .atlas-page-actions .atlas-quick
 }
 .workspace[data-theme="dark"] button.primary:hover:not(:disabled),
 .workspace[data-theme="dark"] .atlas-page-actions .atlas-quick-add:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--atlas-action) 88%, #ffffff);
-  border-color: color-mix(in srgb, var(--atlas-action) 88%, #ffffff);
+  background: var(--btn-primary-hover);
+  border-color: transparent;
+  box-shadow: 0 6px 22px -4px #7ce3bd66, inset 0 1px 0 #ffffffb3;
 }
 .workspace button.danger {
-  color: var(--red); border-color: color-mix(in srgb, var(--red) 35%, var(--line)); background: color-mix(in srgb, var(--red) 6%, var(--white));
+  color: var(--red); border: 1px solid color-mix(in srgb, var(--red) 35%, var(--line));
+  background: color-mix(in srgb, var(--red) 7%, var(--white));
+  border-radius: 999px;
 }
 .workspace button.danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--red) 14%, var(--white)); border-color: var(--red);
+  background: color-mix(in srgb, var(--red) 15%, var(--white)); border-color: var(--red);
 }
 .workspace :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
   border: 1px solid var(--line); border-radius: var(--radius-md);
@@ -431,18 +498,20 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
   border-color: transparent; background: var(--hover);
 }
 .workspace .topbar button.atlas-search-trigger {
-  border-color: transparent; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink);
+  border: 1px solid var(--btn-border); background: var(--btn-surface); color: var(--ink);
+  border-radius: 999px; box-shadow: var(--btn-shadow);
 }
 .workspace .topbar button.atlas-search-trigger:hover {
-  border-color: transparent; background: color-mix(in srgb, var(--ink) 8%, transparent);
+  border-color: color-mix(in srgb, var(--green) 36%, var(--btn-border));
+  background: var(--hover); box-shadow: var(--btn-hover-shadow);
 }
 .workspace .topbar button:is([aria-expanded="true"], [aria-pressed="true"], [aria-current="page"]) {
   border-color: transparent; background: var(--lilac); color: var(--purple);
 }
-.workspace .atlas-search-trigger kbd { border: 0; background: color-mix(in srgb, var(--white) 85%, transparent); }
+.workspace .atlas-search-trigger kbd { border: 0; background: color-mix(in srgb, var(--ink) 6%, transparent); }
 @media (min-width: 591px) {
   .workspace .topbar button:is(.back-button, .icon-button, .atlas-search-trigger, .atlas-period-trigger) {
-    height: 36px; min-height: 36px; padding-block: 0; line-height: 1; display: inline-flex; align-items: center; border-radius: 8px;
+    height: 36px; min-height: 36px; padding-block: 0; line-height: 1; display: inline-flex; align-items: center; border-radius: 999px;
   }
   .workspace .topbar-actions > .icon-button { width: 36px; height: 36px; padding: 0; justify-content: center; }
 }
@@ -454,13 +523,13 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
   .workspace > .content > .page-title:not(.sr-only) { align-items: flex-start; }
   .workspace .page-title p { max-width: none; }
 }
-.workspace .page-title h1 { font-size: clamp(1.45rem, 2.35vw, 1.92rem); font-weight: 660; letter-spacing: -.035em; line-height: 1.15; }
+.workspace .page-title h1 { font-size: clamp(1.5rem, 2.45vw, 2.05rem); font-weight: 680; letter-spacing: -.04em; line-height: 1.12; }
 .workspace .page-title p { margin: .22rem 0 0; font-size: .86rem; color: var(--muted); }
-.workspace .atlas-page-actions button { min-height: 36px; padding: .38rem .82rem; border-radius: 8px; font-size: .83rem; font-weight: 560; }
+.workspace .atlas-page-actions button { min-height: 38px; padding: .42rem 1rem; border-radius: 999px; font-size: .835rem; font-weight: 590; }
 
 .atlas-demo-notice {
-  width: min(100%, 88rem); margin: 0 0 1rem; padding: .75rem 1rem; display: flex; align-items: center; flex-wrap: wrap;
-  gap: .65rem 1rem; border: 0; border-radius: 10px;
+  width: min(100%, clamp(72rem, 86vw, 108rem)); margin: 0 auto 1rem; padding: .75rem 1rem; display: flex; align-items: center; flex-wrap: wrap;
+  gap: .65rem 1rem; border: 1px solid color-mix(in srgb, var(--green) 20%, transparent); border-radius: 12px;
   background: color-mix(in srgb, var(--mint) 84%, transparent); color: var(--ink); font-size: .82rem;
 }
 .atlas-demo-notice span { flex: 1 1 24rem; line-height: 1.45; }
@@ -561,30 +630,25 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 .workspace .plan-grid,
 .workspace .account-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
-  align-items: stretch; gap: .95rem;
+  grid-template-columns: repeat(auto-fit, minmax(clamp(16rem, 23vw, 23rem), 1fr));
+  align-items: stretch; gap: clamp(.85rem, 1.4vw, 1.25rem);
 }
 .workspace .plan-card,
 .workspace .account {
-  background: color-mix(in srgb, var(--ink) 2.5%, var(--white));
-  border: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
-  border-radius: 14px;
-  padding: .92rem 1rem; box-shadow: 0 2px 10px -6px #0f171510;
-  transition: background-color .16s ease, border-color .16s ease, transform .18s cubic-bezier(.22, 1, .36, 1);
+  background: color-mix(in srgb, var(--ink) 2%, var(--white));
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+  border-radius: 16px;
+  padding: 1.05rem 1.15rem; box-shadow: 0 2px 12px -6px #0f171512, inset 0 1px 0 color-mix(in srgb, #ffffff 35%, transparent);
+  transition: background-color .16s ease, border-color .16s ease, transform .18s cubic-bezier(.22, 1, .36, 1), box-shadow .18s ease;
 }
-.workspace .account.atlas-account[data-kind="credit"] {
-  border-top: 2px solid #818cf8;
-}
-.workspace .account.atlas-account[data-kind="bank"] {
-  border-top: 2px solid #38bdf8;
-}
-.workspace .account.atlas-account[data-kind="cash"] {
-  border-top: 2px solid #f59e0b;
-}
+.workspace .account.atlas-account[data-kind="credit"] { border-top: 2.5px solid #818cf8; }
+.workspace .account.atlas-account[data-kind="bank"] { border-top: 2.5px solid #38bdf8; }
+.workspace .account.atlas-account[data-kind="cash"] { border-top: 2.5px solid #f59e0b; }
 .workspace .account:hover,
 .workspace .plan-card:hover {
-  background: color-mix(in srgb, var(--ink) 4.2%, var(--white));
-  border-color: color-mix(in srgb, var(--ink) 16%, var(--line));
+  background: var(--white);
+  border-color: color-mix(in srgb, var(--green) 26%, var(--line));
+  box-shadow: 0 10px 26px -14px #0f171522;
 }
 .workspace .atlas-institution-mark {
   display: inline-flex; align-items: center; justify-content: center;
@@ -602,10 +666,12 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 .workspace .atlas-account-balance strong { font-size: 1.28rem; font-weight: 680; letter-spacing: -.04em; }
 .workspace .atlas-card-limit meter { height: 6px; border-radius: 999px; overflow: hidden; }
 .workspace :is(table, .plan-card, .account, .pagination, .panel-head, .day-agenda, .timeline-event, .atlas-secondary-task, .atlas-explore-toolbar .button-row) button:not(.primary):not(.danger) {
-  border-color: transparent; background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink);
+  border: 1px solid var(--btn-border); background: var(--btn-surface); color: var(--ink);
+  box-shadow: var(--btn-shadow); border-radius: 999px; min-height: 34px; padding: .34rem .86rem; font-size: .8rem; font-weight: 580;
 }
 .workspace :is(table, .plan-card, .account, .pagination, .panel-head, .day-agenda, .timeline-event, .atlas-secondary-task, .atlas-explore-toolbar .button-row) button:not(.primary):not(.danger):hover:not(:disabled) {
-  border-color: transparent; background: var(--hover);
+  border-color: color-mix(in srgb, var(--green) 36%, var(--btn-border));
+  background: var(--hover); box-shadow: var(--btn-hover-shadow);
 }
 .workspace button.atlas-upload-action { border: 0; }
 .workspace :is(.statement-mapping, .statement-row-issues, .atlas-verified-rules) {
@@ -673,9 +739,9 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 .workspace[data-theme="dark"] .feature-dialog::backdrop { background: #0000009c; }
 
 .workspace .atlas-page-brief {
-  width: min(100%, 88rem); display: flex; align-items: center; gap: .6rem;
-  background: color-mix(in srgb, var(--green) 5.5%, transparent); border: 0; border-radius: 10px;
-  padding: .5rem .85rem; margin-block: 0 1.15rem; box-shadow: none; font-size: .8rem; color: var(--muted);
+  width: min(100%, clamp(72rem, 86vw, 108rem)); display: flex; align-items: center; gap: .6rem;
+  background: color-mix(in srgb, var(--green) 5.5%, transparent); border: 1px solid color-mix(in srgb, var(--green) 14%, transparent); border-radius: 12px;
+  padding: .5rem .9rem; margin: 0 auto 1.15rem; box-shadow: none; font-size: .8rem; color: var(--muted);
 }
 .workspace .atlas-page-brief .atlas-brief-emblem { width: 1.65rem; height: 1.65rem; border-radius: 7px; background: transparent; color: var(--green); }
 .atlas-page-brief details { flex: 1; min-width: 0; }
@@ -1688,29 +1754,46 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 /* ==========================================================================
    MULTI-COLOR ICON SPECTRUM, SETTINGS GALLERY & MODERN FORM CONTROLS
    ========================================================================== */
-[data-tone="emerald"] { --tone-fg: #059669; --tone-bg: color-mix(in srgb, #10b981 13%, transparent); --tone-ring: color-mix(in srgb, #10b981 28%, transparent); }
-[data-tone="teal"] { --tone-fg: #0d9488; --tone-bg: color-mix(in srgb, #14b8a6 13%, transparent); --tone-ring: color-mix(in srgb, #14b8a6 28%, transparent); }
-[data-tone="sky"] { --tone-fg: #0284c7; --tone-bg: color-mix(in srgb, #0ea5e9 13%, transparent); --tone-ring: color-mix(in srgb, #0ea5e9 28%, transparent); }
-[data-tone="cyan"] { --tone-fg: #0891b2; --tone-bg: color-mix(in srgb, #06b6d4 13%, transparent); --tone-ring: color-mix(in srgb, #06b6d4 28%, transparent); }
-[data-tone="indigo"] { --tone-fg: #4f46e5; --tone-bg: color-mix(in srgb, #6366f1 13%, transparent); --tone-ring: color-mix(in srgb, #6366f1 28%, transparent); }
-[data-tone="cobalt"] { --tone-fg: #2563eb; --tone-bg: color-mix(in srgb, #3b82f6 13%, transparent); --tone-ring: color-mix(in srgb, #3b82f6 28%, transparent); }
-[data-tone="violet"] { --tone-fg: #7c3aed; --tone-bg: color-mix(in srgb, #8b5cf6 13%, transparent); --tone-ring: color-mix(in srgb, #8b5cf6 28%, transparent); }
-[data-tone="amber"] { --tone-fg: #d97706; --tone-bg: color-mix(in srgb, #f59e0b 14%, transparent); --tone-ring: color-mix(in srgb, #f59e0b 30%, transparent); }
-[data-tone="orange"] { --tone-fg: #ea580c; --tone-bg: color-mix(in srgb, #f97316 14%, transparent); --tone-ring: color-mix(in srgb, #f97316 28%, transparent); }
-[data-tone="rose"] { --tone-fg: #e11d48; --tone-bg: color-mix(in srgb, #f43f5e 13%, transparent); --tone-ring: color-mix(in srgb, #f43f5e 28%, transparent); }
-[data-tone="pink"] { --tone-fg: #db2777; --tone-bg: color-mix(in srgb, #ec4899 13%, transparent); --tone-ring: color-mix(in srgb, #ec4899 28%, transparent); }
+/* Multi-Color Icon Plates (Crisp Glass Backdrop so Layered SVG Colors Shine) */
+[data-tone="emerald"] { --tone-fg: #059669; --tone-bg: color-mix(in srgb, #10b981 9%, var(--white)); --tone-ring: color-mix(in srgb, #10b981 26%, transparent); }
+[data-tone="teal"] { --tone-fg: #0d9488; --tone-bg: color-mix(in srgb, #14b8a6 9%, var(--white)); --tone-ring: color-mix(in srgb, #14b8a6 26%, transparent); }
+[data-tone="sky"] { --tone-fg: #0284c7; --tone-bg: color-mix(in srgb, #0ea5e9 9%, var(--white)); --tone-ring: color-mix(in srgb, #0ea5e9 26%, transparent); }
+[data-tone="cyan"] { --tone-fg: #0891b2; --tone-bg: color-mix(in srgb, #06b6d4 9%, var(--white)); --tone-ring: color-mix(in srgb, #06b6d4 26%, transparent); }
+[data-tone="indigo"] { --tone-fg: #4f46e5; --tone-bg: color-mix(in srgb, #6366f1 9%, var(--white)); --tone-ring: color-mix(in srgb, #6366f1 26%, transparent); }
+[data-tone="cobalt"] { --tone-fg: #2563eb; --tone-bg: color-mix(in srgb, #3b82f6 9%, var(--white)); --tone-ring: color-mix(in srgb, #3b82f6 26%, transparent); }
+[data-tone="violet"] { --tone-fg: #7c3aed; --tone-bg: color-mix(in srgb, #8b5cf6 9%, var(--white)); --tone-ring: color-mix(in srgb, #8b5cf6 26%, transparent); }
+[data-tone="amber"] { --tone-fg: #d97706; --tone-bg: color-mix(in srgb, #f59e0b 10%, var(--white)); --tone-ring: color-mix(in srgb, #f59e0b 28%, transparent); }
+[data-tone="orange"] { --tone-fg: #ea580c; --tone-bg: color-mix(in srgb, #f97316 10%, var(--white)); --tone-ring: color-mix(in srgb, #f97316 26%, transparent); }
+[data-tone="rose"] { --tone-fg: #e11d48; --tone-bg: color-mix(in srgb, #f43f5e 9%, var(--white)); --tone-ring: color-mix(in srgb, #f43f5e 26%, transparent); }
+[data-tone="pink"] { --tone-fg: #db2777; --tone-bg: color-mix(in srgb, #ec4899 9%, var(--white)); --tone-ring: color-mix(in srgb, #ec4899 26%, transparent); }
 
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="emerald"] { --tone-fg: #34d399; --tone-bg: color-mix(in srgb, #10b981 17%, transparent); --tone-ring: color-mix(in srgb, #34d399 30%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="teal"] { --tone-fg: #2dd4bf; --tone-bg: color-mix(in srgb, #14b8a6 17%, transparent); --tone-ring: color-mix(in srgb, #2dd4bf 30%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="sky"] { --tone-fg: #38bdf8; --tone-bg: color-mix(in srgb, #0ea5e9 17%, transparent); --tone-ring: color-mix(in srgb, #38bdf8 30%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="cyan"] { --tone-fg: #22d3ee; --tone-bg: color-mix(in srgb, #06b6d4 17%, transparent); --tone-ring: color-mix(in srgb, #22d3ee 30%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="indigo"] { --tone-fg: #818cf8; --tone-bg: color-mix(in srgb, #6366f1 18%, transparent); --tone-ring: color-mix(in srgb, #818cf8 32%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="cobalt"] { --tone-fg: #60a5fa; --tone-bg: color-mix(in srgb, #3b82f6 18%, transparent); --tone-ring: color-mix(in srgb, #60a5fa 32%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="violet"] { --tone-fg: #a78bfa; --tone-bg: color-mix(in srgb, #8b5cf6 18%, transparent); --tone-ring: color-mix(in srgb, #a78bfa 32%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="amber"] { --tone-fg: #fbbf24; --tone-bg: color-mix(in srgb, #f59e0b 17%, transparent); --tone-ring: color-mix(in srgb, #fbbf24 30%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="orange"] { --tone-fg: #fb923c; --tone-bg: color-mix(in srgb, #f97316 17%, transparent); --tone-ring: color-mix(in srgb, #fb923c 30%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="rose"] { --tone-fg: #fb7185; --tone-bg: color-mix(in srgb, #f43f5e 17%, transparent); --tone-ring: color-mix(in srgb, #fb7185 30%, transparent); }
-:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="pink"] { --tone-fg: #f472b6; --tone-bg: color-mix(in srgb, #ec4899 17%, transparent); --tone-ring: color-mix(in srgb, #f472b6 30%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="emerald"] { --tone-fg: #34d399; --tone-bg: color-mix(in srgb, #10b981 12%, #131820); --tone-ring: color-mix(in srgb, #34d399 26%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="teal"] { --tone-fg: #2dd4bf; --tone-bg: color-mix(in srgb, #14b8a6 12%, #131820); --tone-ring: color-mix(in srgb, #2dd4bf 26%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="sky"] { --tone-fg: #38bdf8; --tone-bg: color-mix(in srgb, #0ea5e9 12%, #131820); --tone-ring: color-mix(in srgb, #38bdf8 26%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="cyan"] { --tone-fg: #22d3ee; --tone-bg: color-mix(in srgb, #06b6d4 12%, #131820); --tone-ring: color-mix(in srgb, #22d3ee 26%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="indigo"] { --tone-fg: #818cf8; --tone-bg: color-mix(in srgb, #6366f1 13%, #131820); --tone-ring: color-mix(in srgb, #818cf8 28%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="cobalt"] { --tone-fg: #60a5fa; --tone-bg: color-mix(in srgb, #3b82f6 13%, #131820); --tone-ring: color-mix(in srgb, #60a5fa 28%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="violet"] { --tone-fg: #a78bfa; --tone-bg: color-mix(in srgb, #8b5cf6 13%, #131820); --tone-ring: color-mix(in srgb, #a78bfa 28%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="amber"] { --tone-fg: #fbbf24; --tone-bg: color-mix(in srgb, #f59e0b 12%, #131820); --tone-ring: color-mix(in srgb, #fbbf24 26%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="orange"] { --tone-fg: #fb923c; --tone-bg: color-mix(in srgb, #f97316 12%, #131820); --tone-ring: color-mix(in srgb, #fb923c 26%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="rose"] { --tone-fg: #fb7185; --tone-bg: color-mix(in srgb, #f43f5e 12%, #131820); --tone-ring: color-mix(in srgb, #fb7185 26%, transparent); }
+:is(.workspace[data-theme="dark"], :root[data-theme="dark"]) [data-tone="pink"] { --tone-fg: #f472b6; --tone-bg: color-mix(in srgb, #ec4899 12%, #131820); --tone-ring: color-mix(in srgb, #f472b6 26%, transparent); }
+
+/* Editions Hero Dot Texture & Cross-Resolution Topbar + Stat Grid Scaling */
+.workspace .atlas-net-worth::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 12%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+  mask-image: radial-gradient(ellipse 90% 80% at 80% 15%, #000 10%, transparent 72%);
+  opacity: .55;
+}
+.workspace[data-theme="dark"] .atlas-net-worth::before {
+  background-image: radial-gradient(color-mix(in srgb, #7ce3bd 26%, transparent) 1px, transparent 1px);
+  opacity: .38;
+}
+@media (max-width: 840px) {
+  .workspace .atlas-search-trigger kbd { display: none; }
+}
 
 /* Apply colorful icon spectrum across mobile dock, assistant pills, settings icons, empty states */
 .workspace .atlas-mobile-dock button:not([data-active="true"]):not(.atlas-dock-action) .atlas-dock-icon[data-tone] {
@@ -1901,7 +1984,8 @@ body:has(.atlas-welcome) .atlas-welcome-card button.primary.atlas-welcome-submit
 }
 
 .workspace .feature-stats {
-  gap: .75rem; padding: 0; border-bottom: 0; margin-bottom: .35rem;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(clamp(11.5rem, 15vw, 16rem), 1fr));
+  gap: .85rem; padding: 0; border-bottom: 0; margin-bottom: .45rem;
 }
 .workspace .feature-stats .feature-stat {
   position: relative; padding: .85rem 1rem; border-radius: 14px;

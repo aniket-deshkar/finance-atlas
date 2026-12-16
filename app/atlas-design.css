@@ -1,9 +1,13 @@
 /* Consolidated structural workspace styles, feature components, dialogs, charts & responsive rail/dock layout. */
 
 .workspace { position: relative; isolation: isolate; }
-.content { position: relative; min-width: 0; width: 100%; padding: clamp(20px, 2.6vw, 40px); }
+.content {
+  position: relative; min-width: 0; width: 100%; padding: clamp(16px, 2.4vw, 38px);
+  container-type: inline-size; container-name: atlas-content;
+}
 .content > :is(.atlas-dashboard-wrap, .atlas-overview, .atlas-view-stage, .stack, .page-title, .topbar, .atlas-section-nav, .atlas-page-brief, .atlas-demo-notice, .atlas-preferences, .atlas-ai-settings, .panel) {
-  width: min(100%, 88rem); margin-inline: 0 auto;
+  width: min(100%, clamp(72rem, 86vw, 108rem));
+  margin-inline: auto;
 }
 .topbar { margin-bottom: 24px; padding-block: .25rem .65rem; border-bottom: 1px solid var(--line); }
 .topbar-leading { display: flex; align-items: center; gap: .55rem; min-width: 0; flex: 1; }
@@ -738,4 +742,30 @@ button.atlas-upload-action:hover { background: var(--green); color: var(--white)
   .workspace[data-nav] { display: block; background: none; }
   .workspace[data-nav] > .content { height: auto; padding: 0; overflow: visible; }
   .atlas-panel, .balance-hero, .atlas-kpi { break-inside: avoid; box-shadow: none; }
+}
+
+/* Fluid Container Queries so Workspace Grids Adapt to Real Available Width */
+@container atlas-content (max-width: 960px) {
+  .workspace .atlas-overview.atlas-21-overview { grid-template-columns: minmax(0, 1fr); }
+  .workspace .atlas-cycle.atlas-21-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container atlas-content (max-width: 820px) {
+  .workspace .atlas-preferences { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .workspace .atlas-preference-list {
+    position: static; display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: .35rem;
+    border-inline-end: 0; border-bottom: 1px solid var(--line); padding: 0 0 .65rem;
+    -webkit-overflow-scrolling: touch;
+  }
+  .workspace .atlas-preference-list::-webkit-scrollbar { display: none; }
+  .workspace .atlas-preference-cluster { display: contents; }
+  .workspace .atlas-preference-section-title,
+  .workspace .atlas-preference-copy small { display: none; }
+  .workspace .atlas-preference-list button.atlas-preference-tab {
+    flex: none; width: auto; min-height: 40px; padding: .42rem .75rem;
+  }
+}
+@container atlas-content (max-width: 660px) {
+  .workspace .filter-row > label { flex: 1 1 100%; max-width: none; }
+  .workspace .calendar-pointers { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .workspace .atlas-dual-wells, .workspace .atlas-21-dual-wells { grid-template-columns: minmax(0, 1fr); }
 }
