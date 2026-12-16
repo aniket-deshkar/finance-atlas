@@ -2,8 +2,8 @@
 
 .workspace { position: relative; isolation: isolate; }
 .content { position: relative; min-width: 0; width: 100%; padding: clamp(20px, 2.6vw, 40px); }
-.content > :is(.atlas-dashboard-wrap, .atlas-overview, .stack, .page-title, .topbar, .atlas-section-nav, .atlas-preferences, .panel) {
-  width: min(100%, 91rem); margin-inline: auto;
+.content > :is(.atlas-dashboard-wrap, .atlas-overview, .atlas-view-stage, .stack, .page-title, .topbar, .atlas-section-nav, .atlas-page-brief, .atlas-demo-notice, .atlas-preferences, .atlas-ai-settings, .panel) {
+  width: min(100%, 88rem); margin-inline: 0 auto;
 }
 .topbar { margin-bottom: 24px; padding-block: .25rem .65rem; border-bottom: 1px solid var(--line); }
 .topbar-leading { display: flex; align-items: center; gap: .55rem; min-width: 0; flex: 1; }
@@ -342,7 +342,7 @@ progress::-moz-progress-bar { background: var(--green); }
 .settings-sections { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-end: .35rem; }
 .settings-sections > button { min-height: 40px; border-radius: 10px; padding-inline: 1rem; }
 .settings-sections > button[aria-pressed="true"] { background: var(--mint); border-color: var(--green); color: var(--green); }
-.atlas-preferences { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); gap: clamp(1rem, 2.5vw, 2rem); max-width: 77rem; align-items: start; }
+.atlas-preferences { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); gap: clamp(1rem, 2.5vw, 2rem); align-items: start; }
 .atlas-preference-list { display: grid; gap: 2px; }
 .atlas-preference-heading { display: flex; align-items: center; gap: .8rem; padding: .35rem 0 .8rem; border-bottom: 1px solid var(--line); }
 .atlas-preference-heading h2 { margin: 0; font-size: clamp(1.15rem, 1.8vw, 1.45rem); letter-spacing: -.03em; }
@@ -503,7 +503,7 @@ button.atlas-upload-action:hover { background: var(--green); color: var(--white)
 .atlas-worth-column i[data-negative="true"] { top: 50%; bottom: auto; background: var(--red); border-radius: 0 0 .3rem .3rem; }
 
 /* Account Cards */
-.account.atlas-account { display: grid; grid-template-rows: auto auto 1fr auto; gap: .7rem; align-content: start; min-width: 0; overflow: hidden; }
+.account.atlas-account { display: grid; grid-template-rows: auto; gap: .6rem; align-content: space-between; min-width: 0; overflow: hidden; }
 .atlas-account-top, .atlas-account-balance { display: flex; align-items: center; justify-content: space-between; gap: .45rem; min-width: 0; }
 .atlas-account-top > small { text-align: end; color: var(--muted); }
 .atlas-institution-mark {

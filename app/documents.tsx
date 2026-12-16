@@ -6,6 +6,7 @@ import {field, minor, money, row, rows} from "../lib/ledger";
 import {deviceRecord} from "../lib/vault";
 import type {FeatureProps} from "./feature-ui";
 import {FileIntake, PdfUnlock} from "./file-intake";
+import {Icon} from "./icons";
 
 type Batch = ExtractedDocument & {staged?: Staged[]; outcomes?: Record<string, string>; at?: string};
 type PasswordRequest = {name: string; wrong: boolean; resolve: (password: string) => void; reject: () => void};
@@ -221,7 +222,7 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
       {onReference && <button onClick={() => onReference(doc)}>Reference extracted figures in Assistant</button>}
       {statementText(doc) && <>
         {!doc.staged && <button type="button" disabled={busy || working} onClick={() => prepareReview(doc)}>Preview transactions</button>}
-        <details className="atlas-verified-rules"><summary>Apply verified posting rules</summary>
+        <details className="atlas-verified-rules"><summary><span>Apply verified posting rules</span><Icon name="down" className="atlas-summary-caret" /></summary>
         <div className="filter-row"><label>Opening balance ₹<input inputMode="decimal" value={opening} onChange={event => setOpening(event.target.value)} /></label>
           <label>Closing balance ₹<input inputMode="decimal" value={closing} onChange={event => setClosing(event.target.value)} /></label></div>
         <button disabled={busy || working || !opening || !closing} onClick={() => void reconcile(doc, "auto")}>Match and apply verified rules</button></details>
@@ -240,7 +241,7 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
               {tagged ? "Added to #" : "Add to #"}{suggestion}</button>}</div>;
           })}</div><button disabled={busy || working || !approved.length} onClick={() => void reconcile(doc, "review")}>Post selected rows</button></>}
       </>}
-      <details><summary>View extracted text</summary><div className="atlas-document-preview" data-sensitive>
+      <details><summary><span>View extracted text</span><Icon name="down" className="atlas-summary-caret" /></summary><div className="atlas-document-preview" data-sensitive>
         {doc.pages.slice(0, 20).map((page, index) => <div key={index}><strong>{doc.pages.length > 1 && "Page " + (index + 1)}</strong>{page.slice(0, 6000)}{"\n"}</div>)}
       </div></details>
     </div>}
@@ -254,7 +255,7 @@ export function AutomationSettings({ledger, save, busy}: FeatureProps) {
   const [type, setType] = useState("expense");
   const categories = type === "income" ? ledger.categories.income : ledger.categories.expense;
   return <section className="panel stack"><h2>Statement automation</h2>
-    <details><summary>Transaction messages</summary><p className="muted">Review a pasted payment alert when adding a transaction. On Android you can also share a message from your messaging app. The inbox edition offers a one-time scan of recent bank alerts if Android grants access.</p></details>
+    <details><summary><span>Transaction messages</span><Icon name="down" className="atlas-summary-caret" /></summary><p className="muted">Review a pasted payment alert when adding a transaction. On Android you can also share a message from your messaging app. The inbox edition offers a one-time scan of recent bank alerts if Android grants access.</p></details>
     <label>Bank account<select value={account} onChange={event => setAccount(event.target.value)}><option value="">Choose account</option>
       {ledger.accounts.filter(item => item.type === "bank").map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
     {account && <>

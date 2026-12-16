@@ -32,7 +32,8 @@ function network(account: Account) {
 
 export function InstitutionMark({account}: {account: Account}) {
   const bank = account.type === "cash" ? undefined : institution(account);
-  return <span className="atlas-institution-mark">{bank
+  const tone = account.type === "credit" ? "indigo" : account.type === "bank" ? "sky" : "amber";
+  return <span className="atlas-institution-mark" data-kind={bank ? "brand" : account.type} data-tone={bank ? undefined : tone}>{bank
     ? <img src={"/brands/" + bank.id + ".svg"} width="90" height="27" alt={bank.name} />
     : <Icon name={account.type === "credit" ? "card" : account.type === "bank" ? "bank" : "wallet"} />}</span>;
 }
@@ -44,8 +45,9 @@ export function AccountCard({account, ledger, asOf, amount, edit, statements}: {
   const cardNetwork = card ? network(account) : undefined;
   const usage = card ? cardUsage(ledger, account, asOf) : undefined;
   const type = card ? "Credit card" : account.type === "cash" ? "Cash" : "Bank account";
+  const badgeTone = card ? "info" : account.type === "cash" ? "warning" : "success";
   return <article className="account atlas-account" data-kind={account.type}>
-    <div className="atlas-account-top"><InstitutionMark account={account} /><StatusBadge tone={card ? "info" : "neutral"}>{type}</StatusBadge></div>
+    <div className="atlas-account-top"><InstitutionMark account={account} /><StatusBadge tone={badgeTone}>{type}</StatusBadge></div>
     <h3>{account.name}</h3>
     <div className="atlas-account-balance">
       <div><small>{card ? amount < 0 ? "Credit balance" : "Outstanding" : "Recorded balance"}</small><strong>{money(card ? Math.abs(amount) : amount)}</strong></div>

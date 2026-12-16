@@ -23,7 +23,7 @@ export async function runAgent(threadId: string, question: string, facts: Fact[]
         if (!frame.startsWith("data: ")) continue;
         const event = JSON.parse(frame.slice(6));
         if (event.type === "RUN_ERROR") throw Error(event.message || "Agent run failed.");
-        if (event.type === "RUN_STARTED") onStatus("Reviewing approved context…");
+        if (event.type === "RUN_STARTED") onStatus("Preparing your reply…");
         if (event.type === "TEXT_MESSAGE_CONTENT") answer += event.delta;
         if (event.type === "STATE_SNAPSHOT") {references = event.snapshot.references;usage = event.snapshot.usage;}
         if (event.type === "RUN_FINISHED") finished = true;

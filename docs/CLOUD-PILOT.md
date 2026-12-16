@@ -19,7 +19,8 @@ the pilot.
    Firebase creates default sites on demand for newer projects. The Hosting site
    ID can differ from the Firebase project ID. Add the exact hostname under
    **Authentication → Settings → Authorized domains** if it is missing. Use this
-   same hostname as the web build's Firebase `authDomain`. If Google returns
+   same hostname as `NEXT_PUBLIC_ATLAS_ORIGIN`. Finance Atlas uses that hostname
+   as its Firebase `authDomain`. If Google returns
    `redirect_uri_mismatch`, verify the exact `https://SITE_ID.web.app/__/auth/handler`
    URI under **Google Auth Platform → Clients** on the Web OAuth client used by
    the Firebase Google provider. Keep existing authorized redirects.
@@ -86,7 +87,6 @@ gcloud run deploy finance-atlas-api --project $atlasProject --region asia-south1
 
 $env:NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY = 'your-firebase-browser-api-key'
 $env:NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT = $atlasProject
-$env:NEXT_PUBLIC_ATLAS_FIREBASE_AUTH_DOMAIN = $atlasSiteHost
 $env:NEXT_PUBLIC_ATLAS_ORIGIN = "https://$atlasSiteHost"
 $env:ATLAS_HOSTING_SITE_ID = $atlasSiteHost -replace '\.web\.app$', ''
 $env:ATLAS_RELEASE_SHA = (git rev-parse HEAD).Trim()

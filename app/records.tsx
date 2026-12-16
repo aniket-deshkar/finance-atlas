@@ -9,12 +9,11 @@ import { cardCycle, cardUsage, cashMetrics, categoryActual, debtRows, matchRecor
   repeatingPayments, settingsV6, simulateDebt, sum } from "../lib/finance";
 import { attachReceipt, base64, csvEncode, decodeStatementFile, detectStatementAccount, download, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, receiptArchive, reviewStatement, statementColumns, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
 import { accountName, amount, Check, dateText, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
-import { createRecoverySlot, deriveKey, deviceBackupLimit, deviceRecord, exportDeviceRecords, forgetSession, generateStrongPassphrase, hasDeviceRecords, hasRecoverySlot, openEncryptedBackup, removeRecoverySlot, restoreDeviceRecords, serializeEnvelope, snapshots, type Envelope } from "../lib/vault";
+import { createRecoverySlot, deviceRecord, forgetSession, generateStrongPassphrase, hasRecoverySlot, removeRecoverySlot, type Envelope } from "../lib/vault";
 import { enrollPasskey, getEnrolledPasskey, passkeySupported, removePasskey, type PasskeySlot } from "../lib/passkey";
 import { documentDigest, saveDocumentIndex } from "./documents";
 import { readPdf, rowKey, statementCsvFromText } from "../lib/documents";
-import type { BackupControls } from "./backup";
-import { layouts, navGroups, viewIds, views, widgets } from "../lib/navigation";
+import { layouts, navGroups, viewIcons, viewIds, views, viewTones, widgets, type IconTone } from "../lib/navigation";
 import { auditWorkbook } from "../lib/reports";
 import {FileIntake, PdfUnlock} from "./file-intake";
 import {collectionTag, rememberedCollections, suggestedCollection, transactionTags} from "../lib/finance-answers";
@@ -237,7 +236,7 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
       <div><strong>{file.name}</strong><p className="muted">{staged.length ? "Columns detected and mapped. Review matched or flagged rows below." :
         account ? "Check the column mapping to preview transactions." : "Choose the bank account or card for this statement."}</p></div>
       <details open={!staged.length && Boolean(account)}>
-        <summary>Column mapping and date format</summary>
+        <summary><span>Column mapping and date format</span><Icon name="down" className="atlas-summary-caret" /></summary>
         <fieldset className="statement-mapping" disabled={busy || working}>
       <div className="statement-setup">{Object.entries(mappingLabels).map(([key,label]) => {
         const field = key as keyof StatementColumns;
@@ -254,7 +253,7 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {issues.length > 0 && <details className="statement-row-issues">
-      <summary>{issues.length} {issues.length === 1 ? "row was" : "rows were"} skipped during parsing</summary>
+      <summary><span>{issues.length} {issues.length === 1 ? "row was" : "rows were"} skipped during parsing</span><Icon name="down" className="atlas-summary-caret" /></summary>
       <p>Correct these rows in the source file or add them manually. They won’t be imported.</p>
       <ul>{issues.slice(0, 20).map(issue => <li key={issue}>{issue}</li>)}</ul>
       {issues.length > 20 && <p>{issues.length - 20} more rows also need attention.</p>}
@@ -293,7 +292,7 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
                 entry: {...r.entry, type: rowSuggestion.type, accountId: rowSuggestion.accountId, toId: rowSuggestion.toId, category: ""}
               } : r))}>{rowSuggestion.label}</button>
           )}
-          {!item.match && <details><summary>{item.entry.person || item.entry.collection ? [item.entry.person, item.entry.collection && "#" + item.entry.collection].filter(Boolean).join(" · ") : "Person or collection"}</summary>
+          {!item.match && <details><summary><span>{item.entry.person || item.entry.collection ? [item.entry.person, item.entry.collection && "#" + item.entry.collection].filter(Boolean).join(" · ") : "Person or collection"}</span><Icon name="down" className="atlas-summary-caret" /></summary>
             <label>Person<input aria-label={"Row " + (i + 1) + " person"} maxLength={80} defaultValue={item.entry.person}
               disabled={working || busy} onBlur={e => classify("person", e.currentTarget.value.trim())} /></label>
             <label>Collection<input key={item.entry.collection ?? ""} aria-label={"Row " + (i + 1) + " collection"} maxLength={60} defaultValue={item.entry.collection}
@@ -355,14 +354,14 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
     {password && <PdfUnlock key={String(password.wrong)} filename={password.name} wrong={password.wrong}
       onUnlock={value => {passwordRef.current = null;setPassword(null);password.resolve(value);}}
       onSkip={() => {passwordRef.current = null;setPassword(null);password.cancel();}} />}
-    {account && <details className="atlas-secondary-task"><summary>Confirm current balance</summary>
+    {account && <details className="atlas-secondary-task"><summary><span>Confirm current balance</span><Icon name="down" className="atlas-summary-caret" /></summary>
       <p className="muted">{account.name + " · recorded " + money(balance(ledger, account, asOf))}</p>
       <form className="filter-row" key={accountId} onSubmit={e => {e.preventDefault();const data = new FormData(e.currentTarget);void save(s => reconcileBalance(s, accountId, amount(data, "balance"), value(data, "date"), asOf));}}>
         <Input name="balance" label="Bank / card confirmed balance ₹" /><Input name="date" label="Balance date" type="date" initial={asOf} max={asOf} /><button disabled={busy}>Confirm balance</button></form>
     </details>}
-    <details className="atlas-secondary-task"><summary>Legacy statement archive</summary><Table headers={["File", "Account", "Imported", ""]}>{rows(ledger.settings.statementArchives).map(item =>
+    <details className="atlas-secondary-task"><summary><span>Legacy statement archive</span><Icon name="down" className="atlas-summary-caret" /></summary><Table headers={["File", "Account", "Imported", ""]}>{rows(ledger.settings.statementArchives).map(item =>
       <tr key={field(item, "id")}><td>{field(item, "name")}</td><td>{accountName(ledger, item.accountId)}</td><td>{field(item, "importedAt")}</td><td><button onClick={() => download(field(item, "name"), new Blob([field(item, "text")], {type: "text/csv"}))}>Download original</button></td></tr>)}</Table>
-      <p className="muted">{Object.keys(reconciled).length} entries reconciled. New originals are stored in Documents. Previously archived CSVs are included in ledger backups.</p>
+      <p className="muted">{Object.keys(reconciled).length} entries reconciled. New originals are stored in Documents and sync safely when cloud sync is active.</p>
     </details>
   </div>;
 }
@@ -417,31 +416,20 @@ export function ReceiptsView({ledger, save, busy}: FeatureProps) {
     </Panel></div>;
 }
 
+const catTones: IconTone[] = ["emerald", "sky", "violet", "amber", "rose", "cyan", "pink", "indigo"];
+
 export function SettingsExtras(props: FeatureProps & {
-  section: SettingsGroup; envelope: Envelope; vaultKey: CryptoKey; backups: BackupControls;
+  section: SettingsGroup; envelope: Envelope;
   cloudEmail?: string | null; rekeyPassphrase?: (current: string, next: string) => Promise<void>;
-  previewRestore: (ledger: Ledger) => void;
 }) {
-  const {ledger, asOf, month, save, busy, backups, envelope, vaultKey, cloudEmail, rekeyPassphrase, previewRestore, section} = props;
+  const {ledger, asOf, month, save, busy, envelope, cloudEmail, rekeyPassphrase, section} = props;
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const cfg = settingsV6(ledger);
   const ui = row(ledger.settings.uiCustomization), savedOrder = Array.isArray(ui.tabOrder) ? ui.tabOrder as string[] : [];
   const order = [...savedOrder.filter(id => Object.values(viewIds).includes(id)), ...Object.values(viewIds).filter(id => !savedOrder.includes(id))];
-  const [category, setCategory] = useState(false), [template, setTemplate] = useState(false), [encrypted, setEncrypted] = useState(""), [recovery, setRecovery] = useState<{day: string; envelope: Envelope}[] | null>(null);
+  const [category, setCategory] = useState(false), [template, setTemplate] = useState(false);
   const [notificationMessage, setNotificationMessage] = useState("");
   const [exportMessage, setExportMessage] = useState("");
-  const [deviceBackup, setDeviceBackup] = useState<File | null>(null);
-  const [pastDevice, setPastDevice] = useState<Envelope | null>(null);
-  const [deviceMessage, setDeviceMessage] = useState("");
-  const [deviceBusy, setDeviceBusy] = useState(false);
-  const [libraryStatus, setLibraryStatus] = useState<"checking" | "empty" | "available" | "unknown">("checking");
-  const [ledgerPrepared, setLedgerPrepared] = useState(false);
-  const [ledgerBackupError, setLedgerBackupError] = useState("");
-  const [libraryPrepared, setLibraryPrepared] = useState(false);
-  const [ledgerAcknowledged, setLedgerAcknowledged] = useState(false);
-  const [libraryAcknowledged, setLibraryAcknowledged] = useState(false);
-  const [ledgerRestore, setLedgerRestore] = useState("Not confirmed in this session. If a previous restore was interrupted, inspect the workspace before trying again.");
-  const [libraryRestore, setLibraryRestore] = useState("Not confirmed in this session. If a previous restore was interrupted, inspect the device library before trying again.");
   const [passkeySlot, setPasskeySlot] = useState<PasskeySlot | null>(null);
   const [recoveryCreatedAt, setRecoveryCreatedAt] = useState<string | null>(null);
   const [securityModal, setSecurityModal] = useState<"passkey" | "recovery" | "rekey" | null>(null);
@@ -451,29 +439,6 @@ export function SettingsExtras(props: FeatureProps & {
   const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState("");
   const [copiedRecovery, setCopiedRecovery] = useState(false);
   const [rekeyDraft, setRekeyDraft] = useState("");
-  const deviceOperation = useRef<AbortController | null>(null);
-  useEffect(() => () => {deviceOperation.current?.abort();}, [section, vaultKey]);
-  useEffect(() => {
-    let active = true, request = 0;
-    setLibraryStatus("checking");setLedgerPrepared(false);setLedgerBackupError("");setLibraryPrepared(false);
-    setLedgerAcknowledged(false);setLibraryAcknowledged(false);
-    const refresh = () => {
-      if (section !== "Data, backup & security") return;
-      const current = ++request;
-      setLibraryPrepared(false);setLibraryAcknowledged(false);
-      setLibraryStatus("checking");
-      void hasDeviceRecords(envelope.salt)
-        .then(present => {if (active && current === request) setLibraryStatus(present ? "available" : "empty");})
-        .catch(() => {if (active && current === request) setLibraryStatus("unknown");});
-    };
-    const restored = () => setLedgerRestore("Ledger restored. Review the ledger and restore the device library separately if needed.");
-    refresh();
-    window.addEventListener("atlas-documents-changed", refresh);
-    window.addEventListener("atlas-device-records-changed", refresh);
-    window.addEventListener("atlas-device-library-restored", refresh);
-    window.addEventListener("atlas-ledger-backup-restored", restored);
-    return () => {active = false;window.removeEventListener("atlas-documents-changed", refresh);window.removeEventListener("atlas-device-records-changed", refresh);window.removeEventListener("atlas-device-library-restored", refresh);window.removeEventListener("atlas-ledger-backup-restored", restored);};
-  }, [section, vaultKey, envelope.salt]);
   useEffect(() => {
     if (section !== "Data, backup & security") return;
     const scope = base64(envelope.salt);
@@ -485,39 +450,28 @@ export function SettingsExtras(props: FeatureProps & {
     }).catch(() => {});
     return () => {active = false;};
   }, [section, envelope.salt, envelope.revision]);
-  useEffect(() => {setLedgerPrepared(false);setLedgerBackupError("");setLedgerAcknowledged(false);}, [envelope.revision]);
-  useEffect(() => {setLedgerRestore("Not confirmed in this session. If a previous restore was interrupted, inspect the workspace before trying again.");setLibraryRestore("Not confirmed in this session. If a previous restore was interrupted, inspect the device library before trying again.");}, [section, vaultKey]);
 
-  async function useDeviceBackup(action: (signal: AbortSignal) => Promise<string>) {
-    if (deviceOperation.current) return false;
-    const operation = new AbortController();
-    deviceOperation.current = operation;
-    setDeviceMessage("");setDeviceBusy(true);
-    try {
-      const message = await action(operation.signal);
-      operation.signal.throwIfAborted();
-      setDeviceMessage(message);
-      return true;
-    } catch (error) {
-      if (!operation.signal.aborted) setDeviceMessage(error instanceof Error ? error.message : "The device backup could not be processed.");
-      return false;
-    } finally {deviceOperation.current = null;setDeviceBusy(false);}
-  }
-
-  async function downloadDevice(source: Envelope, key: CryptoKey, signal: AbortSignal) {
-    const archive = await exportDeviceRecords(source.salt, key);
-    signal.throwIfAborted();
-    download("Finance_Atlas_Device_" + asOf + ".atlasdevice", archive);
-    return "Encrypted device backup prepared.";
-  }
   return <>
-    {section === "Data, backup & security" && <><Panel title="Workspace lock & session security">
+    {section === "Data, backup & security" && <><Panel title="Cloud DB automatic sync" subtitle="Zero-knowledge encrypted ledger sync runs automatically in the background.">
       <div className="atlas-settings-telemetry">
+        <div><span>Cloud DB sync</span><StatusBadge tone={cloudEmail ? "success" : "warning"} dot>{cloudEmail ? "Auto-sync active" : "Google signed out"}</StatusBadge></div>
         <div><span>Auto-lock timer</span><strong>{Number(cfg.idleLockMinutes) ? `${cfg.idleLockMinutes} min` : "Off"}</strong></div>
         <div><span>Tab refresh</span><StatusBadge tone={cfg.keepTabSession !== false ? "info" : "success"} dot>{cfg.keepTabSession !== false ? "Keep unlocked" : "Strict RAM-only"}</StatusBadge></div>
         <div><span>Passkey unlock</span><StatusBadge tone={passkeySlot ? "success" : "neutral"} dot>{passkeySlot ? "Enrolled" : "Not set"}</StatusBadge></div>
-        <div><span>Recovery kit</span><StatusBadge tone={recoveryCreatedAt ? "success" : "neutral"} dot>{recoveryCreatedAt ? "Ready" : "Not set"}</StatusBadge></div>
       </div>
+      <div className="atlas-security-item atlas-security-item-top">
+        <div className="atlas-security-lead">
+          <span className="atlas-settings-icon" data-tone="emerald"><Icon name="globe" /></span>
+          <div>
+            <strong>Automatic Cloud DB synchronization</strong>
+            <p className="muted">{cloudEmail
+              ? <>Signed in as <strong>{cloudEmail}</strong>. Every change is sealed locally with AES-256-GCM and synced automatically to Cloud DB.</>
+              : "Connect your Google account on the lock screen or in Assistant & cloud to enable automatic Cloud DB sync across devices."}</p>
+          </div>
+        </div>
+        <StatusBadge tone={cloudEmail ? "success" : "neutral"} dot>{cloudEmail ? "Synced automatically" : "On-device only"}</StatusBadge>
+      </div>
+    </Panel><Panel title="Workspace lock & session security">
       <form className="filter-row" onSubmit={event => {
         event.preventDefault();
         const minutes = Number(new FormData(event.currentTarget).get("idleMinutes"));
@@ -525,7 +479,7 @@ export function SettingsExtras(props: FeatureProps & {
       }}>
         <Select name="idleMinutes" label="Lock after inactivity" initial={String(cfg.idleLockMinutes || 0)}
           options={[{id:"0",name:"Off"},{id:"5",name:"5 minutes"},{id:"15",name:"15 minutes"},{id:"30",name:"30 minutes"},{id:"60",name:"60 minutes"}]} />
-        <button disabled={busy}><Icon name="check" /><span>Save vault preferences</span></button>
+        <button disabled={busy}><Icon name="check" /><span>Save lock settings</span></button>
       </form>
       <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.keepTabSession !== false} disabled={busy}
         onCheckedChange={({checked}) => {
@@ -533,18 +487,17 @@ export function SettingsExtras(props: FeatureProps & {
           void save(s => ({...s, settings:{...s.settings,dailyV6:{...settingsV6(s),keepTabSession:checked}}}));
         }}>
         <Switch.HiddenInput />
-        <Switch.Label><span className="atlas-switch-title"><Icon name="lock" /><span>Keep unlocked across tab refreshes</span></span>
+        <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="sky"><Icon name="lock" /></span><span>Keep unlocked across tab refreshes</span></span>
           <small className="muted">When off, the vault key stays strictly non-extractable in RAM and locks on every refresh.</small></Switch.Label>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
       <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.lockOnHide === true} disabled={busy}
         onCheckedChange={({checked}) => void save(s => ({...s, settings:{...s.settings,dailyV6:{...settingsV6(s),lockOnHide:checked}}}))}>
         <Switch.HiddenInput />
-        <Switch.Label><span className="atlas-switch-title"><Icon name="eyeOff" /><span>Lock immediately when tab hides or device sleeps</span></span>
+        <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="rose"><Icon name="eyeOff" /></span><span>Lock immediately when tab hides or device sleeps</span></span>
           <small className="muted">Locking in one browser tab automatically locks all open Finance Atlas tabs.</small></Switch.Label>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
-      <p className="muted">Unlock with your passkey or vault passphrase after locking. Unsaved form edits are discarded when the vault locks.</p>
     </Panel><Panel title="Passkey, recovery key & passphrase" subtitle="Manage zero-knowledge credentials stored strictly on this device.">
       {securityNotice && <p className="notice" role="status">{securityNotice}</p>}
       {generatedRecoveryKey && <div className="atlas-recovery-box" role="region" aria-label="Recovery key kit">
@@ -567,9 +520,12 @@ export function SettingsExtras(props: FeatureProps & {
       </div>}
       <div className="atlas-security-grid">
         <div className="atlas-security-item">
-          <div>
-            <strong><Icon name="fingerprint" /> Biometric Passkey</strong>
-            <p className="muted">{!passkeySupported() ? "WebAuthn passkeys require HTTPS or localhost." : passkeySlot ? `Enrolled (${new Date(passkeySlot.createdAt).toLocaleDateString("en-IN")}) · Touch ID / Face ID / Windows Hello.` : "Add a hardware-backed passkey for fast unlock after signing in."}</p>
+          <div className="atlas-security-lead">
+            <span className="atlas-settings-icon" data-tone="cyan"><Icon name="fingerprint" /></span>
+            <div>
+              <strong>Biometric Passkey</strong>
+              <p className="muted">{!passkeySupported() ? "WebAuthn passkeys require HTTPS or localhost." : passkeySlot ? `Enrolled (${new Date(passkeySlot.createdAt).toLocaleDateString("en-IN")}) · Touch ID / Face ID / Windows Hello.` : "Add a hardware-backed passkey for fast unlock after signing in."}</p>
+            </div>
           </div>
           <div className="button-row">
             {passkeySupported() && <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("passkey");}}>
@@ -581,9 +537,12 @@ export function SettingsExtras(props: FeatureProps & {
           </div>
         </div>
         <div className="atlas-security-item">
-          <div>
-            <strong><Icon name="key" /> Recovery Key Kit</strong>
-            <p className="muted">{recoveryCreatedAt ? `Active (${new Date(recoveryCreatedAt).toLocaleDateString("en-IN")}) · Unlocks vault if you forget your passphrase.` : "Generate an offline recovery code so strong passphrases never risk permanent lockout."}</p>
+          <div className="atlas-security-lead">
+            <span className="atlas-settings-icon" data-tone="amber"><Icon name="key" /></span>
+            <div>
+              <strong>Recovery Key Kit</strong>
+              <p className="muted">{recoveryCreatedAt ? `Active (${new Date(recoveryCreatedAt).toLocaleDateString("en-IN")}) · Unlocks vault if you forget your passphrase.` : "Generate an offline recovery code so strong passphrases never risk permanent lockout."}</p>
+            </div>
           </div>
           <div className="button-row">
             <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("recovery");}}>
@@ -595,9 +554,12 @@ export function SettingsExtras(props: FeatureProps & {
           </div>
         </div>
         {rekeyPassphrase && <div className="atlas-security-item">
-          <div>
-            <strong><Icon name="shield" /> Vault Passphrase</strong>
-            <p className="muted">Rotate your passphrase with a fresh 16-byte salt and re-encrypt your ledger and device library atomically.</p>
+          <div className="atlas-security-lead">
+            <span className="atlas-settings-icon" data-tone="violet"><Icon name="shield" /></span>
+            <div>
+              <strong>Vault Passphrase</strong>
+              <p className="muted">Rotate your passphrase with a fresh 16-byte salt and re-encrypt your ledger and device library atomically.</p>
+            </div>
           </div>
           <div className="button-row">
             <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setRekeyDraft("");setSecurityModal("rekey");}}>
@@ -606,86 +568,30 @@ export function SettingsExtras(props: FeatureProps & {
           </div>
         </div>}
       </div>
-    </Panel><Panel title="Encrypted backups & restore" subtitle="Ledger + receipts (.atlasenc) and documents + Assistant history (.atlasdevice) are sealed separately.">
-      <div className="atlas-security-grid">
-        <div className="atlas-security-item">
-          <div>
-            <strong><Icon name="shield" /> 1. Ledger &amp; receipts</strong>
-            <p className="muted" role="status">{ledgerBackupError || (ledgerPrepared ? "Download prepared. Check that your browser saved the file." : "Transactions, budgets, goals, and attached receipts.")}</p>
-            <p className="muted" role="status">{ledgerRestore}</p>
-          </div>
-          <div className="button-row">
-            <button type="button" disabled={busy} onClick={() => {setLedgerPrepared(false);setLedgerAcknowledged(false);setLedgerBackupError("");try {download("Finance_Atlas_" + asOf + ".atlasenc", serializeEnvelope(envelope));setLedgerPrepared(true);} catch {setLedgerBackupError("The ledger backup could not be prepared. Try again.");}}}>
-              <Icon name="download" /><span>Prepare ledger backup</span>
-            </button>
-            {ledgerPrepared && <label className="checkbox"><input type="checkbox" checked={ledgerAcknowledged} onChange={e => setLedgerAcknowledged(e.currentTarget.checked)} />I have saved the ledger file</label>}
-            <button type="button" onClick={async () => setRecovery(await snapshots())}><Icon name="clock" /><span>Browse local recovery snapshots</span></button>
-          </div>
-          <label className="atlas-file-label-box"><span>Restore encrypted backup (.atlasenc)</span>
-            <input type="file" accept=".atlasenc,application/json" onChange={async e => {const file = e.target.files?.[0];e.target.value = "";if (!file) return;if (file.size > 42_000_000) {setLedgerRestore("Choose an encrypted ledger backup no larger than 42 MB.");return;}try {setEncrypted(await file.text());} catch {setLedgerRestore("The selected backup could not be read. Choose it again.");}}} />
-          </label>
-        </div>
-
-        <div className="atlas-security-item">
-          <div>
-            <strong><Icon name="file" /> 2. Documents &amp; Assistant history</strong>
-            <p className="muted" role="status">{deviceBusy ? "Preparing device library…" : libraryPrepared ? "Download prepared. Check that your browser saved the file." : libraryStatus === "checking" ? "Checking this vault’s device library…" : libraryStatus === "empty" ? "No device library records were found for this vault on this device." : libraryStatus === "unknown" ? "Could not check this device library. Try the individual export below." : "A separate device library backup is needed."}</p>
-            <p className="muted">Cloud ledger sync does not include the device library.</p>
-            <p className="muted" role="status">{libraryRestore}</p>
-            {deviceMessage && <p role="status">{deviceMessage}</p>}
-          </div>
-          <div className="button-row">
-            <button type="button" disabled={busy || deviceBusy || libraryStatus === "checking" || libraryStatus === "empty"} onClick={() => {setLibraryPrepared(false);setLibraryAcknowledged(false);void useDeviceBackup(async signal => {const message = await downloadDevice(envelope, vaultKey, signal);setLibraryPrepared(true);return message;});}}>
-              <Icon name="download" /><span>Prepare device library backup</span>
-            </button>
-            {libraryPrepared && <label className="checkbox"><input type="checkbox" checked={libraryAcknowledged} onChange={e => setLibraryAcknowledged(e.currentTarget.checked)} />I have saved the device library file</label>}
-            <button type="button" disabled={busy || deviceBusy} onClick={() => void useDeviceBackup(signal => downloadDevice(envelope, vaultKey, signal))}>
-              <Icon name="download" /><span>Download device backup</span>
-            </button>
-          </div>
-          <label className="atlas-file-label-box"><span>Restore into an empty device library</span>
-            <input type="file" name="deviceBackup" accept=".atlasdevice,application/json" disabled={busy || deviceBusy}
-              onChange={event => {
-                const file = event.currentTarget.files?.[0];event.currentTarget.value = "";
-                if (file && file.size <= deviceBackupLimit) {setDeviceMessage("");setDeviceBackup(file);}
-                else if (file) setDeviceMessage("Choose a device backup no larger than 42 MB.");
-              }} />
-          </label>
-        </div>
-
-        <div className="atlas-security-item">
-          <div>
-            <strong><Icon name="refresh" /> Automatic device &amp; folder backups</strong>
-            <p className="muted" role="status">{backups.localStatus} · {backups.message}</p>
-            {backups.folder && <p className="muted">Selected folder · {backups.folder}</p>}
-            {backups.lastAt && <small className="muted">Last verified {new Date(backups.lastAt).toLocaleString("en-IN")}</small>}
-          </div>
-          <div className="button-row">
-            <button type="button" onClick={() => void backups.choose()}><Icon name="file" /><span>Choose backup folder</span></button>
-            <button type="button" disabled={!backups.folder} onClick={() => void backups.toggle()}><Icon name={backups.enabled ? "eyeOff" : "refresh"} /><span>{backups.enabled ? "Pause" : "Enable"} daily backups</span></button>
-            <button type="button" disabled={!backups.enabled} onClick={() => void backups.run()}><Icon name="check" /><span>Back up now</span></button>
-            <button type="button" onClick={() => download("Finance_Atlas_" + asOf + ".atlasenc", serializeEnvelope(envelope))}><Icon name="download" /><span>Download encrypted backup</span></button>
-          </div>
-        </div>
-      </div>
     </Panel></>}
-    {section === "Appearance & navigation" && <Panel title="Display preferences">
-      <div className="appearance-controls"><div><strong><Icon name="sun" /> Workspace theme</strong><small className="muted">Adapts color contrast and surface depth cleanly.</small></div>
-        <SlidingTabs
-          variant="neutral"
-          label="Workspace theme"
-          value={(field(row(ledger.settings.appearance), "theme") || "light") === "dark" ? "dark" : "light"}
-          reduced={reduced}
-          onChange={theme => {if (!busy) void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), theme}}}));}}
-          items={[
-            {id: "light", label: "Light", icon: "sun", ariaLabel: "Use light theme"},
-            {id: "dark", label: "Dark", icon: "moon", ariaLabel: "Use dark theme"}
-          ]}
-        /></div>
+    {section === "Appearance & navigation" && <Panel title="Theme & visual contrast">
+      <div className="atlas-theme-gallery" role="group" aria-label="Workspace theme">
+        {([
+          {id: "light", label: "Daylight Paper", desc: "Warm porcelain surfaces with emerald focus", icon: "sun" as const, tone: "amber" as const},
+          {id: "dark", label: "Obsidian Studio", desc: "Deep carbon canvas with luminous accents", icon: "moon" as const, tone: "indigo" as const}
+        ]).map(themeOption => {
+          const active = (field(row(ledger.settings.appearance), "theme") || "light") === themeOption.id;
+          return <button key={themeOption.id} type="button" className="atlas-theme-card" data-variant={themeOption.id}
+            aria-label={themeOption.id === "light" ? "Use light theme" : "Use dark theme"}
+            aria-pressed={active} disabled={busy}
+            onClick={() => void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), theme: themeOption.id}}}))}>
+            <span className="atlas-theme-swatch" aria-hidden="true"><i /><i /><i /></span>
+            <span className="atlas-theme-meta">
+              <span className="atlas-settings-icon" data-tone={themeOption.tone}><Icon name={themeOption.icon} /></span>
+              <span><strong>{themeOption.label}</strong><small>{themeOption.desc}</small></span>
+            </span>
+          </button>;
+        })}
+      </div>
       <Switch.Root unstyled className="atlas-setting-switch" checked={row(ledger.settings.appearance).reduceMotion === true} disabled={busy}
         onCheckedChange={({checked}) => void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), reduceMotion: checked}}}))}>
         <Switch.HiddenInput aria-describedby="motion-description" />
-        <div><Switch.Label><span className="atlas-switch-title"><Icon name="sliders" /><span>Reduce animations</span></span></Switch.Label><small className="muted" id="motion-description">Limits interface motion in Finance Atlas. Your device’s reduced-motion preference always applies.</small></div>
+        <div><Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="violet"><Icon name="sliders" /></span><span>Reduce animations</span></span></Switch.Label><small className="muted" id="motion-description">Limits interface motion in Finance Atlas. Your device’s reduced-motion preference always applies.</small></div>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
     </Panel>}
@@ -711,10 +617,10 @@ export function SettingsExtras(props: FeatureProps & {
     {section === "Reminders" && <Panel title="Notification preferences">
       <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.reminders !== false} disabled={busy}
         onCheckedChange={({checked}) => void save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), reminders: checked}}}))}>
-        <Switch.HiddenInput /><div><Switch.Label><span className="atlas-switch-title"><Icon name="bell" /><span>In-app due reminders</span></span></Switch.Label><small className="muted">Show upcoming payments in Atlas Brief.</small></div>
+        <Switch.HiddenInput /><div><Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="amber"><Icon name="bell" /></span><span>In-app due reminders</span></span></Switch.Label><small className="muted">Show upcoming payments in Atlas Brief.</small></div>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
-      <div className="button-row section-gap"><button disabled={busy} onClick={async () => {
+      <div className="button-row section-gap"><button className="primary" disabled={busy} onClick={async () => {
         try {
           if (typeof Notification === "undefined") throw new Error("This browser supports in-app reminders. System notifications are unavailable here.");
           const permission = await Notification.requestPermission();
@@ -726,8 +632,8 @@ export function SettingsExtras(props: FeatureProps & {
         <button disabled={busy || !cfg.notifications} onClick={() => save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), notifications: false}}}))}><Icon name="eyeOff" /><span>Pause system reminders</span></button></div>
       {notificationMessage && <p className="muted">{notificationMessage}</p>}
     </Panel>}
-    {section === "Transaction tools" && <><Panel title="Categories & quick entry" subtitle="Organize spending groups and 1-click entry templates." action={<div className="button-row"><button onClick={() => setCategory(true)}><Icon name="plus" /><span>Add / merge category</span></button><button onClick={() => setTemplate(true)}><Icon name="plus" /><span>Add template</span></button></div>}>
-      <div className="atlas-cat-pills" aria-label="Expense categories">{ledger.categories.expense.map(c => <span className="atlas-cat-pill" key={c}>{c}</span>)}</div>
+    {section === "Transaction tools" && <><Panel title="Categories & quick entry" subtitle="Organize spending groups and 1-click entry templates." action={<div className="button-row"><button onClick={() => setCategory(true)}><Icon name="plus" /><span>Add / merge category</span></button><button className="primary" onClick={() => setTemplate(true)}><Icon name="plus" /><span>Add template</span></button></div>}>
+      <div className="atlas-cat-pills" aria-label="Expense categories">{ledger.categories.expense.map((c, idx) => <span className="atlas-cat-pill" data-tone={catTones[idx % catTones.length]} key={c}>{c}</span>)}</div>
       <Table headers={["Quick entry template", "Category", "Amount", ""]}>{rows(cfg.merchantTemplates).map(item =>
         <tr key={field(item, "id")}><td>{field(item, "name")}</td><td>{field(item, "category")}</td><td className="number">{money(minor(Number(item.amount) || 0))}</td>
           <td><button disabled={busy} onClick={() => save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s),
@@ -743,42 +649,52 @@ export function SettingsExtras(props: FeatureProps & {
       }}}));}}><fieldset disabled={busy}>
         <Select name="layout" label="Desktop navigation position" initial={field(ui, "navPlacement") || "left"} options={layouts} />
         <Check name="collapseSidebar" label="Use a collapsed desktop sidebar" initial={ui.sidebarCollapsed === true || ui.navPlacement === "compact" && ui.sidebarCollapsed !== false} />
-        <details className="settings-disclosure"><summary><Icon name="layers" /><span>Visible sections</span></summary><div className="preference-grid">{views.filter(view => !["Overview","Data & settings","Assistant"].includes(view)).map(view =>
+        <details className="settings-disclosure"><summary><span className="atlas-settings-icon" data-tone="sky"><Icon name="layers" /></span><span>Visible sections</span><Icon name="down" className="atlas-disclosure-caret" /></summary><div className="preference-grid">{views.filter(view => !["Overview","Data & settings","Assistant"].includes(view)).map(view =>
           <Check key={view} name={"view-" + viewIds[view]} label={view} initial={!((ui.hiddenTabs as string[] | undefined) ?? []).includes(viewIds[view])} />)}</div></details>
-        <details className="settings-disclosure"><summary><Icon name="overview" /><span>Dashboard cards</span></summary><div className="preference-grid">{widgets.map(widget =>
+        <details className="settings-disclosure"><summary><span className="atlas-settings-icon" data-tone="emerald"><Icon name="overview" /></span><span>Dashboard cards</span><Icon name="down" className="atlas-disclosure-caret" /></summary><div className="preference-grid">{widgets.map(widget =>
           <Check key={widget.id} name={"widget-" + widget.id} label={widget.name} initial={!((ui.hiddenWidgets as string[] | undefined) ?? []).includes(widget.id)} />)}</div></details>
         <button className="primary" type="submit"><Icon name="check" /><span>Save navigation preferences</span></button>
       </fieldset></form>
-      <details className="settings-disclosure"><summary><Icon name="sliders" /><span>Rearrange navigation</span></summary><div className="navigation-order">{navGroups.map(group => {
+      <details className="settings-disclosure"><summary><span className="atlas-settings-icon" data-tone="violet"><Icon name="sliders" /></span><span>Rearrange navigation</span><Icon name="down" className="atlas-disclosure-caret" /></summary><div className="navigation-order">{navGroups.map(group => {
         const ids = new Set(group.views.map(view => viewIds[view]));
         const groupOrder = order.filter(id => ids.has(id));
         return <section key={group.label}><h3>{group.label}</h3>{groupOrder.map((id,index) => {
-          const label = views.find(view => viewIds[view] === id) || id;
+          const itemView = views.find(view => viewIds[view] === id);
+          const label = itemView || id;
           const move = (delta: number) => save(s => {
             const next = [...order], origin = next.indexOf(id), target = next.indexOf(groupOrder[index + delta]);
             if (target < 0) return s;
             [next[origin], next[target]] = [next[target], next[origin]];
             return {...s,settings:{...s.settings,uiCustomization:{...row(s.settings.uiCustomization),tabOrder:next}}};
           });
-          return <div className="button-row" key={id}><span>{label}</span>
+          return <div className="button-row" key={id}>
+            {itemView && <span className="atlas-settings-icon" data-tone={viewTones[itemView]}><Icon name={viewIcons[itemView]} /></span>}
+            <span>{label}</span>
             <button disabled={busy || index === 0} onClick={() => move(-1)} aria-label={"Move " + label + " up"}><Icon name="up" /></button>
             <button disabled={busy || index + 1 === groupOrder.length} onClick={() => move(1)} aria-label={"Move " + label + " down"}><Icon name="down" /></button></div>;
         })}</section>;
       })}</div></details>
     </Panel>}
-    {section === "Reports & exports" && <Panel title="Downloads">
-      <div className="button-row"><button onClick={() => {
-        try {download("Finance_Atlas_Audit_" + month + ".xlsx", auditWorkbook(ledger, month, asOf));setExportMessage("The workbook was generated locally.");}
-        catch (error) {setExportMessage(error instanceof Error ? error.message : "Could not generate the workbook.");}
-      }}><Icon name="download" /><span>Export audit workbook XLSX</span></button><button onClick={() => {
-        const m = cashMetrics(ledger, month, asOf);
-        download("Finance_Atlas_Report_" + month + ".csv", new Blob([csvEncode([["Period", m.start, m.end], ["Income", m.income / 100], ["Spending", m.spending / 100], ["Net savings", m.savings / 100],
-          ["Actual cash outflow", m.outflow / 100], ["Expected cash outflow", m.expectedOutflow / 100], ["Category", "Planned", "Actual"],
-          ...ledger.categories.expense.map(c => [c, row(row(ledger.budgets[month]).expense)[c] ?? 0, categoryActual(ledger, month, "expense", c, asOf) / 100])])], {type: "text/csv"}));
-      }}><Icon name="download" /><span>Download monthly report</span></button><button onClick={() => window.print()}><Icon name="print" /><span>Print this view</span></button>
-        <button onClick={() => download("Finance_Atlas_Transactions.csv", new Blob([csvEncode([["ID", "Date", "Type", "Amount", "Account", "Destination", "Category", "Notes"],
-          ...ledger.transactions.map(t => [t.id, t.date, t.type, t.amount, accountName(ledger, t.accountId), accountName(ledger, t.toId), t.category, t.note])])], {type: "text/csv"}))}><Icon name="download" /><span>Export transactions CSV</span></button>
-        <button onClick={() => download("Finance_Atlas_Audit.csv", new Blob([csvEncode([["When", "Change", "Revision"], ...rows(cfg.auditTrail).map(item => [item.at, item.changes, item.to])])], {type: "text/csv"}))}><Icon name="download" /><span>Export audit log</span></button></div>
+    {section === "Reports & exports" && <Panel title="Exports & statements" subtitle="Generate spreadsheets, printable summaries, and audit trails cleanly on-device.">
+      <div className="atlas-export-cards">
+        <button type="button" className="atlas-export-card" onClick={() => {
+          try {download("Finance_Atlas_Audit_" + month + ".xlsx", auditWorkbook(ledger, month, asOf));setExportMessage("The workbook was generated locally.");}
+          catch (error) {setExportMessage(error instanceof Error ? error.message : "Could not generate the workbook.");}
+        }}><span className="atlas-settings-icon" data-tone="emerald"><Icon name="chart" /></span><div><strong>Export audit workbook XLSX</strong><small>Multi-sheet ledger workbook</small></div></button>
+        <button type="button" className="atlas-export-card" onClick={() => {
+          const m = cashMetrics(ledger, month, asOf);
+          download("Finance_Atlas_Report_" + month + ".csv", new Blob([csvEncode([["Period", m.start, m.end], ["Income", m.income / 100], ["Spending", m.spending / 100], ["Net savings", m.savings / 100],
+            ["Actual cash outflow", m.outflow / 100], ["Expected cash outflow", m.expectedOutflow / 100], ["Category", "Planned", "Actual"],
+            ...ledger.categories.expense.map(c => [c, row(row(ledger.budgets[month]).expense)[c] ?? 0, categoryActual(ledger, month, "expense", c, asOf) / 100])])], {type: "text/csv"}));
+        }}><span className="atlas-settings-icon" data-tone="sky"><Icon name="file" /></span><div><strong>Download monthly report</strong><small>Period breakdown CSV</small></div></button>
+        <button type="button" className="atlas-export-card" onClick={() => window.print()}>
+          <span className="atlas-settings-icon" data-tone="violet"><Icon name="print" /></span><div><strong>Print this view</strong><small>Clean paper-formatted layout</small></div></button>
+        <button type="button" className="atlas-export-card" onClick={() => download("Finance_Atlas_Transactions.csv", new Blob([csvEncode([["ID", "Date", "Type", "Amount", "Account", "Destination", "Category", "Notes"],
+          ...ledger.transactions.map(t => [t.id, t.date, t.type, t.amount, accountName(ledger, t.accountId), accountName(ledger, t.toId), t.category, t.note])])], {type: "text/csv"}))}>
+          <span className="atlas-settings-icon" data-tone="amber"><Icon name="download" /></span><div><strong>Export transactions CSV</strong><small>All recorded movements</small></div></button>
+        <button type="button" className="atlas-export-card" onClick={() => download("Finance_Atlas_Audit.csv", new Blob([csvEncode([["When", "Change", "Revision"], ...rows(cfg.auditTrail).map(item => [item.at, item.changes, item.to])])], {type: "text/csv"}))}>
+          <span className="atlas-settings-icon" data-tone="pink"><Icon name="shield" /></span><div><strong>Export audit log</strong><small>Revision history CSV</small></div></button>
+      </div>
       {exportMessage && <p className="muted">{exportMessage}</p>}
       <Table headers={["When", "Change"]}>{rows(cfg.auditTrail).slice(-15).reverse().map((item, i) => <tr key={field(item, "id") || i}><td>{field(item, "at")}</td><td>{field(item, "changes")}</td></tr>)}</Table>
     </Panel>}
@@ -809,38 +725,6 @@ export function SettingsExtras(props: FeatureProps & {
       <Input name="amount" label="Usual amount ₹" initial={0} /><Select name="account" label="Account" options={ledger.accounts.map(a => ({id: a.id, name: a.name}))} />
       <Select name="category" label="Category" options={[...new Set([...ledger.categories.expense, ...ledger.categories.income])].map(c => ({id: c, name: c}))} /><Input name="note" label="Notes / tags" required={false} />
     </Editor>}
-    {encrypted && <Editor title="Unlock backup for preview" {...props} close={() => setEncrypted("")} submit="Preview restore" onSave={async data => {
-      try {const restored = await openEncryptedBackup(encrypted, String(data.get("passphrase") ?? ""));previewRestore(restored);return true;}
-      catch (error) {if (error instanceof DOMException && error.name === "OperationError") throw Error("The backup passphrase is incorrect or the file was damaged.");throw error;}
-    }}><Input name="passphrase" label="Backup passphrase" type="password" /></Editor>}
-    {deviceBackup && <Editor title="Restore device backup" {...props} busy={busy || deviceBusy}
-      close={() => setDeviceBackup(null)} submit="Restore device library" onSave={data => useDeviceBackup(async signal => {
-        setLibraryRestore("Restoring device library. If interrupted, inspect the destination before trying again.");
-        let count: number;
-        try {count = await restoreDeviceRecords(await deviceBackup.text(), String(data.get("passphrase") ?? ""), envelope, vaultKey, signal);signal.throwIfAborted();}
-        catch (error) {if (!signal.aborted) setLibraryRestore("Restore not confirmed. Inspect the device library before retrying; a previously completed ledger restore remains in place.");throw error;}
-        setLibraryRestore(count + " encrypted device records restored. Check the restored documents and Assistant history.");
-        window.dispatchEvent(new Event("atlas-documents-changed"));
-        window.dispatchEvent(new Event("atlas-device-library-restored"));
-        return count + " encrypted device records restored.";
-      })}>
-      <p>This adds records only if this vault's device library is empty. The ledger stays as it is.</p>
-      <Input name="passphrase" label="Original vault passphrase" type="password" maxLength={128} />
-      {deviceMessage && <p role="status">{deviceMessage}</p>}
-    </Editor>}
-    {pastDevice && <Editor title="Export device records from this vault" {...props} busy={busy || deviceBusy}
-      close={() => setPastDevice(null)} submit="Download encrypted device backup" onSave={data => useDeviceBackup(async signal => {
-        try {return await downloadDevice(pastDevice, await deriveKey(String(data.get("passphrase") ?? ""), pastDevice.salt), signal);}
-        catch (error) {if (error instanceof DOMException && error.name === "OperationError") throw Error("The original vault passphrase is incorrect.");throw error;}
-      })}>
-      <p>Export documents and chats that still belong to this earlier vault on this device.</p>
-      <Input name="passphrase" label="Original vault passphrase" type="password" maxLength={128} />
-      {deviceMessage && <p role="status">{deviceMessage}</p>}
-    </Editor>}
-    {recovery && <Editor title="Local recovery snapshots" {...props} close={() => setRecovery(null)}>
-      {recovery.map(item => <div className="button-row section-gap" key={item.day}><span>{item.day}</span><button onClick={() => {setRecovery(null);setEncrypted(serializeEnvelope(item.envelope));}}>Preview restore</button>
-        {base64(item.envelope.salt) !== base64(envelope.salt) && <button onClick={() => {setDeviceMessage("");setRecovery(null);setPastDevice(item.envelope);}}>Export device records</button>}</div>)}
-      {!recovery.length && <p className="muted">A local recovery copy is created shortly after saving or opening the workspace.</p>}</Editor>}
     {securityModal === "passkey" && <Editor title="Enroll biometric passkey" {...props} busy={busy || securityBusy}
       close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Enroll passkey" onSave={async data => {
         setSecurityBusy(true);setSecurityError("");

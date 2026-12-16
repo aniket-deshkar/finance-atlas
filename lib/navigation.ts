@@ -12,6 +12,35 @@ export const viewIcons: Record<View, IconName> = {
   Reconciliation: "shield", Cashback: "income", Receipts: "receipt", "Monthly report": "chart", "Data & settings": "sliders",
   Documents: "file", Tax: "file", Investments: "activity", Vehicles: "vehicle", Assistant: "chat"
 };
+export type IconTone = "indigo" | "emerald" | "sky" | "cyan" | "amber" | "violet" | "rose" | "pink" | "cobalt" | "orange" | "teal";
+
+export const viewTones: Record<View, IconTone> = {
+  Overview: "indigo",
+  "Daily hub": "teal",
+  Transactions: "emerald",
+  Accounts: "sky",
+  "Card statements": "cyan",
+  "Bills & policies": "amber",
+  "EMIs & recoveries": "violet",
+  "Monthly budget": "rose",
+  "Payment calendar": "amber",
+  "Salary & transfers": "sky",
+  Goals: "pink",
+  "12-month plan": "cobalt",
+  Insights: "indigo",
+  "Debt & credit": "orange",
+  Reconciliation: "teal",
+  Cashback: "emerald",
+  Receipts: "orange",
+  "Monthly report": "violet",
+  "Data & settings": "indigo",
+  Documents: "amber",
+  Tax: "teal",
+  Investments: "cobalt",
+  Vehicles: "rose",
+  Assistant: "emerald",
+};
+
 export const viewIds: Record<View, string> = {
   Overview: "overview", "Daily hub": "daily", Transactions: "transactions", Accounts: "accounts", "Card statements": "statements",
   "Bills & policies": "bills", "EMIs & recoveries": "emis", "Monthly budget": "budgets", "Payment calendar": "calendar",

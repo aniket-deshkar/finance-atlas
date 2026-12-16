@@ -45,7 +45,6 @@ jobs:
           [[ "$NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT" =~ ^[a-z][a-z0-9-]+$ && "$ATLAS_HOSTING_SITE_ID" =~ ^[a-z0-9-]+$ ]]
           [[ "$NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT" != "$ATLAS_PRODUCTION_PROJECT" && "$ATLAS_HOSTING_SITE_ID" != "$ATLAS_PRODUCTION_SITE" ]]
           [[ -n "$NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY" ]]
-          echo "NEXT_PUBLIC_ATLAS_FIREBASE_AUTH_DOMAIN=$ATLAS_HOSTING_SITE_ID.web.app" >> "$GITHUB_ENV"
           echo "NEXT_PUBLIC_ATLAS_ORIGIN=https://$ATLAS_HOSTING_SITE_ID.web.app" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run build

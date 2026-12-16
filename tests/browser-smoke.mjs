@@ -12,13 +12,19 @@ const chrome = process.env.ATLAS_CHROME || "C:/Program Files/Google/Chrome/Appli
 const scratch = mkdtempSync(resolve(tmpdir(), "atlas-next-smoke-"));
 const config = JSON.parse(readFileSync(new URL("../firebase.release.json", import.meta.url), "utf8"));
 const hostingHeaders = Object.fromEntries(config.hosting.headers[0].headers.map(header => [header.key, header.value]));
-let browser, socket, recoveryServer, completeRecoveryServer, interruptedRecoveryServer;
-async function syntheticLedger(archive, password) {
-  const envelope = JSON.parse(archive), salt = Buffer.from(envelope.salt, "base64"), iv = Buffer.from(envelope.iv, "base64");
+let browser, socket;
+async function sealLedgerPayload(state, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey({name:"PBKDF2", salt, iterations:600000, hash:"SHA-256"}, material, {name:"AES-GCM", length:256}, false, ["decrypt"]);
-  const bytes = await crypto.subtle.decrypt({name:"AES-GCM", iv, additionalData:new TextEncoder().encode("finance-atlas-web-vault-v1")}, key, Buffer.from(envelope.ciphertext,"base64"));
-  return JSON.parse(new TextDecoder().decode(bytes));
+  const key = await crypto.subtle.deriveKey({name:"PBKDF2", salt, iterations:600000, hash:"SHA-256"}, material, {name:"AES-GCM", length:256}, false, ["encrypt"]);
+  const ciphertext = await crypto.subtle.encrypt({name:"AES-GCM", iv, additionalData:new TextEncoder().encode("finance-atlas-web-vault-v1")}, key, new TextEncoder().encode(JSON.stringify(state)));
+  return {
+    version: 1,
+    revision: crypto.randomUUID(),
+    salt: [...salt],
+    iv: [...iv],
+    ciphertext: [...new Uint8Array(ciphertext)]
+  };
 }
 const mime = { html: "text/html; charset=utf-8", js: "application/javascript", mjs: "application/javascript", css: "text/css", json: "application/json", ico: "image/x-icon" };
 const server = createServer((request, response) => {
@@ -183,28 +189,28 @@ async function main() {
   await until("document.querySelector('[role=tabpanel]')?.textContent.includes('Statement automation')");
   await click("Reports & exports");
   await until("document.querySelector('[role=tabpanel]')?.textContent.includes('Export transactions CSV')");
-  await click("Security & backups");
-  await until("document.body.innerText.includes('No device library records were found for this vault on this device.')");
-  assert.equal(await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Prepare device library backup').disabled"), true);
-  await send("Browser.setDownloadBehavior", {behavior:"deny"});
-  await click("Prepare ledger backup");
-  await until("document.body.innerText.includes('Download prepared. Check that your browser saved the file.')");
-  assert.equal(await evaluate("[...document.querySelectorAll('label')].some(l=>l.textContent.includes('I have saved the ledger file'))"), true);
-  assert.equal(await evaluate("[...document.querySelectorAll('label')].find(l=>l.textContent.includes('I have saved the ledger file')).querySelector('input').checked"), false, "Preparing a download does not assert it was saved");
-  await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Prepare ledger backup').focus()");
-  await key("Tab", "Tab", 9);
-  assert.equal(await evaluate("document.activeElement.closest('label')?.textContent.includes('I have saved the ledger file')"), true, "Backup acknowledgement is keyboard reachable");
-  assert.equal(await evaluate("document.body.innerText.includes('Cloud ledger sync does not include the device library.')"), true);
+  await click("Security & cloud sync");
+  await until("document.body.innerText.includes('Cloud DB automatic sync')");
+  assert.equal(await evaluate("[...document.querySelectorAll('button')].some(b=>['Prepare ledger backup','Prepare device library backup','Sync now','Enable encrypted sync'].includes(b.textContent.trim()))"), false, "Manual backup and manual sync buttons are removed");
+  await click("Create recovery key");
+  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
+  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");
+  await click("Generate recovery key");
+  await until("!!document.querySelector('.atlas-recovery-code')");
+  const generatedRecoveryKey = await evaluate("document.querySelector('.atlas-recovery-code').textContent.trim()");
+  assert.ok(generatedRecoveryKey.length >= 16);
+  await click("Done");
+  await until("!document.querySelector('.atlas-recovery-code')");
   if (process.env.ATLAS_RECOVERY_SHOTS) {
     mkdirSync(process.env.ATLAS_RECOVERY_SHOTS, {recursive:true});
     for (const width of [1440, 768, 390, 320]) for (const theme of ["light", "dark"]) {
       await send("Emulation.setDeviceMetricsOverride", {width, height:900, deviceScaleFactor:1, mobile:false});
-      await evaluate(`document.documentElement.dataset.theme = '${theme}'; document.querySelector('.workspace').dataset.theme = '${theme}'; [...document.querySelectorAll('.panel h2')].find(h=>h.textContent==='Back up this workspace')?.scrollIntoView()`);
+      await evaluate(`document.documentElement.dataset.theme = '${theme}'; document.querySelector('.workspace').dataset.theme = '${theme}'; [...document.querySelectorAll('.panel h2')].find(h=>h.textContent==='Cloud DB automatic sync')?.scrollIntoView()`);
       await evaluate("window.scrollBy(0, -90)");
       await new Promise(resolve => setTimeout(resolve, 500));
-      assert.equal(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true, `Recovery layout must fit at ${width}px`);
+      assert.equal(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), true, `Security & sync layout must fit at ${width}px`);
       const contrast = await evaluate(`(() => {
-        const h = [...document.querySelectorAll('.panel h2')].find(x => x.textContent === 'Back up this workspace');
+        const h = [...document.querySelectorAll('.panel h2')].find(x => x.textContent === 'Cloud DB automatic sync');
         const panel = h.closest('.panel'), texts = [h, ...panel.querySelectorAll('p, strong, label')];
         const rgba = value => { const c=document.createElement('canvas'), x=c.getContext('2d'); c.width=c.height=1; x.fillStyle=value; x.fillRect(0,0,1,1); return [...x.getImageData(0,0,1,1).data]; };
         const bg=rgba(getComputedStyle(panel).backgroundColor), canvas=rgba(getComputedStyle(document.documentElement).getPropertyValue('--paper').trim());
@@ -213,7 +219,7 @@ async function main() {
         const l = rgb => {const p=rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4); return .2126*p[0]+.7152*p[1]+.0722*p[2]};
         const b=l(surface); return Math.min(...texts.filter(t=>t.getClientRects().length).map(t=>{const a=l(rgba(getComputedStyle(t).color).slice(0,3));return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)}));
       })()`);
-      assert.ok(contrast >= 4.5, `Recovery primary text contrast ${theme} ${width}px: ${contrast}`);
+      assert.ok(contrast >= 4.5, `Security & sync primary text contrast ${theme} ${width}px: ${contrast}`);
       const shot = await send("Page.captureScreenshot", {format:"png"});
       writeFileSync(resolve(process.env.ATLAS_RECOVERY_SHOTS, `recovery-${theme}-${width}.png`), Buffer.from(shot.data, "base64"));
     }
@@ -221,14 +227,10 @@ async function main() {
     await evaluate("document.documentElement.dataset.theme = 'light'; document.querySelector('.workspace').dataset.theme = 'light'");
   }
   await send("Emulation.setEmulatedMedia", {features:[{name:"prefers-reduced-motion", value:"reduce"}]});
-  await until("getComputedStyle([...document.querySelectorAll('button')].find(b=>b.textContent==='Prepare ledger backup')).transitionDuration === '0s'");
+  await until("getComputedStyle([...document.querySelectorAll('button')].find(b=>b.textContent.includes('Rotate recovery key'))).transitionDuration === '0s'");
   await send("Emulation.setEmulatedMedia", {features:[{name:"prefers-reduced-motion", value:"no-preference"}]});
-  await evaluate("[...document.querySelectorAll('label')].find(l=>l.textContent.includes('I have saved the ledger file')).querySelector('input').click()");
-  await click("Save vault preferences");
-  await until("![...document.querySelectorAll('label')].some(l=>l.textContent.includes('I have saved the ledger file'))");
-  await evaluate("document.querySelector('.atlas-legacy-settings summary').click()");
   const sampleDate = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"}).format(new Date());
-  const sample = {state: {
+  const sampleLedger = {
     app: "Finance Atlas", version: 1,
     accounts: [
       {id: "bank", name: "Synthetic cash", type: "bank", opening: 400, openingDate: "2020-01-01"},
@@ -250,16 +252,25 @@ async function main() {
     ],
     categories: {expense: ["Food", "Utilities", "Debt", "Money Given", "Subscriptions", "Insurance", "Clothing", "Other Expenses"], income: ["Paycheck", "Other"]},
     settings: {emiBudget: 0}, budgets: {},
-    goals: [{id: "house", name: "My house", saved: 125000, target: 1000000}, {id: "travel", name: "Travel fund", saved: 35000, target: 80000}],
-    sampleExtension: {preserve: true}
-  }};
-  await evaluate("(() => { const d = new DataTransfer(); d.items.add(new File([" + JSON.stringify(JSON.stringify(sample)) +
-    "], 'test.json', {type:'application/json'})); const input=document.querySelector('[name=localBackup]');input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true})); })()");
-  await until("document.body.innerText.includes('Ready to import')");
-  assert.equal(await evaluate("document.body.innerText.includes('Existing documents and Assistant history remain in this vault and may belong to a different ledger.')"), true);
-  await click("Replace local workspace");
-  await until("document.body.innerText.includes('Saved to this device')");
-  await click("Dashboard");
+    goals: [{id: "house", name: "My house", saved: 125000, target: 1000000}, {id: "travel", name: "Travel fund", saved: 35000, target: 80000}]
+  };
+  const sealedSample = await sealLedgerPayload(sampleLedger, "only-fictional-test-secret-123");
+  await evaluate(`new Promise((resolve, reject) => {
+    const p = ${JSON.stringify(sealedSample)};
+    const r = indexedDB.open('finance-atlas-web-v1');
+    r.onsuccess = () => {
+      const db = r.result, tx = db.transaction('workspace', 'readwrite');
+      tx.objectStore('workspace').put({version: p.version, revision: p.revision, salt: new Uint8Array(p.salt), iv: new Uint8Array(p.iv), ciphertext: new Uint8Array(p.ciphertext).buffer}, 'ledger');
+      tx.oncomplete = () => { db.close(); sessionStorage.clear(); window.location.hash = '#/overview'; resolve(true); };
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    };
+    r.onerror = () => reject(r.error);
+  })`);
+  await reload();
+  await until("document.querySelector('.atlas-welcome h1')?.textContent === 'Unlock your workspace'");
+  await set("[name=passphrase]", "only-fictional-test-secret-123");
+  await submit();
+  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
   await click("Open Assistant");
   await until("document.querySelector('[role=dialog]')?.innerText.includes('Dashboard')");
   assert.equal(await evaluate("(() => {const dialog=document.querySelector('[role=dialog]');const send=dialog.querySelector('[aria-label=\"Send question\"]');return dialog.getBoundingClientRect().top >= 0 && send.getBoundingClientRect().bottom <= innerHeight && document.querySelector('aside nav').offsetWidth === document.querySelector('aside nav').clientWidth;})()"), true);
@@ -319,6 +330,8 @@ async function main() {
   await set("[name=account]", "bank");
   await set("[name=amount]", "18.75");
   await set("[name=note]", "Fictional receipt");
+  await click("Person & collection");
+  await until("!!document.querySelector('dialog[open] [name=person]')");
   await set("[name=person]", "Synthetic person");
   await set("[name=collection]", "Birthday test");
   await submit();
@@ -477,17 +490,6 @@ async function main() {
   await click("Receipts");
   await evaluate("(() => {const d=new DataTransfer();d.items.add(new File(['fictional receipt bytes'], 'fictional-recovery.pdf',{type:'application/pdf'}));const input=document.querySelector('input[type=file]');input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
   await until("document.querySelector('tbody')?.textContent.includes('fictional-recovery.pdf')");
-  await click("Settings");
-  await click("Security & backups");
-  const portable = await evaluate("new Promise((resolve,reject)=>{const r=indexedDB.open('finance-atlas-web-v1');r.onsuccess=()=>{const db=r.result,q=db.transaction('workspace').objectStore('workspace').get('ledger');q.onsuccess=()=>{const e=q.result,b64=a=>btoa(String.fromCharCode(...new Uint8Array(a)));db.close();resolve(JSON.stringify({format:'finance-atlas-web-enc-v1',version:1,revision:e.revision,salt:b64(e.salt),iv:b64(e.iv),ciphertext:b64(e.ciphertext)}))};q.onerror=()=>reject(q.error)}})");
-  await click("Settings");
-  await evaluate("(() => {const d=new DataTransfer();d.items.add(new File([" + JSON.stringify(portable) + "], 'restore.atlasenc',{type:'application/json'}));const input=Array.from(document.querySelectorAll('input[type=file]')).find(i=>i.accept.startsWith('.atlasenc'));input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
-  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");
-  await evaluate("document.querySelector('dialog form').requestSubmit()");
-  await until("document.body.innerText.includes('Ready to import')");
-  await click("Replace local workspace");
-  await until("!document.body.innerText.includes('Ready to import')");
   await click("Monthly budget");
   await click("Edit budget");
   assert.equal(await evaluate("document.querySelector('[name=expense-0]').value"), "30000.00");
@@ -684,9 +686,9 @@ async function main() {
   assert.equal(await evaluate("document.querySelector('.atlas-alert-review textarea').value"), "");
   await click("Close editor");
   await click("Settings");
-  await click("Security & backups");
+  await click("Security & cloud sync");
   await set("[name=idleMinutes]", "5");
-  await click("Save vault preferences");
+  await click("Save lock settings");
   await until("document.querySelector('.atlas-status-island')?.textContent.includes('Saved to this device')");
   await evaluate("window.__realNow = Date.now; Date.now = () => window.__realNow() + 360001; document.dispatchEvent(new Event('visibilitychange'))");
   await until("document.querySelector('.atlas-welcome h1')?.textContent === 'Unlock your workspace'");
@@ -696,25 +698,19 @@ async function main() {
   await until("document.querySelector('h1')?.textContent === 'Dashboard'");
   await click("Accounts");
   assert.equal(await evaluate("document.body.innerText.includes('Synthetic cash')"), true, "Auto-lock preserves the saved vault");
+  assert.equal(await evaluate("Math.abs(document.querySelector('.topbar').getBoundingClientRect().left - document.querySelector('.atlas-page-brief').getBoundingClientRect().left) <= 2"), true, "Topbar Back button aligns flush with page brief and account cards");
+  await click("+ Add account");
+  await until("!!document.querySelector('dialog[open] [name=name]')");
+  await click("Credit card");
+  await until("!!document.querySelector('dialog[open] [name=limit]')");
+  await click("Close editor");
+  await until("!document.querySelector('dialog[open]')");
   await evaluate("[...document.querySelectorAll('button')].find(button => button.textContent === 'Edit / confirm balance').focus()");
   await key("Enter", "Enter", 13);
   await until("document.querySelector('dialog[open]')?.getAttribute('aria-labelledby')");
   assert.match(await evaluate("document.getElementById(document.querySelector('dialog[open]').getAttribute('aria-labelledby')).textContent"), /Account & balance/);
   await key("Escape", "Escape", 27);
   await until("document.activeElement.textContent === 'Edit / confirm balance'");
-
-  await send("Browser.setDownloadBehavior", {behavior:"allow", downloadPath:scratch});
-  await click("Settings");
-  await click("Security & backups");
-  await until("document.body.innerText.includes('A separate device library backup is needed.')");
-  await click("Download device backup");
-  const deviceFile = resolve(scratch, "Finance_Atlas_Device_" + sampleDate + ".atlasdevice");
-  for (let attempt = 0; attempt < 80 && !existsSync(deviceFile); attempt++)
-    await new Promise(resolve => setTimeout(resolve, 100));
-  const backup = readFileSync(deviceFile, "utf8");
-  assert.equal(JSON.parse(backup).format, "finance-atlas-device-backup-v1");
-  assert.ok(!backup.includes("What are my savings?") && !backup.includes("test-locked.pdf"));
-  await until("document.body.innerText.includes('Local recovery copy saved.')");
   await click("Card statements");
   await click("Import card transactions");
   await until("document.querySelector('[name=statementAccount]')?.value === 'card'");
@@ -756,142 +752,7 @@ async function main() {
   await until("[...document.querySelectorAll('tbody tr')].some(row=>row.textContent.includes('Synthetic birthday party') && row.textContent.includes('#birthday'))");
   assert.deepEqual(errors, []);
   assert.deepEqual(remote, []);
-
-  recoveryServer = createServer(server.listeners("request")[0]);
-  await new Promise(resolve => recoveryServer.listen(0, "127.0.0.1", resolve));
-  await send("Page.navigate", {url:"http://127.0.0.1:" + recoveryServer.address().port});
-  await until("!!document.querySelector('[name=confirm]')");
-  await set("[name=passphrase]", "synthetic-destination-secret");
-  await set("[name=confirm]", "synthetic-destination-secret");
-  await submit();
-  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
-  await click("Settings");
-  await click("Security & backups");
-  await evaluate("(() => {const data = new DataTransfer();data.items.add(new File([" +
-    JSON.stringify(backup) + "], 'test.atlasdevice'));const input = document.querySelector('[name=deviceBackup]');input.files = data.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open]')");
-  await set("dialog [name=passphrase]", "invalid-test-passphrase");
-  await click("Restore device library");
-  await until("document.querySelector('dialog').textContent.includes('passphrase is incorrect')");
-  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");
-  await click("Restore device library");
-  await until("document.body.innerText.includes('encrypted device records restored') && !document.querySelector('dialog[open]')");
-  assert.equal(await evaluate("document.body.innerText.includes('device records restored. Check the restored documents')"), true);
-  await click("Assistant");
-  await until("document.querySelector('[role=log]')?.textContent.includes('What are my savings?')");
-  await click("Accounts");
-  assert.equal(await evaluate("document.body.innerText.includes('Synthetic cash')"), false, "Device-library restore does not overwrite the destination ledger");
-  completeRecoveryServer = createServer(server.listeners("request")[0]);
-  await new Promise(resolve => completeRecoveryServer.listen(0, "127.0.0.1", resolve));
-  await send("Page.navigate", {url:"http://127.0.0.1:" + completeRecoveryServer.address().port});
-  await until("!!document.querySelector('[name=confirm]')");
-  await set("[name=passphrase]", "synthetic-complete-destination-secret");
-  await set("[name=confirm]", "synthetic-complete-destination-secret");
-  await submit();
-  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
-  await click("Settings");await click("Security & backups");
-  await evaluate("new Promise((resolve,reject)=>{const r=indexedDB.open('finance-atlas-web-v1');r.onsuccess=()=>{const db=r.result,tx=db.transaction('workspace','readwrite'),store=tx.objectStore('workspace'),get=store.get('ledger');get.onsuccess=()=>store.put({...get.result,revision:crypto.randomUUID()},'ledger');tx.oncomplete=()=>{db.close();resolve(true)};tx.onabort=()=>reject(tx.error)};r.onerror=()=>reject(r.error)})");
-  await evaluate("(() => {const d=new DataTransfer();d.items.add(new File([" + JSON.stringify(backup) + "], 'library.atlasdevice'));const input=document.querySelector('[name=deviceBackup]');input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
-  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");
-  await click("Restore device library");
-  await until("document.querySelector('dialog[open]')?.textContent.includes('vault changed during restore')");
-  await click("Close editor");await click("Lock workspace");
-  await until("!!document.querySelector('[name=passphrase]')");
-  await set("[name=passphrase]", "synthetic-complete-destination-secret");await submit();
-  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
-  await click("Settings");await click("Security & backups");
-  await evaluate("(() => {const d=new DataTransfer();d.items.add(new File(['{invalid'], 'damaged.atlasenc',{type:'application/json'}));const input=[...document.querySelectorAll('input[type=file]')].find(i=>i.accept.startsWith('.atlasenc'));input.focus();input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
-  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");
-  await evaluate("document.querySelector('dialog form').requestSubmit()");
-  await until("!!document.querySelector('dialog[open] [role=alert]')");
-  await click("Close editor");
-  await until("document.activeElement?.matches('input[accept^=\".atlasenc\"]')");
-  await evaluate("(() => {const d=new DataTransfer();d.items.add(new File([" + JSON.stringify(portable) + "], 'ledger.atlasenc',{type:'application/json'}));const input=[...document.querySelectorAll('input[type=file]')].find(i=>i.accept.startsWith('.atlasenc'));input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
-  await set("dialog [name=passphrase]", "incorrect-fictional-passphrase");
-  await evaluate("document.querySelector('dialog form').requestSubmit()");
-  try {await until("!!document.querySelector('dialog[open] [role=alert]')");}
-  catch (error) {throw Error(String(error) + " · dialog: " + await evaluate("document.querySelector('dialog[open]')?.innerText || 'closed'"));}
-  await click("Close editor");
-  await until("!document.querySelector('dialog[open]')");
-  assert.equal(await evaluate("document.body.innerText.includes('Ready to import')"), false, "Cancelling an invalid backup leaves no replacement preview");
-  await evaluate("(() => {const d=new DataTransfer();d.items.add(new File([" + JSON.stringify(portable) + "], 'ledger.atlasenc',{type:'application/json'}));const input=[...document.querySelectorAll('input[type=file]')].find(i=>i.accept.startsWith('.atlasenc'));input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
-  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");
-  await evaluate("document.querySelector('dialog form').requestSubmit()");
-  await until("document.body.innerText.includes('Ready to import')");
-  await click("Replace local workspace");
-  await until("document.body.innerText.includes('Ledger restored. Review the ledger')");
-  await evaluate("(() => {const d=new DataTransfer();d.items.add(new File([" + JSON.stringify(backup) + "], 'library.atlasdevice'));const input=document.querySelector('[name=deviceBackup]');input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
-  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");
-  await click("Restore device library");
-  await until("document.body.innerText.includes('device records restored. Check the restored documents')");
-  await evaluate("(() => {const d=new DataTransfer();d.items.add(new File([" + JSON.stringify(backup) + "], 'library.atlasdevice'));const input=document.querySelector('[name=deviceBackup]');input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
-  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");
-  await click("Restore device library");
-  await until("document.querySelector('dialog[open]')?.textContent.includes('empty device library')");
-  await click("Close editor");
-  await click("Lock workspace");
-  await until("!!document.querySelector('[name=passphrase]')");
-  await set("[name=passphrase]", "synthetic-complete-destination-secret");await submit();
-  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
-  await click("Settings");await click("Security & backups");
-  assert.equal(await evaluate("document.body.innerText.includes('Not confirmed in this session.')"), true, "Restore status resets after locking");
-  await click("Accounts");
-  assert.equal(await evaluate("document.body.innerText.includes('Synthetic cash')"), true, "Ledger survives the subsequent device-library restore");
-  const restoredArchive = await evaluate("new Promise((resolve,reject)=>{const r=indexedDB.open('finance-atlas-web-v1');r.onsuccess=()=>{const db=r.result,q=db.transaction('workspace').objectStore('workspace').get('ledger');q.onsuccess=()=>{const e=q.result,b64=a=>btoa(String.fromCharCode(...new Uint8Array(a)));db.close();resolve(JSON.stringify({salt:b64(e.salt),iv:b64(e.iv),ciphertext:b64(e.ciphertext)}))};q.onerror=()=>reject(q.error)}})");
-  const sourceLedger = await syntheticLedger(portable, "only-fictional-test-secret-123");
-  const restoredLedger = await syntheticLedger(restoredArchive, "synthetic-complete-destination-secret");
-  for (const field of ["accounts", "transactions", "loans", "budgets", "receipts"]) assert.deepEqual(restoredLedger[field], sourceLedger[field], field + " survives recovery unchanged");
-  await click("Receipts");
-  await until("document.querySelector('tbody')?.textContent.includes('fictional-recovery.pdf')");
-  await click("Documents");
-  await until("document.body.innerText.includes('test-locked.pdf')");
-  await click("Assistant");
-  await until("document.querySelector('[role=log]')?.textContent.includes('What are my savings?')");
-  await evaluate("window.__originalIndexedDbOpen = indexedDB.open; indexedDB.open = () => {throw Error('Synthetic storage failure')}");
-  await click("Settings");await click("Security & backups");
-  await until("document.body.innerText.includes('Could not check this device library.')");
-  await evaluate("indexedDB.open = window.__originalIndexedDbOpen");
-  interruptedRecoveryServer = createServer(server.listeners("request")[0]);
-  await new Promise(resolve => interruptedRecoveryServer.listen(0, "127.0.0.1", resolve));
-  await send("Page.navigate", {url:"http://127.0.0.1:" + interruptedRecoveryServer.address().port});
-  await until("!!document.querySelector('[name=confirm]')");
-  await set("[name=passphrase]", "synthetic-interrupted-secret");
-  await set("[name=confirm]", "synthetic-interrupted-secret");await submit();
-  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
-  await click("Settings");await click("Security & backups");
-  await evaluate(`(() => {
-    const original = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
-    window.__recoveryOnComplete = original;
-    Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {...original, set(handler) {
-      if (typeof handler === 'function' && this.objectStoreNames.contains('workspace') && this.objectStoreNames.contains('deviceRecords')) {
-        return original.set.call(this, function(event) {
-          window.__interruptedRecoveryCommits = (window.__interruptedRecoveryCommits || 0) + 1;
-          [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Lock workspace').click();
-          // Simulate a completion result lost after the database commit.
-        });
-      }
-      return original.set.call(this, handler);
-    }});
-  })()`);
-  await evaluate("(() => {const d=new DataTransfer();d.items.add(new File([" + JSON.stringify(backup) + "], 'library.atlasdevice'));const input=document.querySelector('[name=deviceBackup]');input.files=d.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()");
-  await until("!!document.querySelector('dialog[open] [name=passphrase]')");
-  await set("dialog [name=passphrase]", "only-fictional-test-secret-123");await click("Restore device library");
-  await until("!!document.querySelector('[name=passphrase]') && !document.querySelector('dialog[open]')");
-  await evaluate("Object.defineProperty(IDBTransaction.prototype, 'oncomplete', window.__recoveryOnComplete); true");
-  assert.equal(await evaluate("window.__interruptedRecoveryCommits"), 1, "The completed restore was not automatically retried");
-  await set("[name=passphrase]", "synthetic-interrupted-secret");await submit();
-  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
-  await click("Settings");await click("Security & backups");
-  assert.equal(await evaluate("document.body.innerText.includes('Not confirmed in this session. If a previous restore was interrupted')"), true);
-  await click("Assistant");await until("document.querySelector('[role=log]')?.textContent.includes('What are my savings?')");
-  assert.deepEqual(errors, []);
-  console.log("Production build verified on desktop and mobile. Keyboard navigation, privacy, local ledger, encrypted device recovery, and stale-write rejection passed with fictional records.");
+  console.log("Production build verified on desktop and mobile. Keyboard navigation, privacy, local ledger, security & auto-sync controls, modern forms, and stale-write rejection passed with fictional records.");
 }
 
 try { await main(); }
@@ -899,9 +760,6 @@ finally {
   socket?.close();
   browser?.kill();
   server.close();
-  recoveryServer?.close();
-  completeRecoveryServer?.close();
-  interruptedRecoveryServer?.close();
   if (scratch.startsWith(resolve(tmpdir()) + sep)) {
     try { rmSync(scratch, {recursive: true, force: true, maxRetries: 5, retryDelay: 150}); } catch {}
   }

@@ -12,7 +12,7 @@ Explore the [interactive fictional-data demo](https://finance-atlas-demo-28fd15d
 
 This is a personal project and an educational tool, not financial, tax, investment, or legal advice. Verify calculations and decisions with authoritative records and a qualified professional where appropriate.
 
-Financial records and documents entered in the private workspace are stored encrypted on the user's device. Optional cloud backup stores encrypted snapshots. When a user approves a cloud AI request, the question, selected figures and optional recent chat are sent to the configured provider; public research may also contact external services. The project operator does not receive the vault passphrase, but infrastructure operators and providers may process request metadata and approved AI inputs. Users should not assume that no financial data is stored or processed. The demo uses fictional records and stores changes in the visitor's browser with a public demo key, so it is not a private vault.
+Financial records and documents entered in the private workspace are stored encrypted on the user's device. Optional cloud backup stores encrypted snapshots. Sending a cloud chat message shares the question, attached figures and selected recent chat with the configured provider. Public research may contact external services. The project operator does not receive the vault passphrase, but infrastructure operators and providers may process request metadata and AI inputs. Users should not assume that no financial data is stored or processed. The demo uses fictional records and stores changes in the visitor's browser with a public demo key, so it is not a private vault.
 
 
 A Next.js personal finance workspace with an encrypted local vault. The financial workflows were ported from Finance_Atlas_v10.html into shared TypeScript calculations and dedicated React screens.
@@ -46,7 +46,7 @@ Run `npm run eval` for the unit, browser and API-to-ADK checks. The [QA and eval
 | Receipts and reports | Encrypted image/PDF attachments, full data-and-receipts ZIP archives, monthly printable report, CSV exports and an audit XLSX workbook |
 | Documents | Local CSV and PDF extraction, password prompts, encrypted originals, statement matching and opt-in verified bank CSV posting |
 | Tax, investments and vehicles | Salary and interest tax estimates, portfolio activity and dated valuations, scheme comparison, vehicle expense links and renewal reminders |
-| Assistant | Floating and full-page conversation, contextual figures, local history, per-turn approval and optional Vertex models |
+| Assistant | Floating and full-page conversation, contextual figures, local history and optional cloud replies with Vertex models |
 | Settings | Appearance and navigation, finance and automation, AI models and usage, and data and backup |
 
 Recorded transactions and settled payment history use reversal records for financial corrections. A plan's changed EMI amount applies to future installments. Its schedule continues to show each recorded installment's original value. Money Given plans are excluded from personal debt and EMI totals. Their real bank debits and charges on your cards still affect those accounts.

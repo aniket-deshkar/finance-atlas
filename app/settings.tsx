@@ -1,17 +1,18 @@
 import {Tabs} from "@ark-ui/react/tabs";
 import {motion, useReducedMotion} from "motion/react";
 import {useSyncExternalStore, type ReactNode} from "react";
+import type {IconTone} from "../lib/navigation";
 import {Icon, type IconName} from "./icons";
 
 export const settingGroups = {
-  "Appearance & navigation": {icon:"sun", label:"Display & navigation", detail:"Color theme, background motion and shortcuts", section:"Workspace"},
-  "AI & providers": {icon:"sparkle", label:"Assistant & cloud", detail:"Google connection, privacy and usage", section:"Workspace"},
-  "Reporting & budgets": {icon:"activity", label:"Reporting & budgets", detail:"Reporting cycle, cash buffer and budget rollover", section:"Ledger & automation"},
-  "Reminders": {icon:"bell", label:"Reminders", detail:"Due reminders and system notifications", section:"Ledger & automation"},
-  "Transaction tools": {icon:"transfer", label:"Transaction tools", detail:"Categories, templates and statement rules", section:"Ledger & automation"},
-  "Data, backup & security": {icon:"shield", label:"Security & backups", detail:"Passkeys, auto-lock, encrypted backups and recovery", section:"Security & archives"},
-  "Reports & exports": {icon:"file", label:"Reports & exports", detail:"Download reports, transactions and the audit log", section:"Security & archives"},
-} satisfies Record<string, {icon:IconName; label:string; detail:string; section:string}>;
+  "Appearance & navigation": {icon:"sun", label:"Display & navigation", detail:"Color theme, layout and motion preferences", section:"Workspace", tone:"amber"},
+  "AI & providers": {icon:"sparkle", label:"Assistant & cloud", detail:"Google connection, auto-sync and AI budget", section:"Workspace", tone:"teal"},
+  "Reporting & budgets": {icon:"activity", label:"Reporting & budgets", detail:"Reporting cycle, cash buffer and budget rollover", section:"Ledger & automation", tone:"violet"},
+  "Reminders": {icon:"bell", label:"Reminders", detail:"Due reminders and system notifications", section:"Ledger & automation", tone:"orange"},
+  "Transaction tools": {icon:"transfer", label:"Transaction tools", detail:"Categories, templates and bill matching", section:"Ledger & automation", tone:"sky"},
+  "Data, backup & security": {icon:"shield", label:"Security & cloud sync", detail:"Cloud DB auto-sync, passkeys, auto-lock and recovery", section:"Security & archives", tone:"emerald"},
+  "Reports & exports": {icon:"file", label:"Reports & exports", detail:"Audit workbooks, printable statements and activity log", section:"Security & archives", tone:"pink"},
+} satisfies Record<string, {icon:IconName; label:string; detail:string; section:string; tone:IconTone}>;
 
 export type SettingsGroup = keyof typeof settingGroups;
 
@@ -46,7 +47,7 @@ export function SettingsLayout({selected, onSelect, hideAi = false, children}: {
             return <Tabs.Trigger key={key} value={key} className="atlas-preference-tab" aria-label={entry.label} title={entry.detail}>
               {active && !narrow && <motion.span layoutId={reduced ? undefined : "settings-tab-pill"} className="atlas-preference-indicator" aria-hidden="true"
                 transition={reduced ? {duration: 0} : {type: "spring", stiffness: 420, damping: 34}} />}
-              <span className="atlas-preference-icon"><Icon name={entry.icon} /></span>
+              <span className="atlas-preference-icon" data-tone={entry.tone}><Icon name={entry.icon} /></span>
               <span className="atlas-preference-copy">
                 <span className="atlas-preference-label">{entry.label}</span>
                 <small>{entry.detail}</small>
@@ -57,8 +58,8 @@ export function SettingsLayout({selected, onSelect, hideAi = false, children}: {
       })}
     </Tabs.List>
     <Tabs.Content value={effective} className="atlas-preference-body" key={effective}>
-      <header className="atlas-preference-heading atlas-preference-banner">
-        <span className="atlas-stat-icon atlas-preference-emblem"><Icon name={group.icon} /></span>
+      <header className="atlas-preference-heading atlas-preference-banner" data-tone={group.tone}>
+        <span className="atlas-stat-icon atlas-preference-emblem" data-tone={group.tone}><Icon name={group.icon} /></span>
         <div className="atlas-preference-title-copy">
           <span className="atlas-preference-kicker">{group.section}</span>
           <h2>{group.label}</h2>

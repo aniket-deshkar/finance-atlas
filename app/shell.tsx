@@ -1,6 +1,6 @@
 import {useEffect, useId, useRef, useState, type CSSProperties, type ReactNode} from "react";
 import {Icon, type IconName} from "./icons";
-import {navGroups, orderedViews, primaryViews, viewIcons, type View} from "../lib/navigation";
+import {navGroups, orderedViews, primaryViews, viewIcons, viewTones, type View} from "../lib/navigation";
 import {row, type Ledger} from "../lib/ledger";
 import {Editor} from "./feature-ui";
 import {useReducedMotion} from "motion/react";
@@ -24,7 +24,7 @@ export function MobileDock({available, view, drawer, privacy, busy, action, brow
     const current = item.view === view;
     const active = current || navGroups.some(group => group.views.includes(item.view) && group.views.includes(view));
     return <button type="button" data-active={active} aria-current={current ? "page" : undefined} onClick={() => navigate(item.view)}>
-      <span className="atlas-dock-icon"><Icon name={item.view === "Overview" ? "house" : viewIcons[item.view]} /></span><span>{item.label}</span>
+      <span className="atlas-dock-icon" data-tone={viewTones[item.view]}><Icon name={item.view === "Overview" ? "house" : viewIcons[item.view]} /></span><span>{item.label}</span>
     </button>;
   }
   return <nav className="atlas-mobile-dock" aria-label="Quick workspace navigation" inert={drawer}
@@ -55,7 +55,7 @@ export function SectionNav({ledger, view, navigate}: {ledger: Ledger; view: View
   return group && items.length > 1 && <nav className="atlas-section-nav" aria-label={group.label + " sections"}>
     {items.map(item => <button key={item} ref={item === view ? active : undefined} type="button" aria-current={item === view ? "page" : undefined} onClick={() => navigate(item)}>
       {item === view && <AnimatedBackground id={indicatorId} reduced={Boolean(reduced)} />}
-      <Icon name={viewIcons[item]} />
+      <span className="atlas-section-tab-icon" data-tone={viewTones[item]}><Icon name={viewIcons[item]} /></span>
       <span>{viewLabel(item)}</span>
     </button>)}
   </nav>;
@@ -117,7 +117,7 @@ export function Sidebar({available, view, collapsed, hasSidebar, busy, drawer, p
   const button = (item: View) => {
     const label = viewLabel(item);
     return <button type="button" key={item} title={label} aria-label={label} aria-current={item === view ? "page" : undefined}
-      onClick={() => navigate(item)}><span className="atlas-nav-icon"><Icon name={viewIcons[item]} /></span><span className="nav-label">{label}</span></button>;
+      onClick={() => navigate(item)}><span className="atlas-nav-icon" data-tone={viewTones[item]}><Icon name={viewIcons[item]} /></span><span className="nav-label">{label}</span></button>;
   };
   return <>
     {drawer && <div className="atlas-drawer-backdrop" aria-hidden="true" onClick={close} />}
@@ -158,7 +158,7 @@ export function Sidebar({available, view, collapsed, hasSidebar, busy, drawer, p
                 const folder = event.currentTarget.parentElement;
                 setExpanded(previous => ({...previous, [group.label]: {open: !open, view}}));
                 if (drawer && !open) requestAnimationFrame(() => folder?.scrollIntoView({block: "nearest"}));
-              }}><Icon name={group.icon} />
+              }}><span className="atlas-nav-icon" data-tone={viewTones[group.views[0]]}><Icon name={group.icon} /></span>
               <span className="nav-label">{group.label}</span><Icon name="down" className="atlas-nav-chevron" /></button>
             <div id={id} className="atlas-nav-children" hidden={!open}>{items.map(button)}</div>
           </div>;
@@ -166,12 +166,12 @@ export function Sidebar({available, view, collapsed, hasSidebar, busy, drawer, p
       </nav>
       <div className="sidebar-bottom">
         {!privacy && <button type="button" className="atlas-rail-brief" aria-label="Open brief" aria-haspopup="dialog" title="Atlas Brief" onClick={brief}>
-          <span className="atlas-nav-icon"><Icon name="sparkle" /></span><span className="nav-label">Atlas Brief</span><Icon className="atlas-nav-chevron" name="expand" />
+          <span className="atlas-nav-icon" data-tone="amber"><Icon name="sparkle" /></span><span className="nav-label">Atlas Brief</span><Icon className="atlas-nav-chevron" name="expand" />
         </button>}
         {available.includes("Assistant") && button("Assistant")}
         {button("Data & settings")}
         <button className="lock" aria-label="Lock workspace" title="Lock workspace" disabled={busy} onClick={lock}>
-          <Icon name="lock" /><span className="nav-label">Lock workspace</span></button>
+          <span className="atlas-nav-icon" data-tone="rose"><Icon name="lock" /></span><span className="nav-label">Lock workspace</span></button>
       </div>
     </aside>
   </>;

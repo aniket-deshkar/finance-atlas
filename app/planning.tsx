@@ -80,7 +80,7 @@ export function BillsView(props: FeatureProps) {
         <p>{rows(ledger.settings.billRules).length} older plan(s) can be converted to the current recurring schedule. Review the migration before saving.</p>
         <button disabled={busy} onClick={() => setMigration(true)}>Review recurring-plan migration</button></div>}
       {filteredPlans.length ? <div className="plan-grid">{filteredPlans.map(({plan, legacy}) => <article key={(legacy ? "legacy:" : "") + plan.id} className="plan-card">
-        <div className="panel-head"><h3>{field(plan, "name")}</h3><span className="status">{plan.active === false ? "Archived" : billKinds[field(plan, "kind")] || "Monthly bill"}</span></div>
+        <div className="panel-head"><h3>{field(plan, "name")}</h3><StatusBadge tone={plan.active === false ? "neutral" : "info"} dot>{plan.active === false ? "Archived" : billKinds[field(plan, "kind")] || "Monthly bill"}</StatusBadge></div>
         <strong>{money(minor(plan.amount))}</strong><p className="muted">{legacy ? "Monthly" : frequencies[field(plan, "frequency")]} · {accountName(ledger, plan.accountId)}</p>
         <p className="muted">{field(plan, "provider")}{plan.autopay ? " · Auto-debit matching enabled" : ""}</p>
         {plan.kind === "insurance" && <dl className="compact-details"><dt>Covered person / asset</dt><dd>{field(plan, "insuredPerson") || "—"}</dd>
@@ -272,7 +272,7 @@ export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProp
           {ledger.categories[kind].map((category, i) => <label key={category}>{category}<input
             name={kind + "-" + i} defaultValue={(Number(row(budget[kind])[category]) || 0).toFixed(2)} inputMode="decimal" /></label>)}
         </div>)}
-        <details className="atlas-entry-options"><summary>EMI budget</summary>
+        <details className="atlas-entry-options"><summary><span>EMI budget</span><Icon name="down" className="atlas-summary-caret" /></summary>
           <Input name="emiBudget" label="Personal monthly EMI budget ₹" initial={Number(ledger.settings.emiBudget) || 0} required={false} /></details>
       </div>
     </Editor>}
@@ -320,7 +320,7 @@ export function CalendarView(props: FeatureProps) {
       reduced={reduced}
       onChange={setStatus}
       items={[{id:"due", label:"To do", icon:"clock"}, {id:"upcoming", label:"Upcoming", icon:"calendar"}, {id:"overdue", label:"Overdue", icon:"bell"}, {id:"recorded", label:"Recorded", icon:"check"}, {id:"all", label:"Everything", icon:"layers"}]}
-    /><details className="atlas-filter-disclosure"><summary>Filter by event type{kind && <span> · Active</span>}</summary><div className="filter-row">
+    /><details className="atlas-filter-disclosure"><summary><span>Filter by event type{kind && <span> · Active</span>}</span><Icon name="down" className="atlas-summary-caret" /></summary><div className="filter-row">
       <label htmlFor="cal-event-kind">Bill / event type<select id="cal-event-kind" name="calKind" value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option>
         {[...new Set([...Object.keys(billKinds), "emi", "card", "expense", "income", "refund", "transfer", "vehicle", ...kinds])].map(id => <option key={id} value={id}>{billKinds[id] || id}</option>)}</select></label>
       <label htmlFor="cal-event-status">Show<select id="cal-event-status" name="calStatus" value={status} onChange={e => setStatus(e.target.value)}>{["due", "upcoming", "overdue", "recorded", "all"].map(id => <option key={id}>{id}</option>)}</select></label>

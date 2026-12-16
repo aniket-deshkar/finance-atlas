@@ -42,7 +42,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
       items={[{id:"", label:"All activity", icon:"layers"}, ...Object.entries(kinds).filter(([id]) => ["expense", "income", "transfer"].includes(id)).map(([id,name]) => ({id,label:name,icon:id === "income" ? "income" as const : id === "transfer" ? "transfer" as const : "expense" as const}))]}
     /><span className="atlas-result-count" aria-live="polite">{entries.length} {entries.length === 1 ? "entry" : "entries"}</span></div>
     <details className="atlas-filter-disclosure" open={filtersOpen} onToggle={event => setFiltersOpen(event.currentTarget.open)}>
-      <summary>More filters {filtersActive && <span>· Active</span>}</summary>
+      <summary><span>More filters {filtersActive && <span>· Active</span>}</span><Icon name="down" className="atlas-summary-caret" /></summary>
       <DisclosureDrawer open={filtersOpen} reduced={reduced}>
         <div className="filter-row"><label htmlFor="tx-type">Transaction type<select id="tx-type" name="txType" value={type} onChange={e => {setType(e.target.value);setPage(0);}}><option value="">All types</option>{Object.entries(kinds).map(([id, name]) => <option value={id} key={id}>{name}</option>)}</select></label>
           <label htmlFor="tx-acct-type">Account type<select id="tx-acct-type" name="txAcctType" value={accountType} onChange={e => {setAccountType(e.target.value);setPage(0);}}><option value="">All types</option><option value="bank">Bank</option><option value="credit">Credit card</option><option value="cash">Cash</option></select></label>

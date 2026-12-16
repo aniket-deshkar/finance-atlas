@@ -17,7 +17,7 @@ Install the workspace and API npm dependencies on Node 24. For the worker, insta
 | `npm run eval -- --suite native` | Windows Rust tests, debug Tauri build and WebView2 journeys with a disposable vault |
 | `npm run eval -- --suite models` | Opt-in live Gemini evaluation with synthetic questions and local Google Cloud credentials |
 
-Add `--hosting https://PROJECT.web.app` and set `ATLAS_RELEASE_SHA` to the expected deployed commit to run the public Hosting smoke check. Run this separately from a candidate build when the live and candidate commits differ. Set `NEXT_PUBLIC_ATLAS_FIREBASE_AUTH_DOMAIN` to include verification of the sign-in frame policy.
+Add `--hosting https://PROJECT.web.app` and set `ATLAS_RELEASE_SHA` to the expected deployed commit to run the public Hosting smoke check. Run this separately from a candidate build when the live and candidate commits differ. The check also verifies that the sign-in helpers respond on the Hosting origin.
 
 The web and worker CI jobs run deterministic gates and upload the stage results. The pipeline exits nonzero on a failed stage and skips browser checks after a failed build. Each suite writes `artifacts/atlas-eval/<suite>/results.json`. The live suite also records per-case checks, provider status, response time and token counts in `model-results.json`. Evaluation artifacts omit credentials, prompt text and response text.
 

@@ -18,9 +18,14 @@ export const amount = (data: FormData, key: string, maximum = 10_000_000_000) =>
 export function Panel({title, subtitle, action, children}: {title: string; subtitle?: string; action?: ReactNode; children: ReactNode}) {
   return <section className="panel"><div className="panel-head"><div><h2>{title}</h2>{subtitle && <p className="muted">{subtitle}</p>}</div>{action}</div>{children}</section>;
 }
+const statTones = ["sky", "emerald", "violet", "amber", "indigo"] as const;
 export function Stats({items}: {items: [string, number | string, string?][]}) {
   return <div className="feature-stats">{items.map(([label, total, note], i) =>
-    <article key={label} className={"feature-stat metric-" + i % 3}><span>{label}</span><strong>{typeof total === "number" ? money(total) : total}</strong>{note && <small>{note}</small>}</article>)}</div>;
+    <article key={label} className={"feature-stat metric-" + (i % 3)} data-tone={statTones[i % statTones.length]}>
+      <span>{label}</span>
+      <strong>{typeof total === "number" ? money(total) : total}</strong>
+      {note && <small>{note}</small>}
+    </article>)}</div>;
 }
 export function Input({name, label, initial = "", type = "text", required = true, ...props}: {
   name: string; label: string; initial?: string | number; type?: string; required?: boolean; min?: string | number; max?: string | number; step?: string | number; maxLength?: number; readOnly?: boolean
@@ -73,7 +78,7 @@ export function Editor({title, close, busy, error, onSave, children, submit = "S
       catch (problem) {setLocalError(problem instanceof Error ? problem.message : "Could not save this record.");}
     }}><fieldset disabled={busy}><div className="editor-fields">{children}</div>
       {(localError || error) && <p className="error" role="alert">{localError || error}</p>}
-      <div className="dialog-actions"><button type="button" onClick={close}>Cancel</button><button className="primary" type="submit">{busy ? "Saving…" : submit}</button></div>
+      <div className="dialog-actions"><button type="button" onClick={close}>Cancel</button><button className="primary" type="submit"><Icon name="check" /><span>{busy ? "Saving…" : submit}</span></button></div>
     </fieldset></form> : <div className="dialog-body">{children}</div>}
   </dialog>;
 }

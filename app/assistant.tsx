@@ -5,7 +5,7 @@ import {assistantFact, localAnswer, usd, type Fact, type Model, type Turn, type 
 import {attributedAnswer, publicTopic, publicTopicLabels, savingsAnswer} from "../lib/finance-answers";
 import {checkedJson, cloudConfigured, cloudFetch, json, watchCloudConnection} from "../lib/cloud";
 import {field, row} from "../lib/ledger";
-import {viewIcons, viewIds, views, type View} from "../lib/navigation";
+import {viewIcons, viewIds, views, viewTones, type View} from "../lib/navigation";
 import {deviceRecord} from "../lib/vault";
 import {documentHints, type ExtractedDocument} from "../lib/documents";
 import {minor} from "../lib/ledger";
@@ -301,7 +301,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
           initial={reduced ? false : {opacity: 0, y: 8}}
           animate={{opacity: 1, y: 0}}
           transition={reduced ? {duration: 0} : {duration: 0.28, delay: idx * 0.045, ease: [0.22, 1, 0.36, 1]}}>
-          <span className="atlas-starter-icon"><Icon name={item.icon} /></span><span className="atlas-starter-copy"><strong>{item.label}</strong><small>{item.text}</small></span><Icon name="right" />
+          <span className="atlas-starter-icon" data-tone={viewTones[item.view]}><Icon name={item.icon} /></span><span className="atlas-starter-copy"><strong>{item.label}</strong><small>{item.text}</small></span><Icon name="right" />
         </motion.button>)}</div>}
         {!memoryVisible && <p role="status" className="atlas-chat-loading-note">Opening encrypted conversation…</p>}
         {(memoryVisible ? turns : []).map((turn,i) => turn.role === "user"
@@ -319,7 +319,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
               <div className="atlas-message-content">
                 <div className="atlas-message-head"><small>Assistant</small><button type="button" className="atlas-copy-btn" aria-label={copiedIndex === i ? "Copied response" : "Copy response"} title="Copy response" onClick={() => copyReply(turn.text, i)}><Icon name={copiedIndex === i ? "check" : "copy"} /></button></div>
                 <FormattedAnswer text={turn.text} />
-                {Boolean(turn.sources?.length) && <div className="atlas-message-sources">{turn.sources!.map(source => <button type="button" key={source.ref} onClick={() => {navigate(source.view,source.id);setFloating(false);}}><Icon name={viewIcons[source.view]} /><span>{source.label}</span><Icon name="right" /></button>)}</div>}
+                {Boolean(turn.sources?.length) && <div className="atlas-message-sources">{turn.sources!.map(source => <button type="button" data-tone={viewTones[source.view]} key={source.ref} onClick={() => {navigate(source.view,source.id);setFloating(false);}}><Icon name={viewIcons[source.view]} /><span>{source.label}</span><Icon name="right" /></button>)}</div>}
                 {turn.web && <div className="atlas-chat-web"><strong><Icon name="globe" /><span>Public research</span></strong><p>{turn.web.answer}</p>
                   <ul>{turn.web.sources.map((source, index) => /^https:\/\//.test(source.url) && <li key={source.url + index}>
                     <a href={source.url} target="_blank" rel="noopener noreferrer"><span>{source.title}</span><Icon name="external" /></a>
@@ -331,6 +331,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
       </div>
       <form className="assistant-composer" onSubmit={event => {event.preventDefault();requestSend();}}>
         {attachments.length > 0 && <div className="atlas-chat-chips">{attachments.map(item => <button type="button" key={item.link.ref}
+          data-tone={viewTones[item.link.view]}
           disabled={loading} aria-label={"Remove reference to " + item.link.label}
           title={item.fact.start + " to " + item.fact.end}
           onClick={() => {if (item.link.view === "Documents") setLinkedDocument(null);

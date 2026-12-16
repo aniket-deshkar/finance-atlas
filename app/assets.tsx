@@ -257,7 +257,7 @@ export function PolicyResearch({vaultKey, scope}: {vaultKey: CryptoKey; scope: s
   },[scope,vaultKey]);
   return <Panel title="Policy Research">
     <details className="atlas-secondary-task" open={Boolean(result)}>
-      <summary>Search public insurer &amp; regulator wording</summary>
+      <summary><span>Search public insurer &amp; regulator wording</span><Icon name="down" className="atlas-summary-caret" /></summary>
       <p className="muted">Look up insurer and regulator documents using the public product name and optional IRDAI UIN. Compare the results with your own policy wording.</p>
       {documents.length > 0 && <label htmlFor="policy-evidence-select">Policy kept on this device<select id="policy-evidence-select" name="policyEvidenceId" value={evidenceId} onChange={event => {
         const id = event.target.value, document = documents.find(item => item.id === id);
@@ -290,7 +290,7 @@ export function PolicyResearch({vaultKey, scope}: {vaultKey: CryptoKey; scope: s
       {result && <article className="atlas-message"><h3>Latest research {result.at?.slice(0,10)}</h3><p>{result.answer}</p>
         <ul>{result.sources.filter(item => item.url.startsWith("https://")).map((item,index) =>
           <li key={index}><PublicSource url={item.url} title={item.title} /></li>)}</ul></article>}
-      {evidence && <details><summary>Compare your policy wording</summary><div className="atlas-document-preview" data-sensitive>
+      {evidence && <details><summary><span>Compare your policy wording</span><Icon name="down" className="atlas-summary-caret" /></summary><div className="atlas-document-preview" data-sensitive>
         {evidence.pages.map((text,index) => <div key={index}><strong>Page {index + 1}</strong><p>{text.slice(0,6000)}</p></div>)}
       </div></details>}
     </details>

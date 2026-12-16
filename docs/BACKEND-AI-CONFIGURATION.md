@@ -1,6 +1,6 @@
 # Assistant backend configuration
 
-Google sign-in identifies the owner for the hosted API and encrypted cloud backup. It does not provide the AI model credential. The Cloud Run worker uses its service identity to access Vertex AI. The browser never contains a Gemini API key. Existing AI requests still require an authenticated owner and an explicit review of private question and selected figures before cloud processing.
+Google sign-in identifies the owner for the hosted API and encrypted cloud backup. It does not provide the AI model credential. The Cloud Run worker uses its service identity to access Vertex AI. The browser never contains a Gemini API key. Cloud AI requests require an authenticated owner. In chat, Send submits the question, attached figures and selected recent chat. The separate Atlas Brief analysis asks the user to review its figures before submission.
 
 The API chooses Flash-Lite for general chat and Hydrogen for questions containing comparison, planning, forecasting, strategy, explanation, recommendation or analysis terms. If the preferred model is unavailable in the catalog, it chooses the other enabled Gemini model. Public web research uses `ATLAS_PUBLIC_SEARCH_MODEL`, defaulting to the configured policy model. The current deployment explicitly uses Flash-Lite for public search.
 

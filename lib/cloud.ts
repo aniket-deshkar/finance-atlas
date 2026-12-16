@@ -137,8 +137,18 @@ export async function disconnectCloud() {
 
 export const cloudConnected = () => Boolean(auth?.currentUser);
 
+export async function restoreCloudConnection() {
+  if (!cloudConfigured || (!isDesktop() && window.location.origin !== origin)) return false;
+  const {client} = await getCloudAuth();
+  await client.authStateReady();
+  return Boolean(client.currentUser);
+}
+
 export function watchCloudConnection(listener: (connected: boolean, user: CloudIdentity | null) => void) {
-  if (!cloudConfigured) return () => {};
+  if (!cloudConfigured || (!isDesktop() && window.location.origin !== origin)) {
+    listener(false, null);
+    return () => {};
+  }
   let closed = false;
   let stop: (() => void) | undefined;
   void getCloudAuth().then(({client, firebase}) => {
@@ -158,7 +168,10 @@ export async function cloudFetch(path: string, init: RequestInit = {}, authorize
     throw Error("Open the configured Finance Atlas cloud site to use this feature.");
   const headers = new Headers(init.headers);
   if (authorized) {
-    const user = (await getCloudAuth()).client.currentUser;
+    const {client} = await getCloudAuth();
+    await client.authStateReady();
+    init.signal?.throwIfAborted();
+    const user = client.currentUser;
     if (!user) throw Error("Connect to Google Cloud first.");
     headers.set("Authorization", "Bearer " + await user.getIdToken());
     init.signal?.throwIfAborted();

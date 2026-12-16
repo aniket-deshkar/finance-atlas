@@ -21,6 +21,7 @@ type WelcomeProps = {
   connected: boolean;
   cloudEmail?: string | null;
   cloudAvailable: boolean;
+  checkingCloud: boolean;
   desktop: boolean;
   busy: boolean;
   error: string;
@@ -47,7 +48,7 @@ function strengthInfo(value: string) {
 
 export function Welcome(props: WelcomeProps) {
   const {
-    checking, existing, remoteVault, connected, cloudEmail, cloudAvailable,
+    checking, existing, remoteVault, connected, cloudEmail, cloudAvailable, checkingCloud,
     desktop, busy, error, hasPasskey, hasRecovery, lockoutUntil = 0,
     connect, disconnect, unlockPasskey, unlockRecovery, submit
   } = props;
@@ -117,9 +118,9 @@ export function Welcome(props: WelcomeProps) {
         <p>Track bank accounts, credit cards, statements, and goals inside an AES-256-GCM vault sealed right on this device.</p>
       </div>
       <ul className="atlas-welcome-pillars">
-        <li><span className="atlas-pillar-icon"><Icon name="shield" /></span><span>AES-256-GCM encryption · 600k PBKDF2 rounds</span></li>
-        <li><span className="atlas-pillar-icon"><Icon name="file" /></span><span>Automatic bank &amp; credit card statement mapping</span></li>
-        <li><span className="atlas-pillar-icon"><Icon name="sparkle" /></span><span>Opt-in encrypted Google Cloud sync &amp; AI</span></li>
+        <li><span className="atlas-pillar-icon" data-tone="emerald"><Icon name="shield" /></span><span>AES-256-GCM encryption · 600k PBKDF2 rounds</span></li>
+        <li><span className="atlas-pillar-icon" data-tone="sky"><Icon name="file" /></span><span>Automatic bank &amp; credit card statement mapping</span></li>
+        <li><span className="atlas-pillar-icon" data-tone="violet"><Icon name="sparkle" /></span><span>Automatic encrypted Google Cloud sync &amp; AI</span></li>
       </ul>
     </motion.section>
 
@@ -138,7 +139,7 @@ export function Welcome(props: WelcomeProps) {
         <p id="atlas-welcome-note">{description}</p>
         {checking ? <p role={error ? "alert" : "status"} className={error ? "error" : "muted"}>{error || "Checking local storage…"}</p> : <>
           {cloudAvailable && <div className="atlas-welcome-cloud" data-connected={connected}>
-            {connected ? <div className="atlas-welcome-google-status">
+            {checkingCloud ? <p className="muted" role="status">Checking Google Cloud connection…</p> : connected ? <div className="atlas-welcome-google-status">
               <div className="atlas-welcome-connected" role="status">
                 <GoogleMark />
                 <div>

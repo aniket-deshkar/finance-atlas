@@ -71,8 +71,8 @@ function Section({title, action, label, className = "", children}: {title: strin
   return <section className={"atlas-stream " + className}><header><h2>{title}</h2>{action && <button type="button" className="atlas-inline-link" onClick={action}>{label ?? "View all"}<Icon name="right" /></button>}</header>{children}</section>;
 }
 
-function Empty({icon, title, children}: {icon: IconName; title: string; children?: ReactNode}) {
-  return <div className="atlas-blank"><span><Icon name={icon} /></span><div><strong>{title}</strong>{children && <p>{children}</p>}</div></div>;
+function Empty({icon, tone = "indigo", title, children}: {icon: IconName; tone?: string; title: string; children?: ReactNode}) {
+  return <div className="atlas-blank"><span data-tone={tone}><Icon name={icon} /></span><div><strong>{title}</strong>{children && <p>{children}</p>}</div></div>;
 }
 
 function activityAmount(type: EntryKind, amount: number) {
@@ -127,10 +127,10 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
   const statement = card && latestStatement(ledger, card.id, asOf);
   const savingsRate = cash.income > 0 ? Math.round((cash.savings / cash.income) * 100) : null;
   const metrics: {label: string; note: string; value: number; target: View; icon: IconName; tone: string}[] = [
-    {label: "Income", note: "Period inflow", value: cash.income, target: "Transactions", icon: "income", tone: "pos"},
-    {label: "Spending", note: "Recorded outflow", value: cash.spending, target: "Transactions", icon: "expense", tone: "neg"},
-    {label: "Net savings", note: savingsRate !== null ? `${savingsRate}% of income` : "Net retained", value: cash.savings, target: "Insights", icon: "wallet", tone: cash.savings >= 0 ? "pos" : "neg"},
-    {label: "Projected surplus", note: "14-day forecast", value: cash.projectedCashSurplus, target: "Payment calendar", icon: "activity", tone: "neutral"}
+    {label: "Income", note: "Period inflow", value: cash.income, target: "Transactions", icon: "income", tone: "emerald"},
+    {label: "Spending", note: "Recorded outflow", value: cash.spending, target: "Transactions", icon: "expense", tone: "rose"},
+    {label: "Net savings", note: savingsRate !== null ? `${savingsRate}% of income` : "Net retained", value: cash.savings, target: "Insights", icon: "wallet", tone: cash.savings >= 0 ? "sky" : "amber"},
+    {label: "Projected surplus", note: "14-day forecast", value: cash.projectedCashSurplus, target: "Payment calendar", icon: "activity", tone: "violet"}
   ];
 
   const cashAmt = Math.max(0, position.cash), invAmt = Math.max(0, investments.marketValue), debtAmt = Math.max(0, position.debt);
@@ -610,7 +610,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
             {railTab === "cards" && (
               <div className="atlas-21-tab-pane atlas-21-plan-pane">
                 <button className="atlas-stream-row atlas-21-well atlas-inbox-link" onClick={onImport}>
-                  <span className="atlas-tx-avatar" aria-hidden="true"><Icon name="file" /></span>
+                  <span className="atlas-tx-avatar" data-kind="inbox" aria-hidden="true"><Icon name="file" /></span>
                   <span>
                     <strong>Import bank or card statement</strong>
                     <small>Auto-detect account, categories & card repayments</small>
