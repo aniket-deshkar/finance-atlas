@@ -1,6 +1,6 @@
 # Finance Atlas for Android
 
-The Android app packages the existing Finance Atlas interface for Android 8 or newer. It uses web assets bundled in the APK and stores the workspace in its own encrypted vault. The Android app is offline. Move an existing workspace using an encrypted `.atlasenc` backup and transfer documents or Assistant history using an `.atlasdevice` backup. Both restore flows are under **Settings → Security & backups**.
+The Android app packages the existing Finance Atlas interface for Android 8 or newer. It uses web assets bundled in the APK and stores the workspace in its own encrypted vault. Sign in with Google inside the app or under **Settings → Assistant & cloud** to automatically sync your encrypted ledger across devices via Cloud DB.
 
 ## Review transaction messages
 
@@ -15,6 +15,6 @@ The app excludes OTPs, pending and failed messages, and reminders. It keeps raw 
 1. Install JDK 17 or newer, Android SDK platform 36 and build tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME`. For an unpacked SDK set `ATLAS_ANDROID_PLATFORM_JAR` and `ATLAS_ANDROID_BUILD_TOOLS` instead.
 2. Clear `NEXT_PUBLIC_ATLAS_*` and `ATLAS_HOSTING_SITE_ID` for the Android export, then run `npm run build`. Pass the build directory as the optional argument to `npm run android:build -- <web-build-directory>`.
 3. Provide `ATLAS_ANDROID_KEYSTORE` and `ATLAS_ANDROID_STORE_PASSWORD` from local secure storage. `ATLAS_ANDROID_KEY_ALIAS` defaults to `finance-atlas`. Keep the key backed up securely so later APKs can update existing installs. The public download contains only the signed APK. Set `ATLAS_ANDROID_VERSION_CODE` to a larger integer for every distributed update.
-4. Run `npm run android:build`. The build verifies both signatures and lists manifest permissions. Test install and upgrade, sharing while open/locked, SMS denial, transaction editing, replay handling, and encrypted backup transfer on a physical device.
+4. Run `npm run android:build`. The build verifies both signatures and lists manifest permissions. Test install and upgrade, sharing while open/locked, SMS denial, transaction editing, replay handling, and automatic Cloud DB sync after Google sign-in on a physical device.
 
 Google Play separately reviews restricted SMS permissions, including the SMS-based money management exception. Use the share-only edition as the starting point for a Play release. [Google Play SMS and Call Log policy](https://support.google.com/googleplay/android-developer/answer/10208820) · [Android READ_SMS permission reference](https://developer.android.com/reference/android/Manifest.permission#READ_SMS)

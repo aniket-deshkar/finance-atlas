@@ -26,28 +26,20 @@ Install with the generated setup executable to add Finance Atlas to Windows. Ins
 
 The desktop WebView2 profile is separate from Chrome/Edge and localhost. Creating a desktop workspace does not copy or modify a browser's vault.
 
-1. In the browser app, download an encrypted `.atlasenc` backup. Use a full ZIP archive if migrating a legacy HTML app's separate receipt store.
-2. Open Finance Atlas Desktop and create a local workspace/passphrase.
-3. Open **Settings → Security & backups** and preview the encrypted backup or legacy JSON/ZIP.
-4. Review the preview, then replace the desktop workspace. For an encrypted restore, supply the backup's original passphrase. The restored workspace is saved under the desktop workspace's encryption key.
-5. Check balances and statements against your authoritative records. Keep the source backup.
+1. Connect your Google account in the browser app (or **Connect to Google Cloud** on desktop) so your encrypted vault syncs automatically to Cloud DB.
+2. Open Finance Atlas Desktop and unlock with the same Google account and vault passphrase (or create a local workspace/passphrase for offline-only desktop use).
+3. Under **Settings → Security & cloud sync**, confirm **Cloud DB automatic sync** is active, configure your auto-lock timer, and create a passkey or recovery key kit if desired.
+4. Check balances and statements against your authoritative records.
 
 The passphrase is required to decrypt the vault and is not sent to the Rust host. Desktop financial data remains an AES-GCM encrypted IndexedDB vault in the application's WebView2 profile under its per-user local application-data directory (`app.financeatlas.desktop\webview`). This is embedded local storage, not a cloud/server database. The Rust host writes encrypted backup files and user-requested exports. App configuration contains the chosen backup path; the remembered theme is also a nonfinancial preference.
 
-## Backups, exports and privacy
+## Sync, exports and privacy
 
-Choose the backup folder in **Settings → Security & backups**. The desktop uses a native folder picker and writes only validated encrypted snapshots to that selected folder. Writes use a temporary file, flush to disk, and verify the saved bytes. A different file using an existing revision is rejected. Copies run after changes and daily while the workspace is open and unlocked.
+When signed in with Google Cloud, the desktop workspace synchronizes encrypted ledger snapshots automatically under **Settings → Security & cloud sync**.
 
-JSON, CSV, XLSX, ZIP and attachment exports use a native Save dialog and are readable unless explicitly exported as `.atlasenc`. The export limit is 64 MB. Import uses the standard file picker and the existing validation/preview flow. Folder access is limited to the selected backup folder; no general filesystem or shell plugin is enabled.
+JSON, CSV, and XLSX exports under **Settings → Reports & exports** use a native Save dialog. The export limit is 64 MB. Uploaded originals, their extracted text, and chat history stay in encrypted device records on disk outside the synced ledger. Use Documents to save an original or export the document index.
 
-The local build handles questions about attached figures inside Assistant. Cloud
-models and market feeds require a configured deployment and an owner sign-in.
-Selecting a public reference opens it in your system browser. Uploaded originals,
-their extracted text, and chat history use encrypted device records outside the
-synced ledger. An Atlas ledger backup excludes those device records. Use Documents
-to save an original or export the document index.
-
-Keep an independent encrypted backup before uninstalling, clearing application data, or moving PCs. Uninstalling the executable is not a data-migration method. Do not change the Tauri application identifier or WebView2 profile path without a migration plan.
+Create a **Recovery Key Kit** under **Settings → Security & cloud sync** and store it safely offline before uninstalling, clearing application data, or moving PCs. Uninstalling the executable is not a data-migration method. Do not change the Tauri application identifier or WebView2 profile path without a migration plan.
 
 ## Verification
 
