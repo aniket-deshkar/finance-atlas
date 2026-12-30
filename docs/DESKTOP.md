@@ -28,18 +28,18 @@ The desktop WebView2 profile is separate from Chrome/Edge and localhost. Creatin
 
 1. Connect your Google account in the browser app (or **Connect to Google Cloud** on desktop) so your encrypted vault syncs automatically to Cloud DB.
 2. Open Finance Atlas Desktop and unlock with the same Google account and vault passphrase (or create a local workspace/passphrase for offline-only desktop use).
-3. Under **Settings → Security & cloud sync**, confirm **Cloud DB automatic sync** is active, configure your auto-lock timer, and create a passkey or recovery key kit if desired.
+3. Under **Settings → Security & data**, check that **Encrypted ledger sync** shows **Synced**, configure your auto-lock timer, and create a passkey or recovery key kit if desired.
 4. Check balances and statements against your authoritative records.
 
 The passphrase is required to decrypt the vault and is not sent to the Rust host. Desktop financial data remains an AES-GCM encrypted IndexedDB vault in the application's WebView2 profile under its per-user local application-data directory (`app.financeatlas.desktop\webview`). This is embedded local storage, not a cloud/server database. The Rust host writes encrypted backup files and user-requested exports. App configuration contains the chosen backup path; the remembered theme is also a nonfinancial preference.
 
 ## Sync, exports and privacy
 
-When signed in with Google Cloud, the desktop workspace synchronizes encrypted ledger snapshots automatically under **Settings → Security & cloud sync**.
+When signed in with Google Cloud, the desktop workspace synchronizes encrypted ledger snapshots automatically under **Settings → Security & data**.
 
-JSON, CSV, and XLSX exports under **Settings → Reports & exports** use a native Save dialog. The export limit is 64 MB. Uploaded originals, their extracted text, and chat history stay in encrypted device records on disk outside the synced ledger. Use Documents to save an original or export the document index.
+CSV and XLSX exports under **Monthly report** use a native Save dialog. The export limit is 64 MB. Uploaded originals, their extracted text, and chat history stay in encrypted device records on disk outside the synced ledger. Use Documents to save an original or export the document index.
 
-Create a **Recovery Key Kit** under **Settings → Security & cloud sync** and store it safely offline before uninstalling, clearing application data, or moving PCs. Uninstalling the executable is not a data-migration method. Do not change the Tauri application identifier or WebView2 profile path without a migration plan.
+Before moving PCs or clearing data, use **Settings → Security & data** to save the encrypted ledger and the separate device library. Verify both backups with the original passphrase in a clean profile. A recovery key can unlock its existing local vault while the recovery slot is still present. Do not change the Tauri application identifier or WebView2 profile path without a migration plan.
 
 ## Verification
 

@@ -24,10 +24,13 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
   const choosePayment = (st: Row, pending?: Row) => setPayment({id: String(st.id), name: accountName(ledger, st.cardId), date: field(st, "dueDate"),
     amount: statementAmounts(ledger, st, asOf).due, accountId: field(pending ?? {}, "accountId"), kind: "Card statement", impact: "out", statement: st, pending});
   return <div className="stack">
-    <Stats items={[["Billed this period", sum(statements.filter(st => field(st, "statementDate") >= period.start && field(st, "statementDate") <= period.end).map(st => minor(st.billAmount)))],
+    {statements.length > 0 && <Stats items={[["Billed this period", sum(statements.filter(st => field(st, "statementDate") >= period.start && field(st, "statementDate") <= period.end).map(st => minor(st.billAmount)))],
       ["Recorded repayments", sum(postedRows(ledger, period.start, period.end, asOf).filter(t => t.type === "cardPayment" && (!card || t.toId === card)).map(t => t.signed))],
-      ["Current statement dues", sum(latest.map(st => statementAmounts(ledger, st, asOf).due))], ["Pending settlements", sum(pending.map(p => minor(p.amount)))]]} />
+      ["Current statement dues", sum(latest.map(st => statementAmounts(ledger, st, asOf).due))], ["Pending settlements", sum(pending.map(p => minor(p.amount)))]]} />}
     <Panel title="Card statements" action={<button type="button" onClick={() => props.onImport(card || ledger.accounts.find(a => a.type === "credit")?.id || "")}><Icon name="file" /><span>Import card transactions</span></button>}>
+      {!rows(ledger.settings.cardStatements).length ? <p className="empty-copy">{ledger.accounts.some(a => a.type === "credit")
+        ? "Import purchases or enter the billed amount and due date below to track your first statement."
+        : "Add a credit card in Accounts to track statements and repayments."}</p> : <>
       <div className="atlas-explore-toolbar">
         <SlidingTabs
           variant="neutral"
@@ -42,7 +45,7 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
           <label>Status<select value={status} onChange={e => setStatus(e.target.value)}><option value="">All statements</option><option value="due">Current dues</option><option value="paid">Settled</option><option value="pending">Pending payment</option></select></label>
         </div>
       </div>
-      {layout === "list" ? <Table headers={["Card / issued", "Due", "Total billed", "Settled", "Current remaining", ""]}>{selected.map(st => {
+      {!selected.length ? <p className="empty-copy">No statements match these filters.</p> : layout === "list" ? <Table headers={["Card / issued", "Due", "Total billed", "Settled", "Current remaining", ""]}>{selected.map(st => {
         const totals = statementAmounts(ledger, st, asOf), current = latest.includes(st);
         return <tr key={field(st, "id")}><td><strong>{accountName(ledger, st.cardId)}</strong><small>{st.statementDate as string}</small></td><td>{st.dueDate as string}</td>
           <td>{money(totals.billed)}</td><td>{money(totals.paid)}</td><td>{current ? money(totals.due) : "Carried into newer snapshot"}</td>
@@ -54,8 +57,9 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
           <div className="button-row">{current && total.due > 0 && <button className="primary" onClick={() => choosePayment(st)}><Icon name="check" /><span>Record payment</span></button>}
             <button onClick={() => setEditing(st)}><Icon name="edit" /><span>Edit statement</span></button><button onClick={() => setBreakdown(st)}><Icon name="sliders" /><span>EMI breakdown</span></button></div></article>;
       })}</div>}
+      </>}
     </Panel>
-    <Panel title="Payment history" subtitle="Original settled values remain intact after reversals">
+    {rows(ledger.settings.cardStatementPayments).some(p => statements.some(st => st.id === p.statementId)) && <Panel title="Payment history" subtitle="Original settled values remain intact after reversals">
       <Table headers={["Card / statement", "Amount", "Initiated / cleared", "Account", "Status", ""]}>{rows(ledger.settings.cardStatementPayments)
         .filter(p => statements.some(st => st.id === p.statementId)).map(p => {
           const st = statements.find(st => st.id === p.statementId)!;
@@ -66,7 +70,7 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
               <button disabled={busy} onClick={() => save(s => ({...s, settings: {...s.settings, cardStatementPayments: rows(s.settings.cardStatementPayments).filter(row => row.id !== p.id)}}))}>Cancel pending</button></div>
               : !reversed && <button onClick={() => setReversal(field(p, "transactionId"))}>Reverse</button>}</td></tr>;
         })}</Table>
-    </Panel>
+    </Panel>}
     {ledger.accounts.some(a => a.type === "credit") && <Panel title="Record a card statement">
       <form onSubmit={async event => {
         event.preventDefault();const form = event.currentTarget, data = new FormData(form);

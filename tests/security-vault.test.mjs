@@ -5,6 +5,11 @@ import { base64 } from "../lib/files.ts";
 import {
   clearUnlockGuard,
   createRecoverySlot,
+  commitDeviceUpdate,
+  exportDeviceRecords,
+  prepareDeviceUpdate,
+  readDeviceState,
+  restoreDeviceRecords,
   decryptVault,
   deriveKey,
   deviceRecord,
@@ -42,10 +47,22 @@ function installMemoryIndexedDb() {
       const db = {
         close() {},
         transaction(names) {
-          const tx = { error: null };
+          const tx = { error: null, abort() { this.aborted = true; this.onabort?.(); } };
           const makeStore = name => {
             const map = stores[name];
             return {
+              count(range) {
+                const req = {};
+                queueMicrotask(() => {
+                  req.result = [...map.keys()].filter(k => k >= range.lower && k < range.upper).length;
+                  req.onsuccess?.();
+                });
+                return req;
+              },
+              add(val, key) {
+                assert.equal(map.has(key), false);
+                return this.put(val, key);
+              },
               get(key) {
                 const req = {};
                 queueMicrotask(() => { req.result = map.get(key); req.onsuccess?.(); });
@@ -82,7 +99,7 @@ function installMemoryIndexedDb() {
             };
           };
           tx.objectStore = name => makeStore(name);
-          queueMicrotask(() => { setTimeout(() => tx.oncomplete?.(), 2); });
+          queueMicrotask(() => { setTimeout(() => {if (!tx.aborted) tx.oncomplete?.();}, 2); });
           return tx;
         },
       };
@@ -130,6 +147,42 @@ test("brute-force guard escalates cooldown after 5 failed attempts and resets on
   }
 });
 
+test("conflicting document, chat and ledger updates preserve the earlier commit, and a fresh profile can restore the device library", async () => {
+  const mem = installMemoryIndexedDb();
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const scope = base64(salt);
+    const pass = "fictional-source-vault-123";
+    const key = await deriveKey(pass,salt);
+    const env = await saveVault(blank(),key,salt,null);
+    const original = {id:"a".repeat(64), data:"ZmFrZQ=="};
+    const index = [{id:original.id, name:"example.csv", outcomes:{row:"tx"}}];
+    const staged = await prepareDeviceUpdate(scope,key,"document-index",null,index,original);
+    const stale = await prepareDeviceUpdate(scope,key,"document-index",null,[],{...original,id:"b".repeat(64)});
+    const updated = await saveVault(blank(),key,salt,env.revision,staged);
+    await assert.rejects(saveVault(blank(),key,salt,updated.revision,stale), /another tab/);
+    assert.equal(mem.stores.workspace.get("ledger").revision, updated.revision);
+    assert.equal(mem.stores.deviceRecords.size, 2);
+    assert.deepEqual(await deviceRecord(scope,"document-index",key),index);
+    const chat = await readDeviceState(scope,"assistant-history",key);
+    const late = await prepareDeviceUpdate(scope,key,"assistant-history",chat.version,["late reply"]);
+    await deviceRecord(scope,"assistant-history",key,[]);
+    await assert.rejects(commitDeviceUpdate(late),/another tab/);
+    assert.deepEqual(await deviceRecord(scope,"assistant-history",key),[]);
+    const file = await exportDeviceRecords(salt,key);
+    const targetSalt = crypto.getRandomValues(new Uint8Array(16));
+    const targetKey = await deriveKey("fictional-new-vault-456",targetSalt);
+    mem.stores.workspace.clear();
+    mem.stores.deviceRecords.clear();
+    const target = await saveVault(blank(),targetKey,targetSalt,null);
+    const restore = () => restoreDeviceRecords(file,pass,target,targetKey,new AbortController().signal);
+    assert.equal(await restore(),3);
+    assert.deepEqual(await deviceRecord(base64(targetSalt),"document-index",targetKey), index);
+    assert.equal(await deviceRecord(base64(targetSalt),"original-"+original.id,targetKey),original.data);
+    await assert.rejects(restore(), /empty device library/);
+  } finally {mem.restore();}
+});
+
 test("recovery key wraps/unwraps vault key and rekeyVaultPassphrase rotates ledger and device records atomically", async () => {
   const mem = installMemoryIndexedDb();
   try {
@@ -160,6 +213,13 @@ test("recovery key wraps/unwraps vault key and rekeyVaultPassphrase rotates ledg
     assert.equal(mem.stores.deviceRecords.has(oldScope + "/assistant-history"), false);
     const migratedHistory = await deviceRecord(newScope, "assistant-history", rotated.key);
     assert.equal(migratedHistory.threadId, "t1");
+
+    const renewed = await createRecoverySlot(rotated.envelope, pass2);
+    const reset = await rekeyVaultPassphrase(rotated.envelope, {recoveryKey: renewed.recoveryKey}, pass1);
+    const restoredKey = await deriveKey(pass1, reset.envelope.salt);
+    assert.equal((await decryptVault(reset.envelope, restoredKey)).accounts[0].name, "Checking");
+    assert.equal((await deviceRecord(base64(reset.envelope.salt), "assistant-history", restoredKey)).threadId, "t1");
+    assert.equal(mem.stores.preferences.has("recovery/" + newScope), false);
   } finally {
     mem.restore();
   }

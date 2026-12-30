@@ -1,13 +1,14 @@
 import {useEffect, useEffectEvent, useRef, useState, type ReactNode} from "react";
+import {createPortal} from "react-dom";
 import {motion, useReducedMotion} from "motion/react";
 import {Button, Dialog, Portal, Textarea} from "@chakra-ui/react";
-import {assistantFact, localAnswer, usd, type Fact, type Model, type Turn, type Usage, type WebSource} from "../lib/assistant";
+import {assistantFact, formatFact, localAnswer, usd, type Fact, type Model, type Turn, type Usage, type WebSource} from "../lib/assistant";
 import {parseAssistantAction, type AssistantDraft} from "../lib/assistant-actions";
 import {attributedAnswer, publicTopic, publicTopicLabels, savingsAnswer} from "../lib/finance-answers";
 import {checkedJson, cloudConfigured, cloudFetch, json, watchCloudConnection} from "../lib/cloud";
 import {field, row} from "../lib/ledger";
 import {viewIcons, viewIds, views, viewTones, type View} from "../lib/navigation";
-import {deviceRecord} from "../lib/vault";
+import {commitDeviceUpdate, prepareDeviceUpdate, readDeviceState} from "../lib/vault";
 import {documentHints, type ExtractedDocument} from "../lib/documents";
 import {minor} from "../lib/ledger";
 import type {Staged} from "../lib/files";
@@ -54,7 +55,8 @@ async function readCatalog(signal?: AbortSignal) {
   return checkedJson<Catalog>(await cloudFetch("/v1/ai/models", {signal}));
 }
 
-export function AssistantSettings({cloudControls}: FeatureProps & {cloudControls: ReactNode}) {
+export function AssistantSettings({ledger}: FeatureProps) {
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [usage, setUsage] = useState<{month: string; used: number; limit: number; runs: Usage[]} | null>(null);
   const [message, setMessage] = useState("");
@@ -82,10 +84,10 @@ export function AssistantSettings({cloudControls}: FeatureProps & {cloudControls
     });
     return () => {unsubscribe();request?.abort();};
   }, []);
-  return <div className="stack atlas-ai-settings">{cloudControls}<section className="panel stack">
-    <div className="panel-head"><div><h2>Assistant connection</h2>
-      <p className="muted">{cloudConfigured ? "Finance Atlas selects a model automatically for cloud replies." :
-        "On-device figures are available in Assistant. Cloud models require a configured Finance Atlas deployment."}</p></div>
+  return <div className="stack atlas-ai-settings"><section className="panel stack">
+    <div className="panel-head"><div><h2>Conversation privacy</h2>
+      <p className="muted">{cloudConfigured ? "Chats start on this device. Choose Cloud in a conversation to share your question and selected figures. Recent chat and public search are opt-in." :
+        "Answers use the pages you attach. Conversation history stays encrypted on this device. Use Clear chat in Assistant to remove it."}</p></div>
       <StatusBadge tone={catalog?.enabled === false ? "warning" : cloudConfigured ? "info" : "neutral"} dot>
         {catalog?.enabled === false ? "Cloud AI paused" : cloudConfigured ? "Cloud configured" : "On-device only"}
       </StatusBadge>
@@ -93,19 +95,19 @@ export function AssistantSettings({cloudControls}: FeatureProps & {cloudControls
     {catalog?.enabled === false && <p role="status">Cloud AI is disabled on this deployment. On-device figures are available.</p>}
     {cloudConfigured && <div className="button-row"><button onClick={() => void refresh()}><Icon name="refresh" /><span>Refresh AI usage</span></button></div>}
     {message && <p role="status">{message}</p>}
-  </section><section className="panel stack"><h2>AI usage</h2>
+  </section>{cloudConfigured && <section className="panel stack"><h2>AI usage</h2>
     {usage ? <><div className="atlas-usage-meter"><div className="atlas-21-goal-row"><span>{usage.month}</span><strong>{usd(usage.used)} / {usd(usage.limit)}</strong></div>
-      <AnimatedBar value={usage.used} max={Math.max(1, usage.limit)} label="Monthly AI budget usage" reduced={false} /></div>
+      <AnimatedBar value={usage.used} max={Math.max(1, usage.limit)} label="Monthly AI budget usage" reduced={reduced} /></div>
       {usage.runs.length ? <div className="table-scroll"><table><thead><tr>{["Time", "Model", "Reasoning", "Run", "Tokens in / out", "Calls", "Searches", "Estimate", "Usage cost"].map(name => <th key={name}>{name}</th>)}</tr></thead>
       <tbody>{usage.runs.map(run => <tr key={run.id}><td>{run.at ? new Date(run.at).toLocaleString("en-IN") : "—"}</td><td>{run.model}</td>
         <td>{run.reasoning}</td><td>{run.kind} · {run.status}</td><td>{run.input ?? "—"} / {run.output ?? "—"}</td><td>{run.calls ?? "—"}</td>
         <td>{run.search ?? "—"}</td><td data-sensitive>{usd(run.estimate)}</td><td data-sensitive>{run.cost === null ? "Unknown" : usd(run.cost)}</td></tr>)}</tbody></table></div>
        : <p className="muted">No cloud prompts logged this month.</p>}</> : <p className="muted">Usage appears here after connecting to the cloud.</p>}
-  </section></div>;
+  </section>}</div>;
 }
 
-export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, privacy, navigate, renderDocuments, onDraft}: FeatureProps & {
-  view: View; target: string; vaultKey: CryptoKey; scope: string; privacy: boolean; navigate: (view: View, id?: string) => void;
+export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, privacy, navigate, renderDocuments, onDraft, launcher}: FeatureProps & {
+  launcher: HTMLElement | null; view: View; target: string; vaultKey: CryptoKey; scope: string; privacy: boolean; navigate: (view: View, id?: string) => void;
   renderDocuments: (onReference: (document: AttachedDocument) => void) => ReactNode;
   onDraft: (draft: AssistantDraft) => boolean;
 }) {
@@ -114,11 +116,12 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   const [floating, setFloating] = useState(false);
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [includeHistory, setIncludeHistory] = useState(true);
+  const [includeHistory, setIncludeHistory] = useState(false);
+  const [useCloud, setUseCloud] = useState(false);
   const [threadId, setThreadId] = useState("");
   const [memoryReady, setMemoryReady] = useState(false);
   const [memoryScope, setMemoryScope] = useState("");
-  const [usePublicSearch, setUsePublicSearch] = useState(true);
+  const [usePublicSearch, setUsePublicSearch] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
   const [attachment, setAttachment] = useState(false);
@@ -126,6 +129,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
+  const memoryVersion = useRef<string | null>(null);
   const controller = useRef<AbortController | null>(null);
   const fab = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -161,13 +165,14 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   useEffect(() => {
     alive.current = true;
     setTurns([]);setSources([]);setLinkedDocument(null);setQuestion("");
-    setIncludeHistory(true);
+    setIncludeHistory(false);
     let generation = 0;
     const read = () => {
       const request = ++generation;
       setMemoryReady(false);
-      void deviceRecord<Turn[] | ChatConversationMemory>(scope, "assistant-history", vaultKey).then(history => {
+      void readDeviceState<Turn[] | ChatConversationMemory>(scope, "assistant-history", vaultKey).then(({value:history,version}) => {
         if (alive.current && request === generation) {
+          memoryVersion.current = version;
           const memory = conversationMemory(history);
           setTurns(memory.turns);setThreadId(memory.threadId);
           setMemoryReady(true);setMemoryScope(scope);
@@ -194,7 +199,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
         }).catch(() => {
           if (!read.signal.aborted && request === generation) {setCatalog(null);setCloudStatus("error");}
         });
-      } else {setCatalog(null);setCloudStatus("disconnected");}
+      } else {setCatalog(null);setCloudStatus("disconnected");setUseCloud(false);setIncludeHistory(false);setUsePublicSearch(false);}
     });
     return () => {unsubscribe();read.abort();};
   }, [displayed]);
@@ -204,7 +209,8 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   }, [displayed, turns, loading]);
 
   const modelId = defaultModel(catalog);
-  const model = catalog?.models.find(item => item.id === modelId && item.enabled);
+  const cloudModel = catalog?.models.find(item => item.id === modelId && item.enabled);
+  const model = useCloud ? cloudModel : undefined;
   const attachments: {fact:Fact; link:{ref:string; view:View; id?:string; label:string}}[] = sources.flatMap(item => {
     const ref = viewIds[item.view];
     const fact = assistantFact(ledger, item.view, ref, month, asOf, item.id);
@@ -224,6 +230,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   async function send(onDevice?: string) {
     if (!canSend || !alive.current || controller.current) return;
     const signal = new AbortController();
+    const expectedVersion = memoryVersion.current;
     controller.current = signal;
     setLoading(true);setMessage("");
     try {
@@ -246,7 +253,9 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
       const next: Turn[] = [...turns,{role:"user",text:rawQuestion},
         {role:"assistant",text:result.answer,sources:attachments.filter(item => result.references.includes(item.fact.ref)).map(item => item.link),
           ...(web ? {web: {answer: web.answer, sources: web.sources}} : {})}].slice(-50) as Turn[];
-      await deviceRecord(scope,"assistant-history",vaultKey,{version:1,threadId,turns:next} satisfies ChatConversationMemory);
+      const update = await prepareDeviceUpdate(scope,vaultKey,"assistant-history",expectedVersion,{version:1,threadId,turns:next} satisfies ChatConversationMemory);
+      signal.signal.throwIfAborted();
+      memoryVersion.current = await commitDeviceUpdate(update);
       if (!signal.signal.aborted && alive.current) {
         setTurns(next);setQuestion("");
         if (searchStatus) setMessage(searchStatus);
@@ -276,7 +285,13 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
     }
     const onDevice = attributedAnswer(ledger, rawQuestion, asOf, previousQuestion) ?? savingsAnswer(ledger, rawQuestion, asOf, topic);
     if (onDevice !== undefined || topic && usePublicSearch) void send(onDevice ?? "");
-    else void send();
+    else {
+      if (model) {
+        const figures = context.map(fact => fact.ref + " · " + fact.start + " to " + fact.end + "\n" + formatFact(fact, false)).join("\n");
+        if (!window.confirm(["Send this question to the cloud?",rawQuestion,figures, ...history.map(turn => turn.text)].filter(Boolean).join("\n\n"))) return;
+      }
+      void send();
+    }
   };
   const chooseStarter = (item: typeof starters[number]) => {
     attach({view:item.view});setQuestion(item.text);composer.current?.focus();
@@ -288,12 +303,13 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
         <div className="atlas-chat-title-group">
           {full ? <strong>Assistant</strong> : <Dialog.Title>Assistant</Dialog.Title>}
           <div className="atlas-chat-subline">
-            <span className="atlas-chat-status" data-ready={cloudStatus === "ready" && Boolean(model)}>{cloudStatus === "ready" && model ? "Assistant ready" : "On-device"}</span>
+            <span className="atlas-chat-status" data-ready={cloudStatus === "ready" && Boolean(model)}>{cloudStatus === "ready" && model ? "Cloud" : "On-device"}</span>
             <span aria-hidden="true">·</span>
             <span className="atlas-memory-badge" title="Conversation history is encrypted in this vault.">{memoryReady ? `${turns.length} ${turns.length === 1 ? "message" : "messages"}` : "Opening memory…"}</span>
           </div>
         </div>
       </div><div className="atlas-chat-actions">
+        {!privacy && cloudModel && <button type="button" disabled={loading} aria-pressed={useCloud} onClick={() => {setUseCloud(!useCloud);setIncludeHistory(false);}}>{useCloud ? "Use device" : "Use cloud"}</button>}
         {!privacy && turns.length > 0 && <button type="button" className="atlas-chat-tool" aria-label="Clear chat" title="Clear chat" disabled={loading} onClick={() => setConfirmClear(true)}><Icon name="trash" /></button>}
         {!full && <button type="button" className="atlas-chat-tool" aria-label="Open full Assistant" title="Open full Assistant" onClick={() => {navigate("Assistant");setFloating(false);}}><Icon name="expand" /></button>}
         {!full && <Dialog.CloseTrigger asChild><button className="atlas-chat-tool" aria-label="Close Assistant" title="Close Assistant" type="button"><Icon name="close" /></button></Dialog.CloseTrigger>}
@@ -389,10 +405,10 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
     </section>;
   return <>
     {full ? chat : <>
-      {view !== "Data & settings" && <Button unstyled ref={fab} className="atlas-assistant-fab assistant-floating" type="button"
+      {launcher && view !== "Data & settings" && createPortal(<Button unstyled ref={fab} className="icon-button atlas-assistant-launch" type="button"
         aria-label="Open Assistant" title="Open Assistant" aria-haspopup="dialog" aria-expanded={floating} onClick={openFloating}>
-        <Icon name="bot" /><span>Assistant</span>
-      </Button>}
+        <Icon name="bot" />
+      </Button>, launcher)}
       <Dialog.Root unstyled open={floating} onOpenChange={event => {
         setFloating(event.open);
         if (!event.open) requestAnimationFrame(() => fab.current?.focus());
@@ -408,8 +424,10 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
     {confirmClear && !privacy && <Editor title="Clear conversation?" close={() => setConfirmClear(false)} busy={loading}
       submit="Clear conversation" onSave={async () => {
         const nextThread = crypto.randomUUID();
-        await deviceRecord(scope,"assistant-history",vaultKey,{version:1,threadId:nextThread,turns:[]} satisfies ChatConversationMemory);
-        setThreadId(nextThread);setTurns([]);setIncludeHistory(true);
+        controller.current?.abort();
+        const update = await prepareDeviceUpdate(scope,vaultKey,"assistant-history",memoryVersion.current,{version:1,threadId:nextThread,turns:[]} satisfies ChatConversationMemory);
+        memoryVersion.current = await commitDeviceUpdate(update);
+        setThreadId(nextThread);setTurns([]);setIncludeHistory(false);
         return true;
       }}><p>This removes the local conversation history from this device.</p></Editor>}
   </>;

@@ -32,6 +32,9 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
   const [reports, setReports] = useState<string[]>([]);
   const operation = useRef<AbortController | null>(null);
   const autoAttempted = useRef("");
+  const [confirmedRevision, setConfirmedRevision] = useState("");
+  const [syncFailure, setSyncFailure] = useState("");
+  const attempts = useRef(0);
   const mounted = useRef(true);
   const context = useMemo(() => analysisContext(ledger, month, asOf), [ledger, month, asOf]);
   const items = useMemo(() => attentionItems(ledger, month, asOf, context), [ledger, month, asOf, context]);
@@ -44,6 +47,10 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
     mounted.current = true;
     const stopWatch = watchCloudConnection((isConnected, identity) => {
       if (!mounted.current) return;
+      if (!isConnected) {
+        autoAttempted.current = "";
+        setConfirmedRevision("");setSyncFailure("");setConflict(null);
+      }
       setConnected(isConnected);
       setCloudUser(identity);
     });
@@ -61,6 +68,21 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
   }
 
   async function sync(local: Envelope, signal: AbortSignal) {
+    try {
+      await reconcile(local, signal);
+      attempts.current = 0;
+      setSyncFailure("");
+    } catch (problem) {
+      if (!signal.aborted || mounted.current) {
+        attempts.current++;
+        setSyncFailure(message(problem));
+      }
+      throw problem;
+    }
+  }
+
+  async function reconcile(local: Envelope, signal: AbortSignal) {
+    let acknowledged = local.revision;
     const head = await readHead(signal);
     const base = await preference<string>(syncPref) || null;
     signal.throwIfAborted();
@@ -75,6 +97,7 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
         throw problem;
       }
       await preference(syncPref, head.revision);
+      acknowledged = head.revision;
     } else if (head && base !== head.revision) {
       setConflict({head, localRevision: local.revision});
       return;
@@ -89,7 +112,7 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
       await preference(syncPref, local.revision);
     }
     setConflict(null);
-    setNotice("Encrypted cloud copy is current.");
+    setConfirmedRevision(acknowledged);
   }
 
   const autoSync = useEffectEvent(() => {
@@ -98,10 +121,12 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
     void run(signal => sync(envelope, signal));
   });
   useEffect(() => {
-    if (!connected || busy || working || conflict || autoAttempted.current === localRevision) return;
-    const timeout = setTimeout(() => autoSync(), 650);
+    if (!connected || busy || working || conflict) return;
+    const retry = autoAttempted.current === localRevision;
+    if (retry && (!syncFailure || attempts.current > 4)) return;
+    const timeout = setTimeout(() => autoSync(), retry ? 2500 * 2 ** attempts.current : 650);
     return () => clearTimeout(timeout);
-  }, [localRevision, connected, busy, working, conflict]);
+  }, [localRevision, connected, busy, working, conflict, syncFailure]);
 
   const refreshOnFocus = useEffectEvent(() => {
     if (!connected || busy || working || conflict || operation.current) return;
@@ -110,8 +135,9 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible") refreshOnFocus(); };
     window.addEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
-    return () => {window.removeEventListener("focus", refresh);document.removeEventListener("visibilitychange", refresh);};
+    return () => {window.removeEventListener("online", refresh);window.removeEventListener("focus", refresh);document.removeEventListener("visibilitychange", refresh);};
   }, []);
 
   async function resolveConflict(passphrase: string, useRemote: boolean, signal: AbortSignal) {
@@ -141,7 +167,7 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
       }
       await preference(syncPref, updated.revision);
     }
-    setConflict(null);setNotice("Vault version selected. Both earlier copies are available in recovery snapshots.");
+    setConflict(null);setSyncFailure("");autoAttempted.current = "";setNotice("Vault version selected. Earlier copies are in recovery history.");
   }
 
   async function analyze(signal: AbortSignal) {
@@ -194,24 +220,25 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
     </li>)}</ul>
     : <p className="atlas-brief-empty">{filter === "All" ? "You’re all caught up." : "Nothing to review here yet."}</p>;
 
+  const current = connected && confirmedRevision === localRevision && !conflict && !syncFailure;
   return <>{cloudMount && createPortal(<section className="panel stack" aria-label="Cloud connection">
-    <div className="panel-head"><div><div className="atlas-cloud-head"><h2>Cloud DB auto-sync</h2>
-      <StatusBadge tone={connected === null ? "neutral" : connected ? (working ? "info" : "success") : "warning"} dot>
-        {connected === null ? "Checking" : connected ? (working ? "Syncing…" : "Auto-sync active") : "Offline"}
+    <div className="panel-head"><div><div className="atlas-cloud-head"><h2>Encrypted ledger sync</h2>
+      <StatusBadge tone={conflict || syncFailure ? "warning" : current ? "success" : "neutral"} dot>
+        {connected === null ? "Checking" : !connected ? "On this device" : conflict ? "Needs review" : working ? "Checking…" : syncFailure ? "Sync failed" : current ? "Synced" : "Pending"}
       </StatusBadge></div>
       <p className="muted">{connected && cloudUser?.email
-        ? <>Connected as <strong>{cloudUser.email}</strong> · Changes automatically sync encrypted to Cloud DB.</>
-        : "Sign in with Google to automatically sync your encrypted ledger across devices."}</p>
+        ? <>Connected as <strong>{cloudUser.email}</strong> · Documents and chat stay on this device.</>
+        : "Google sync is available to the configured owner. It copies the encrypted ledger across devices."}</p>
     </div>
       <div className="button-row">{cloudConfigured && (connected === null ? <span className="muted" role="status">Checking Google Cloud connection…</span> : connected ? <>
         <button type="button" disabled={working || busy || privacy} onClick={() => {setReview(review === "settings" ? null : "settings");setApproved("");}}><Icon name="shield" /><span>Review data for AI analysis</span></button>
         <button type="button" disabled={working} onClick={() => void run(async () => {await disconnectCloud();setConnected(false);setConflict(null);setReview(null);setApproved("");})}><Icon name="logout" /><span>Disconnect cloud</span></button>
       </> : <button type="button" className="primary" disabled={working || busy} onClick={() => void run(async signal => {
-        await connectCloud(signal);signal.throwIfAborted();setConnected(true);setNotice("Google Cloud connected. Encrypted auto-sync is active.");
+        await connectCloud(signal);signal.throwIfAborted();setConnected(true);setNotice("Connected. Checking your ledger…");
       })}><Icon name="globe" /><span>Connect to Google Cloud</span></button>)}</div>
     </div>
     {!cloudConfigured && <p className="muted">Local checks are available. Cloud sync and AI require a configured Finance Atlas deployment.</p>}
-    {working && <p role="status">Syncing encrypted snapshot with Finance Atlas Cloud…</p>}
+    {connected && syncFailure && !conflict && <button disabled={working || busy} onClick={() => void run(signal => sync(envelope,signal))}>Retry sync</button>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert" className="error">{error}</p>}
     {conflict && <div className="editor-note">
       <h3>Review different vault versions</h3>
@@ -244,8 +271,9 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
     {review === "settings" && approval}
     {reports.length > 0 && <p className="muted">{reports.join(" · ")}</p>}
   </section>, cloudMount)}
+  {visible && !privacy && connected && (conflict || syncFailure) && <button type="button" className="atlas-sync-warning" onClick={() => navigate("Data & settings","security")}>{conflict ? "Review sync conflict" : "Ledger sync failed · Review"}</button>}
   {visible && <section className="atlas-brief" aria-label="Needs your attention">
-    <header><span className="atlas-brief-mark"><Icon name="sparkle" /></span><div><h2>Atlas Brief</h2><p>Suggestions & reminders</p></div>
+    <header><span className="atlas-brief-mark"><Icon name="sparkle" /></span><div><h2>Atlas Brief</h2><p>{privacy ? "Private" : items.length ? items.length + " to review" : "Nothing to review"}</p></div>
       {!privacy && <button type="button" className="icon-button" aria-label="Open Atlas Brief" onClick={onOpen}><Icon name="expand" /></button>}</header>
     {privacy ? <p className="atlas-brief-empty">Brief hidden while amounts are private.</p> : <>
       {renderItems(items.slice(0, 3), false)}

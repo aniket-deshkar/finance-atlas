@@ -4,20 +4,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Switch } from "@chakra-ui/react";
 import { useReducedMotion } from "motion/react";
 import { SlidingTabs, StatusBadge } from "./components-21st";
-import { addEntry, balance, field, hasReversal, minor, money, monthLabel, monthShift, row, rows, type Entry, type Ledger, type Row } from "../lib/ledger";
+import { addEntry, balance, field, hasReversal, minor, money, monthLabel, monthShift, row, rows, type Account, type Entry, type Ledger, type Row } from "../lib/ledger";
 import { cardCycle, cardUsage, cashMetrics, categoryActual, debtRows, matchRecordedBills, netPosition, reconcileBalance,
   repeatingPayments, settingsV6, simulateDebt, sum } from "../lib/finance";
 import { attachReceipt, base64, csvEncode, decodeStatementFile, detectStatementAccount, download, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, receiptArchive, reviewStatement, statementColumns, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
 import { accountName, amount, Check, dateText, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
-import { createRecoverySlot, deviceRecord, forgetSession, generateStrongPassphrase, hasRecoverySlot, removeRecoverySlot, type Envelope } from "../lib/vault";
+import { createRecoverySlot, forgetSession, generateStrongPassphrase, hasRecoverySlot, removeRecoverySlot, type Envelope } from "../lib/vault";
 import { enrollPasskey, getEnrolledPasskey, passkeySupported, removePasskey, type PasskeySlot } from "../lib/passkey";
-import { documentDigest, saveDocumentIndex } from "./documents";
+import { documentDigest, prepareDocument } from "./documents";
 import { readPdf, rowKey, statementCsvFromText } from "../lib/documents";
 import { layouts, navGroups, viewIcons, viewIds, views, viewTones, widgets, type IconTone } from "../lib/navigation";
 import { auditWorkbook } from "../lib/reports";
 import {FileIntake, PdfUnlock} from "./file-intake";
 import {collectionTag, rememberedCollections, suggestedCollection, transactionTags} from "../lib/finance-answers";
-import type {SettingsGroup} from "./settings";
 import { Icon } from "./icons";
 
 export function DebtView(props: FeatureProps) {
@@ -334,18 +333,14 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
         setWorking(true);setError("");
         try {
           const id = await documentDigest(file.bytes);
-          const originals = await deviceRecord<{id:string; accountId?:string; outcomes?:Record<string,string>}[]>(scope,"document-index",vaultKey) ?? [];
-          const previous = originals.find(item => item.id === id);
-          if (previous?.accountId && previous.accountId !== accountId)
-            throw Error("This statement is already assigned to " + accountName(ledger, previous.accountId) + ".");
-          await deviceRecord(scope,"original-" + id,vaultKey,base64(new Uint8Array(file.bytes)));
-          const batch = {id,name:file.name,kind:"Statement" as const,pages:file.pages,date:asOf,accountId,staged,statementMapping:{columns,dateOrder,debitPositive}};
-          if (!previous) await saveDocumentIndex(scope,vaultKey,batch);
-          if (await save(s => importStatement(s,staged.map(line => ({...line,entry:{...line.entry,importDocumentId:id,importRowKey:rowKey(line)}})),file.name,"",asOf,false),true)) {
+          const outcomes = Object.fromEntries(staged.filter(line => line.selected || line.match).map(line => [rowKey(line),line.match || line.entry.id]));
+          const batch = {id,name:file.name,kind:"Statement" as const,pages:file.pages,date:asOf,accountId,staged,outcomes,statementMapping:{columns,dateOrder,debitPositive}};
+          const saved = await save(s => importStatement(s,staged.map(line => ({
+            ...line,entry:{...line.entry,importDocumentId:id,importRowKey:rowKey(line)}
+          })),file.name,"",asOf,false),true,async () => (await prepareDocument(scope,vaultKey,batch,file.bytes)).update);
+          if (saved) {
             setStaged([]);setFile(null);setColumns(null);setIssues([]);
             setNotice(selected + (selected === 1 ? " row" : " rows") + " imported or matched. The encrypted original is in Documents.");
-            const outcomes = Object.fromEntries(staged.filter(line => line.selected || line.match).map(line => [rowKey(line),line.match || line.entry.id]));
-            await saveDocumentIndex(scope,vaultKey,{...batch,staged:staged.filter(line => !outcomes[rowKey(line)]),outcomes:{...previous?.outcomes,...outcomes}});
           }
         } catch (problem) {setError(problem instanceof Error ? problem.message : "Could not save the local statement.");}
         finally {saving.current = false;setWorking(false);}
@@ -355,14 +350,64 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
       onUnlock={value => {passwordRef.current = null;setPassword(null);password.resolve(value);}}
       onSkip={() => {passwordRef.current = null;setPassword(null);password.cancel();}} />}
     {account && <details className="atlas-secondary-task"><summary><span>Confirm current balance</span><Icon name="down" className="atlas-summary-caret" /></summary>
-      <p className="muted">{account.name + " · recorded " + money(balance(ledger, account, asOf))}</p>
       <form className="filter-row" key={accountId} onSubmit={e => {e.preventDefault();const data = new FormData(e.currentTarget);void save(s => reconcileBalance(s, accountId, amount(data, "balance"), value(data, "date"), asOf));}}>
-        <Input name="balance" label="Bank / card confirmed balance ₹" /><Input name="date" label="Balance date" type="date" initial={asOf} max={asOf} /><button disabled={busy}>Confirm balance</button></form>
+        <BalanceFields ledger={ledger} account={account} asOf={asOf} /><button disabled={busy}>Confirm balance</button></form>
     </details>}
     <details className="atlas-secondary-task"><summary><span>Legacy statement archive</span><Icon name="down" className="atlas-summary-caret" /></summary><Table headers={["File", "Account", "Imported", ""]}>{rows(ledger.settings.statementArchives).map(item =>
       <tr key={field(item, "id")}><td>{field(item, "name")}</td><td>{accountName(ledger, item.accountId)}</td><td>{field(item, "importedAt")}</td><td><button onClick={() => download(field(item, "name"), new Blob([field(item, "text")], {type: "text/csv"}))}>Download original</button></td></tr>)}</Table>
       <p className="muted">{Object.keys(reconciled).length} entries reconciled. New originals are stored in Documents and sync safely when cloud sync is active.</p>
     </details>
+  </div>;
+}
+
+export function BalanceFields({ledger, account, asOf}: {ledger: Ledger; account: Account; asOf: string}) {
+  const [date,setDate] = useState(asOf);
+  const [confirmed,setConfirmed] = useState("");
+  const valid = date >= account.openingDate && date <= asOf && date.length === 10;
+  const recorded = valid ? balance(ledger,account,date) : 0;
+  const delta = /^-?\d{1,13}(?:\.\d{1,2})?$/.test(confirmed.trim()) && Math.abs(Number(confirmed)) <= 10_000_000_000
+    ? minor(Number(confirmed)) - recorded : null;
+  return <>
+    <label>Balance date<input type="date" name="date" required min={account.openingDate} max={asOf} value={date}
+      onChange={event => setDate(event.target.value)} /></label>
+    <label>{account.type === "credit" ? "Confirmed outstanding ₹" : "Confirmed balance ₹"}
+      <input inputMode="decimal" name="balance" required value={confirmed} onChange={event => setConfirmed(event.target.value)} />
+    </label>
+    <p className="editor-note" aria-live="polite">{valid ? "Recorded on " + date + " · " + money(recorded) : "Choose a date since opening."}
+      {valid && delta !== null && (delta === 0 ? " · No change" : " · Adjustment " + (delta > 0 ? "+" : "") + money(delta))}</p>
+  </>;
+}
+
+function TransactionPicker({ledger, purchases = false, onPick}: {ledger: Ledger; purchases?: boolean; onPick?: (id:string) => void}) {
+  const [search,setSearch] = useState("");
+  const [page,setPage] = useState(0);
+  const [selected,setSelected] = useState("");
+  const matches = useMemo(() => {
+    const words = search.trim().toLowerCase().split(/\s+/);
+    return ledger.transactions.filter(item => {
+      if (purchases && item.type !== "expense") return false;
+      const text = [item.date, item.note, item.category, item.amount, item.type].join(" ").toLowerCase();
+      return words.every(word => text.includes(word));
+    }).sort((a,b) => b.date.localeCompare(a.date));
+  },[ledger.transactions,purchases,search]);
+  const size = 50;
+  const choose = (id:string) => {setSelected(id);onPick?.(id);};
+  function move(next:number) {setPage(next);choose("");}
+  return <div className="atlas-picker">
+    <label>Find a transaction<input type="search" placeholder="Merchant, date or amount" value={search}
+      onChange={event => {setSearch(event.target.value);move(0);}} /></label>
+    <label>{purchases ? "Original purchase" : "Transaction"}
+      <select name="transaction" required value={selected} onChange={event => choose(event.target.value)}>
+        <option value="">{matches.length ? "Choose an entry" : "No matching entries"}</option>
+        {matches.slice(page*size,(page+1)*size).map(t =>
+          <option key={t.id} value={t.id}>{t.date} · {t.note || t.category || t.type} · {money(minor(t.amount))}</option>)}
+      </select>
+    </label>
+    {matches.length > size && <div className="button-row">
+      <button type="button" disabled={!page} onClick={() => move(page-1)}>Previous</button>
+      <span aria-live="polite">{page+1} of {Math.ceil(matches.length / size)}</span>
+      <button type="button" disabled={(page+1)*size >= matches.length} onClick={() => move(page+1)}>Next</button>
+    </div>}
   </div>;
 }
 
@@ -382,7 +427,7 @@ export function RewardsView(props: FeatureProps) {
       if (!entry || entry.type !== "expense" || reward <= 0 || reward > entry.amount) throw new Error("Choose an expense and a positive reward no larger than the purchase.");
       return {...s, settings: {...s.settings, dailyV6: {...settingsV6(s), cashback: [...rows(settingsV6(s).cashback),
         {id: crypto.randomUUID(), txId: entry.id, amount: reward, postedId: "", note: value(data, "note")}]}}};
-    })}><Select name="transaction" label="Original purchase" options={ledger.transactions.filter(t => t.type === "expense").toSorted((a, b) => b.date.localeCompare(a.date)).slice(0, 500).map(t => ({id: t.id, name: t.date + " · " + (t.note || t.category)}))} />
+    })}><TransactionPicker ledger={ledger} purchases />
       <Input name="amount" label="Expected reward ₹" /><Input name="note" label="Notes" required={false} maxLength={200} /></Editor>}
     {post && <Editor title="Record cashback credit" {...props} close={() => setPost(null)} onSave={data => save(s => {
       const reward = rows(settingsV6(s).cashback).find(r => r.id === post.id), original = s.transactions.find(t => t.id === reward?.txId);
@@ -397,11 +442,10 @@ export function RewardsView(props: FeatureProps) {
 }
 
 export function ReceiptsView({ledger, save, busy}: FeatureProps) {
-  const [transaction, setTransaction] = useState(ledger.transactions[0]?.id ?? ""), [error, setError] = useState("");
+  const [transaction, setTransaction] = useState(""), [error, setError] = useState("");
   return <div className="stack"><Panel title="Receipts & attachments" subtitle="Files are encrypted with your ledger and included in its backups"
     action={<button onClick={() => download("Finance_Atlas_Full_Archive.zip", receiptArchive(ledger))}><Icon name="download" /><span>Export unencrypted receipts ZIP</span></button>}>
-    <div className="filter-row"><label>Transaction<select value={transaction} onChange={e => setTransaction(e.target.value)}><option value="">Choose an entry</option>
-      {ledger.transactions.toSorted((a, b) => b.date.localeCompare(a.date)).slice(0, 1000).map(t => <option key={t.id} value={t.id}>{t.date} · {t.note || t.type}</option>)}</select></label>
+    <div className="filter-row"><TransactionPicker ledger={ledger} onPick={setTransaction} />
       <label>Attach image / PDF<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" disabled={busy || !transaction}
         onChange={async e => {const file = e.target.files?.[0];e.target.value = "";if (!file) return;setError("");
           try {const next = await attachReceipt(ledger, transaction, file), receipt = rows(next.receipts).at(-1)!;await save(s => {
@@ -409,20 +453,21 @@ export function ReceiptsView({ledger, save, busy}: FeatureProps) {
             return {...s, receipts: [...rows(s.receipts), receipt]};
           });} catch (problem) {setError(problem instanceof Error ? problem.message : "Could not attach file.");}
         }} /></label></div>{error && <p className="error">{error}</p>}
-    <Table headers={["File", "Transaction", "Size", ""]}>{rows(ledger.receipts).map(receipt => <tr key={field(receipt, "id")}><td>{field(receipt, "name")}</td>
+    {rows(ledger.receipts).length > 0 ? <Table headers={["File", "Transaction", "Size", ""]}>{rows(ledger.receipts).map(receipt => <tr key={field(receipt, "id")}><td>{field(receipt, "name")}</td>
       <td>{ledger.transactions.find(t => t.id === receipt.txId)?.note || "Imported attachment"}</td><td>{Math.round(Number(receipt.size) / 1024)} KB</td>
       <td><div className="button-row"><button onClick={() => download(field(receipt, "name"), new Blob([unbase64(field(receipt, "data"))], {type: field(receipt, "type")}))}><Icon name="download" /><span>Download file</span></button>
-        <button disabled={busy} onClick={() => save(s => ({...s, receipts: rows(s.receipts).filter(r => r.id !== receipt.id)}), true)}><Icon name="trash" /><span>Remove attachment</span></button></div></td></tr>)}</Table>
+        <button disabled={busy} onClick={() => save(s => ({...s, receipts: rows(s.receipts).filter(r => r.id !== receipt.id)}), true)}><Icon name="trash" /><span>Remove attachment</span></button></div></td></tr>)}</Table> :
+      <p className="empty-copy">Choose a transaction above to attach your first receipt.</p>}
     </Panel></div>;
 }
 
 const catTones: IconTone[] = ["emerald", "sky", "violet", "amber", "rose", "cyan", "pink", "indigo"];
 
 export function SettingsExtras(props: FeatureProps & {
-  section: SettingsGroup; envelope: Envelope;
-  cloudEmail?: string | null; rekeyPassphrase?: (current: string, next: string) => Promise<void>;
+  section: "preferences" | "security" | "reminders" | "tools" | "exports"; envelope: Envelope;
+  rekeyPassphrase?: (current: string, next: string, recovery: boolean) => Promise<void>;
 }) {
-  const {ledger, asOf, month, save, busy, envelope, cloudEmail, rekeyPassphrase, section} = props;
+  const {ledger, asOf, month, save, busy, envelope, rekeyPassphrase, section} = props;
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const cfg = settingsV6(ledger);
   const ui = row(ledger.settings.uiCustomization), savedOrder = Array.isArray(ui.tabOrder) ? ui.tabOrder as string[] : [];
@@ -439,8 +484,11 @@ export function SettingsExtras(props: FeatureProps & {
   const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState("");
   const [copiedRecovery, setCopiedRecovery] = useState(false);
   const [rekeyDraft, setRekeyDraft] = useState("");
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [salaryCycle, setSalaryCycle] = useState(row(ledger.settings.reportingPeriod).mode === "salary");
+  const [showNew, setShowNew] = useState(false);
   useEffect(() => {
-    if (section !== "Data, backup & security") return;
+    if (section !== "security") return;
     const scope = base64(envelope.salt);
     let active = true;
     void Promise.all([getEnrolledPasskey(scope), hasRecoverySlot(scope)]).then(([pk, rec]) => {
@@ -452,30 +500,12 @@ export function SettingsExtras(props: FeatureProps & {
   }, [section, envelope.salt, envelope.revision]);
 
   return <>
-    {section === "Data, backup & security" && <><Panel title="Cloud DB automatic sync" subtitle="Zero-knowledge encrypted ledger sync runs automatically in the background.">
-      <div className="atlas-settings-telemetry">
-        <div><span>Cloud DB sync</span><StatusBadge tone={cloudEmail ? "success" : "warning"} dot>{cloudEmail ? "Auto-sync active" : "Google signed out"}</StatusBadge></div>
-        <div><span>Auto-lock timer</span><strong>{Number(cfg.idleLockMinutes) ? `${cfg.idleLockMinutes} min` : "Off"}</strong></div>
-        <div><span>Tab refresh</span><StatusBadge tone={cfg.keepTabSession !== false ? "info" : "success"} dot>{cfg.keepTabSession !== false ? "Keep unlocked" : "Strict RAM-only"}</StatusBadge></div>
-        <div><span>Passkey unlock</span><StatusBadge tone={passkeySlot ? "success" : "neutral"} dot>{passkeySlot ? "Enrolled" : "Not set"}</StatusBadge></div>
-      </div>
-      <div className="atlas-security-item atlas-security-item-top">
-        <div className="atlas-security-lead">
-          <span className="atlas-settings-icon" data-tone="emerald"><Icon name="globe" /></span>
-          <div>
-            <strong>Automatic Cloud DB synchronization</strong>
-            <p className="muted">{cloudEmail
-              ? <>Signed in as <strong>{cloudEmail}</strong>. Every change is sealed locally with AES-256-GCM and synced automatically to Cloud DB.</>
-              : "Connect your Google account on the lock screen or in Assistant & cloud to enable automatic Cloud DB sync across devices."}</p>
-          </div>
-        </div>
-        <StatusBadge tone={cloudEmail ? "success" : "neutral"} dot>{cloudEmail ? "Synced automatically" : "On-device only"}</StatusBadge>
-      </div>
-    </Panel><Panel title="Workspace lock & session security">
-      <form className="filter-row" onSubmit={event => {
+    {section === "security" && <><Panel title="Automatic lock">
+      <form data-draft="lock" onChange={event => {event.currentTarget.dataset.dirty = "true";}} className="filter-row" onSubmit={event => {
         event.preventDefault();
-        const minutes = Number(new FormData(event.currentTarget).get("idleMinutes"));
-        void save(s => ({...s, settings:{...s.settings,dailyV6:{...settingsV6(s),idleLockMinutes:minutes}}}));
+        const form = event.currentTarget;
+        const minutes = Number(new FormData(form).get("idleMinutes"));
+        void save(s => ({...s, settings:{...s.settings,dailyV6:{...settingsV6(s),idleLockMinutes:minutes}}})).then(saved => {if (saved) delete form.dataset.dirty;});
       }}>
         <Select name="idleMinutes" label="Lock after inactivity" initial={String(cfg.idleLockMinutes || 0)}
           options={[{id:"0",name:"Off"},{id:"5",name:"5 minutes"},{id:"15",name:"15 minutes"},{id:"30",name:"30 minutes"},{id:"60",name:"60 minutes"}]} />
@@ -488,21 +518,21 @@ export function SettingsExtras(props: FeatureProps & {
         }}>
         <Switch.HiddenInput />
         <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="sky"><Icon name="lock" /></span><span>Keep unlocked across tab refreshes</span></span>
-          <small className="muted">When off, the vault key stays strictly non-extractable in RAM and locks on every refresh.</small></Switch.Label>
+          <small className="muted">On trusted devices, allow a refresh to resume this tab after your next unlock.</small></Switch.Label>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
       <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.lockOnHide === true} disabled={busy}
         onCheckedChange={({checked}) => void save(s => ({...s, settings:{...s.settings,dailyV6:{...settingsV6(s),lockOnHide:checked}}}))}>
         <Switch.HiddenInput />
-        <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="rose"><Icon name="eyeOff" /></span><span>Lock immediately when tab hides or device sleeps</span></span>
+        <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="rose"><Icon name="eyeOff" /></span><span>Lock when this tab is hidden</span></span>
           <small className="muted">Locking in one browser tab automatically locks all open Finance Atlas tabs.</small></Switch.Label>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
-    </Panel><Panel title="Passkey, recovery key & passphrase" subtitle="Manage zero-knowledge credentials stored strictly on this device.">
+    </Panel><Panel title="Unlock methods" subtitle="Passkeys and recovery keys work only with this device’s saved vault.">
       {securityNotice && <p className="notice" role="status">{securityNotice}</p>}
       {generatedRecoveryKey && <div className="atlas-recovery-box" role="region" aria-label="Recovery key kit">
-        <strong>Save your one-time recovery key</strong>
-        <p className="muted">Store this somewhere safe outside this browser. It will not be shown again once dismissed.</p>
+        <strong>Save your recovery key</strong>
+        <p className="muted">Keep this code offline. It works on this device until replaced or removed. It cannot restore lost browser data.</p>
         <code className="atlas-recovery-code">{generatedRecoveryKey}</code>
         <div className="button-row">
           <button type="button" onClick={() => {
@@ -523,7 +553,7 @@ export function SettingsExtras(props: FeatureProps & {
           <div className="atlas-security-lead">
             <span className="atlas-settings-icon" data-tone="cyan"><Icon name="fingerprint" /></span>
             <div>
-              <strong>Biometric Passkey</strong>
+              <strong>Passkey</strong>
               <p className="muted">{!passkeySupported() ? "WebAuthn passkeys require HTTPS or localhost." : passkeySlot ? `Enrolled (${new Date(passkeySlot.createdAt).toLocaleDateString("en-IN")}) · Touch ID / Face ID / Windows Hello.` : "Add a hardware-backed passkey for fast unlock after signing in."}</p>
             </div>
           </div>
@@ -531,7 +561,7 @@ export function SettingsExtras(props: FeatureProps & {
             {passkeySupported() && <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("passkey");}}>
               <Icon name="fingerprint" /><span>{passkeySlot ? "Replace passkey" : "Enroll passkey"}</span>
             </button>}
-            {passkeySlot && <button type="button" disabled={busy || securityBusy} onClick={() => void removePasskey(base64(envelope.salt)).then(() => {setPasskeySlot(null);setSecurityNotice("Passkey removed from this device.");})}>
+            {passkeySlot && <button type="button" disabled={busy || securityBusy} onClick={() => window.confirm("Remove passkey access on this device?") && void removePasskey(base64(envelope.salt)).then(() => {setPasskeySlot(null);setSecurityNotice("Passkey removed from this device.");})}>
               <Icon name="trash" /><span>Remove</span>
             </button>}
           </div>
@@ -540,15 +570,15 @@ export function SettingsExtras(props: FeatureProps & {
           <div className="atlas-security-lead">
             <span className="atlas-settings-icon" data-tone="amber"><Icon name="key" /></span>
             <div>
-              <strong>Recovery Key Kit</strong>
-              <p className="muted">{recoveryCreatedAt ? `Active (${new Date(recoveryCreatedAt).toLocaleDateString("en-IN")}) · Unlocks vault if you forget your passphrase.` : "Generate an offline recovery code so strong passphrases never risk permanent lockout."}</p>
+              <strong>Recovery key</strong>
+              <p className="muted">{recoveryCreatedAt ? `Active (${new Date(recoveryCreatedAt).toLocaleDateString("en-IN")}) · Unlocks vault if you forget your passphrase.` : "Save a code to unlock this device if you forget your passphrase."}</p>
             </div>
           </div>
           <div className="button-row">
             <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("recovery");}}>
               <Icon name="key" /><span>{recoveryCreatedAt ? "Rotate recovery key" : "Create recovery key"}</span>
             </button>
-            {recoveryCreatedAt && <button type="button" disabled={busy || securityBusy} onClick={() => void removeRecoverySlot(base64(envelope.salt)).then(() => {setRecoveryCreatedAt(null);setGeneratedRecoveryKey("");setSecurityNotice("Recovery key removed from this device.");})}>
+            {recoveryCreatedAt && <button type="button" disabled={busy || securityBusy} onClick={() => window.confirm("Remove this device’s recovery key? The saved code will stop working.") && void removeRecoverySlot(base64(envelope.salt)).then(() => {setRecoveryCreatedAt(null);setGeneratedRecoveryKey("");setSecurityNotice("Recovery key removed from this device.");})}>
               <Icon name="trash" /><span>Remove</span>
             </button>}
           </div>
@@ -557,36 +587,27 @@ export function SettingsExtras(props: FeatureProps & {
           <div className="atlas-security-lead">
             <span className="atlas-settings-icon" data-tone="violet"><Icon name="shield" /></span>
             <div>
-              <strong>Vault Passphrase</strong>
-              <p className="muted">Rotate your passphrase with a fresh 16-byte salt and re-encrypt your ledger and device library atomically.</p>
+              <strong>Vault passphrase</strong>
+              <p className="muted">Change your passphrase using the current one or your recovery key.</p>
             </div>
           </div>
           <div className="button-row">
-            <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setRekeyDraft("");setSecurityModal("rekey");}}>
+            <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setRekeyDraft("");setShowNew(false);setUseRecovery(false);setSecurityModal("rekey");}}>
               <Icon name="edit" /><span>Change passphrase</span>
             </button>
           </div>
         </div>}
       </div>
     </Panel></>}
-    {section === "Appearance & navigation" && <Panel title="Theme & visual contrast">
-      <div className="atlas-theme-gallery" role="group" aria-label="Workspace theme">
-        {([
-          {id: "light", label: "Daylight Paper", desc: "Warm porcelain surfaces with emerald focus", icon: "sun" as const, tone: "amber" as const},
-          {id: "dark", label: "Obsidian Studio", desc: "Deep carbon canvas with luminous accents", icon: "moon" as const, tone: "indigo" as const}
-        ]).map(themeOption => {
-          const active = (field(row(ledger.settings.appearance), "theme") || "light") === themeOption.id;
-          return <button key={themeOption.id} type="button" className="atlas-theme-card" data-variant={themeOption.id}
-            aria-label={themeOption.id === "light" ? "Use light theme" : "Use dark theme"}
-            aria-pressed={active} disabled={busy}
-            onClick={() => void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), theme: themeOption.id}}}))}>
-            <span className="atlas-theme-swatch" aria-hidden="true"><i /><i /><i /></span>
-            <span className="atlas-theme-meta">
-              <span className="atlas-settings-icon" data-tone={themeOption.tone}><Icon name={themeOption.icon} /></span>
-              <span><strong>{themeOption.label}</strong><small>{themeOption.desc}</small></span>
-            </span>
-          </button>;
-        })}
+    {section === "preferences" && <Panel title="Appearance">
+      <div className="atlas-mode" role="group" aria-label="Workspace theme">
+        {(["system","light","dark"] as const).map(theme =>
+          <button type="button" key={theme} aria-label={"Use " + theme + " theme"}
+            aria-pressed={(field(row(ledger.settings.appearance),"theme") || "light") === theme} disabled={busy}
+            onClick={() => void save(s => ({...s, settings:{...s.settings, appearance:{...row(s.settings.appearance), theme}}}))}>
+            <Icon name={theme === "dark" ? "moon" : theme === "light" ? "sun" : "sliders"} />
+            {theme[0].toUpperCase() + theme.slice(1)}
+          </button>)}
       </div>
       <Switch.Root unstyled className="atlas-setting-switch" checked={row(ledger.settings.appearance).reduceMotion === true} disabled={busy}
         onCheckedChange={({checked}) => void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), reduceMotion: checked}}}))}>
@@ -595,26 +616,21 @@ export function SettingsExtras(props: FeatureProps & {
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
     </Panel>}
-    {section === "Reporting & budgets" && <Panel title="Reporting period and balances">
-      <div className="atlas-settings-telemetry">
-        <div><span>Calendar mode</span><strong>{field(row(ledger.settings.reportingPeriod), "mode") === "salary" ? "Salary cycle" : "Calendar month"}</strong></div>
-        <div><span>Cycle start day</span><strong>Day {Number(row(ledger.settings.reportingPeriod).day) || Number(row(ledger.settings.salary).day) || 1}</strong></div>
-        <div><span>Cash buffer</span><strong>{money(minor(Number(cfg.reservedCash) || 0))}</strong></div>
-        <div><span>Rollover window</span><StatusBadge tone={cfg.rollover ? "success" : "neutral"} dot>{cfg.rollover ? `${Number(cfg.rolloverMonths) || 12} mo active` : "Off"}</StatusBadge></div>
-      </div>
-      <form key={JSON.stringify([ledger.settings.reportingPeriod, cfg])} onSubmit={event => {event.preventDefault();const data = new FormData(event.currentTarget);void save(s => ({
+    {section === "preferences" && <Panel title="Reporting cycle">
+      <form data-draft="reporting" onChange={event => {event.currentTarget.dataset.dirty = "true";}} key={JSON.stringify([ledger.settings.reportingPeriod, cfg.reservedCash, cfg.otherAssets, cfg.rollover, cfg.rolloverMonths])} onSubmit={event => {event.preventDefault();const form = event.currentTarget;const data = new FormData(form);void save(s => ({
         ...s, settings: {...s.settings, reportingPeriod: {mode: value(data, "mode"), day: Number(value(data, "day"))},
-          dailyV6: {...settingsV6(s), reservedCash: amount(data, "reserved"), otherAssets: amount(data, "assets"), rollover: data.has("rollover"), rolloverMonths: Number(value(data, "rolloverMonths"))}}}));}}>
-        <fieldset disabled={busy}><div className="filter-row"><Select name="mode" label="Reporting calendar" initial={field(row(ledger.settings.reportingPeriod), "mode") || "calendar"}
+          dailyV6: {...settingsV6(s), reservedCash: amount(data, "reserved"), otherAssets: amount(data, "assets"), rollover: data.has("rollover"), rolloverMonths: Number(value(data, "rolloverMonths"))}}})).then(saved => {if (saved) delete form.dataset.dirty;});}}>
+        <fieldset disabled={busy}><div className="filter-row" onChange={e => {if (e.target instanceof HTMLSelectElement) setSalaryCycle(e.target.value === "salary");}}><Select name="mode" label="Reporting calendar" initial={field(row(ledger.settings.reportingPeriod), "mode") || "calendar"}
           options={[{id: "calendar", name: "Calendar month"}, {id: "salary", name: "Salary cycle"}]} />
-          <Input name="day" label="Salary / period start day" type="number" min={1} max={31} initial={Number(row(ledger.settings.reportingPeriod).day) || Number(row(ledger.settings.salary).day) || 1} />
+          <div hidden={!salaryCycle}><Input name="day" label="Period start day" type="number" min={1} max={31} initial={Number(row(ledger.settings.reportingPeriod).day) || Number(row(ledger.settings.salary).day) || 1} /></div>
+          </div><details className="settings-disclosure"><summary>Cash buffer, assets and budget rollover <Icon name="down" /></summary><div className="filter-row">
           <Input name="reserved" label="Cash buffer ₹" initial={Number(cfg.reservedCash) || 0} />
           <Input name="assets" label="Additional owned assets ₹" initial={Number(cfg.otherAssets) || 0} />
           <Input name="rolloverMonths" label="Rollover lookback months" type="number" min={1} max={60} initial={Number(cfg.rolloverMonths) || 12} /></div>
-          <Check name="rollover" label="Carry unused budget between periods" initial={cfg.rollover === true} />
+          <Check name="rollover" label="Carry unused budget between periods" initial={cfg.rollover === true} /></details>
           <button className="primary"><Icon name="check" /><span>Save preferences</span></button></fieldset></form>
     </Panel>}
-    {section === "Reminders" && <Panel title="Notification preferences">
+    {section === "reminders" && <Panel title="Notification preferences">
       <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.reminders !== false} disabled={busy}
         onCheckedChange={({checked}) => void save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), reminders: checked}}}))}>
         <Switch.HiddenInput /><div><Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="amber"><Icon name="bell" /></span><span>In-app due reminders</span></span></Switch.Label><small className="muted">Show upcoming payments in Atlas Brief.</small></div>
@@ -632,7 +648,7 @@ export function SettingsExtras(props: FeatureProps & {
         <button disabled={busy || !cfg.notifications} onClick={() => save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), notifications: false}}}))}><Icon name="eyeOff" /><span>Pause system reminders</span></button></div>
       {notificationMessage && <p className="muted">{notificationMessage}</p>}
     </Panel>}
-    {section === "Transaction tools" && <><Panel title="Categories & quick entry" subtitle="Organize spending groups and 1-click entry templates." action={<div className="button-row"><button onClick={() => setCategory(true)}><Icon name="plus" /><span>Add / merge category</span></button><button className="primary" onClick={() => setTemplate(true)}><Icon name="plus" /><span>Add template</span></button></div>}>
+    {section === "tools" && <><Panel title="Categories & quick entry" subtitle="Organize spending groups and 1-click entry templates." action={<div className="button-row"><button onClick={() => setCategory(true)}><Icon name="plus" /><span>Add / merge category</span></button><button className="primary" onClick={() => setTemplate(true)}><Icon name="plus" /><span>Add template</span></button></div>}>
       <div className="atlas-cat-pills" aria-label="Expense categories">{ledger.categories.expense.map((c, idx) => <span className="atlas-cat-pill" data-tone={catTones[idx % catTones.length]} key={c}>{c}</span>)}</div>
       <Table headers={["Quick entry template", "Category", "Amount", ""]}>{rows(cfg.merchantTemplates).map(item =>
         <tr key={field(item, "id")}><td>{field(item, "name")}</td><td>{field(item, "category")}</td><td className="number">{money(minor(Number(item.amount) || 0))}</td>
@@ -641,12 +657,12 @@ export function SettingsExtras(props: FeatureProps & {
     </Panel><Panel title="Recorded bills" subtitle="Match existing transactions to recurring bills in your ledger.">
       <button disabled={busy} onClick={() => save(s => matchRecordedBills(s, asOf))}><Icon name="check" /><span>Match recorded bills</span></button>
     </Panel></>}
-    {section === "Appearance & navigation" && <Panel title="Navigation & dashboard">
-      <form key={JSON.stringify(ui)} onSubmit={event => {event.preventDefault();const data = new FormData(event.currentTarget);void save(s => ({...s, settings: {...s.settings, uiCustomization: {
+    {section === "preferences" && <details className="settings-disclosure atlas-advanced"><summary>Customize navigation and dashboard <Icon name="down" /></summary>
+      <form data-draft="navigation" onChange={event => {event.currentTarget.dataset.dirty = "true";}} key={JSON.stringify([ui.navPlacement, ui.sidebarCollapsed, ui.hiddenTabs, ui.hiddenWidgets])} onSubmit={event => {event.preventDefault();const form = event.currentTarget;const data = new FormData(form);void save(s => ({...s, settings: {...s.settings, uiCustomization: {
         ...row(s.settings.uiCustomization), navPlacement: value(data, "layout"), sidebarCollapsed: data.has("collapseSidebar") || value(data, "layout") === "compact",
-        hiddenTabs: views.filter(view => view !== "Overview" && view !== "Data & settings" && !data.has("view-" + viewIds[view])).map(view => viewIds[view]),
+        hiddenTabs: views.filter(view => view !== "Overview" && view !== "Data & settings" && view !== "Assistant" && !data.has("view-" + viewIds[view])).map(view => viewIds[view]),
         hiddenWidgets: widgets.filter(widget => !data.has("widget-" + widget.id)).map(widget => widget.id)
-      }}}));}}><fieldset disabled={busy}>
+      }}})).then(saved => {if (saved) delete form.dataset.dirty;});}}><fieldset disabled={busy}>
         <Select name="layout" label="Desktop navigation position" initial={field(ui, "navPlacement") || "left"} options={layouts} />
         <Check name="collapseSidebar" label="Use a collapsed desktop sidebar" initial={ui.sidebarCollapsed === true || ui.navPlacement === "compact" && ui.sidebarCollapsed !== false} />
         <details className="settings-disclosure"><summary><span className="atlas-settings-icon" data-tone="sky"><Icon name="layers" /></span><span>Visible sections</span><Icon name="down" className="atlas-disclosure-caret" /></summary><div className="preference-grid">{views.filter(view => !["Overview","Data & settings","Assistant"].includes(view)).map(view =>
@@ -674,8 +690,8 @@ export function SettingsExtras(props: FeatureProps & {
             <button disabled={busy || index + 1 === groupOrder.length} onClick={() => move(1)} aria-label={"Move " + label + " down"}><Icon name="down" /></button></div>;
         })}</section>;
       })}</div></details>
-    </Panel>}
-    {section === "Reports & exports" && <Panel title="Exports & statements" subtitle="Generate spreadsheets, printable summaries, and audit trails cleanly on-device.">
+    </details>}
+    {section === "exports" && <Panel title="Exports & statements" subtitle="These downloads are unencrypted. Store them somewhere private.">
       <div className="atlas-export-cards">
         <button type="button" className="atlas-export-card" onClick={() => {
           try {download("Finance_Atlas_Audit_" + month + ".xlsx", auditWorkbook(ledger, month, asOf));setExportMessage("The workbook was generated locally.");}
@@ -687,11 +703,9 @@ export function SettingsExtras(props: FeatureProps & {
             ["Actual cash outflow", m.outflow / 100], ["Expected cash outflow", m.expectedOutflow / 100], ["Category", "Planned", "Actual"],
             ...ledger.categories.expense.map(c => [c, row(row(ledger.budgets[month]).expense)[c] ?? 0, categoryActual(ledger, month, "expense", c, asOf) / 100])])], {type: "text/csv"}));
         }}><span className="atlas-settings-icon" data-tone="sky"><Icon name="file" /></span><div><strong>Download monthly report</strong><small>Period breakdown CSV</small></div></button>
-        <button type="button" className="atlas-export-card" onClick={() => window.print()}>
-          <span className="atlas-settings-icon" data-tone="violet"><Icon name="print" /></span><div><strong>Print this view</strong><small>Clean paper-formatted layout</small></div></button>
         <button type="button" className="atlas-export-card" onClick={() => download("Finance_Atlas_Transactions.csv", new Blob([csvEncode([["ID", "Date", "Type", "Amount", "Account", "Destination", "Category", "Notes"],
           ...ledger.transactions.map(t => [t.id, t.date, t.type, t.amount, accountName(ledger, t.accountId), accountName(ledger, t.toId), t.category, t.note])])], {type: "text/csv"}))}>
-          <span className="atlas-settings-icon" data-tone="amber"><Icon name="download" /></span><div><strong>Export transactions CSV</strong><small>All recorded movements</small></div></button>
+          <span className="atlas-settings-icon" data-tone="amber"><Icon name="download" /></span><div><strong>Export transactions CSV</strong><small>All periods, including scheduled entries</small></div></button>
         <button type="button" className="atlas-export-card" onClick={() => download("Finance_Atlas_Audit.csv", new Blob([csvEncode([["When", "Change", "Revision"], ...rows(cfg.auditTrail).map(item => [item.at, item.changes, item.to])])], {type: "text/csv"}))}>
           <span className="atlas-settings-icon" data-tone="pink"><Icon name="shield" /></span><div><strong>Export audit log</strong><small>Revision history CSV</small></div></button>
       </div>
@@ -702,6 +716,8 @@ export function SettingsExtras(props: FeatureProps & {
       const kind = value(data, "kind") as "expense" | "income", name = value(data, "name"), old = value(data, "old");
       if (!name || name.length > 80 || ["__proto__", "constructor", "prototype"].includes(name.toLowerCase())) throw new Error("Enter a valid category name.");
       if (old === name) return s;
+      if (old && !s.categories[kind].includes(old)) throw Error("Choose a category from the selected group.");
+      if (old && !window.confirm("Move all " + old + " entries and budget allocations to " + name + "?")) throw Error("No categories changed.");
       if (old === "Money Given" && s.loans.some(l => l.category === old)) throw new Error("Money Given identifies lending plans. Keep that category while those plans exist.");
       const next = structuredClone(s);
       next.categories[kind] = [...new Set([...next.categories[kind].filter(c => c !== old), name])];
@@ -729,7 +745,7 @@ export function SettingsExtras(props: FeatureProps & {
       close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Enroll passkey" onSave={async data => {
         setSecurityBusy(true);setSecurityError("");
         try {
-          const slot = await enrollPasskey(envelope, String(data.get("passphrase") ?? ""), cloudEmail || "Finance Atlas Vault");
+          const slot = await enrollPasskey(envelope, String(data.get("passphrase") ?? ""), "Finance Atlas Vault");
           setPasskeySlot(slot);
           setSecurityNotice("Biometric passkey registered for fast unlock on this device.");
           setSecurityModal(null);
@@ -750,7 +766,7 @@ export function SettingsExtras(props: FeatureProps & {
           setRecoveryCreatedAt(result.createdAt);
           setGeneratedRecoveryKey(result.recoveryKey);
           setCopiedRecovery(false);
-          setSecurityNotice("One-time recovery key created. Copy or download it now.");
+          setSecurityNotice("Recovery key created. Copy or download it now.");
           setSecurityModal(null);
           return true;
         } finally {
@@ -762,7 +778,7 @@ export function SettingsExtras(props: FeatureProps & {
       {securityError && <p className="error" role="alert">{securityError}</p>}
     </Editor>}
     {securityModal === "rekey" && rekeyPassphrase && <Editor title="Change vault passphrase" {...props} busy={busy || securityBusy}
-      close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Rotate passphrase" onSave={async data => {
+      close={() => {if (!securityBusy) {setRekeyDraft(""); setSecurityModal(null);}}} submit="Change passphrase" onSave={async data => {
         const currentPass = String(data.get("currentPassphrase") ?? "");
         const nextPass = String(data.get("nextPassphrase") ?? "");
         const confirmPass = String(data.get("confirmPassphrase") ?? "");
@@ -771,7 +787,8 @@ export function SettingsExtras(props: FeatureProps & {
         }
         setSecurityBusy(true);
         try {
-          await rekeyPassphrase(currentPass, nextPass);
+          await rekeyPassphrase(currentPass, nextPass, useRecovery);
+          setRekeyDraft("");
           setPasskeySlot(null);
           setRecoveryCreatedAt(null);
           setGeneratedRecoveryKey("");
@@ -783,14 +800,16 @@ export function SettingsExtras(props: FeatureProps & {
         }
       }}>
       <p>Re-encrypts your ledger and local documents with a fresh salt. Existing passkeys and recovery kits on this device will need to be re-created afterward.</p>
-      <Input name="currentPassphrase" label="Current passphrase" type="password" maxLength={128} />
+      {recoveryCreatedAt && <label className="checkbox"><input type="checkbox" checked={useRecovery} onChange={e => setUseRecovery(e.target.checked)} />Use recovery key instead</label>}
+      <Input key={String(useRecovery)} name="currentPassphrase" label={useRecovery ? "Recovery key" : "Current passphrase"} type="password" maxLength={128} />
       <div className="atlas-rekey-field">
         <label>New passphrase
-          <input name="nextPassphrase" type="text" minLength={12} maxLength={128} required value={rekeyDraft}
+          <input name="nextPassphrase" type={showNew ? "text" : "password"} autoComplete="new-password" minLength={12} maxLength={128} required value={rekeyDraft}
             onChange={e => setRekeyDraft(e.target.value)} placeholder="At least 12 characters" />
         </label>
-        <button type="button" onClick={() => setRekeyDraft(generateStrongPassphrase())}><Icon name="key" /><span>Generate strong</span></button>
+        <button type="button" onClick={() => {setShowNew(false);setRekeyDraft(generateStrongPassphrase());}}><Icon name="key" /><span>Generate strong</span></button>
       </div>
+      <button type="button" onClick={() => setShowNew(!showNew)}>{showNew ? "Hide" : "Show"} new passphrase</button>
       <Input name="confirmPassphrase" label="Confirm new passphrase" type="password" maxLength={128} />
     </Editor>}
   </>;

@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {parseAssistantAction} from "../lib/assistant-actions.ts";
+import {blank} from "../lib/ledger.ts";
+
+const asOf = "2026-12-16";
+const ledger = blank();
+ledger.categories.expense.push("Groceries");
+ledger.accounts = [
+  {id:"bank", name:"HDFC Savings", type:"bank", opening:0, openingDate:asOf},
+  {id:"cash", name:"Cash Wallet", type:"cash", opening:0, openingDate:asOf},
+  {id:"card", name:"Atlas Credit Card", type:"credit", opening:0, openingDate:asOf}
+];
+
+test("drafts a rupee expense with a named account, category and relative date without changing the ledger", () => {
+  assert.deepEqual(parseAssistantAction("Please record ₹1,250.50 for groceries from HDFC yesterday", ledger, asOf), {
+    kind:"transaction", type:"expense", amount:1250.5, accountId:"bank", destinationId:"", category:"Groceries", date:"2026-12-15", note:"groceries"
+  });
+  assert.equal(ledger.transactions.length, 0);
+});
+
+test("distinguishes transfers, card repayments and income for the transaction editor", () => {
+  for (const [input, type, accountId, destinationId] of [
+    ["Record a transfer of 500 from HDFC Savings to Cash Wallet", "transfer", "bank", "cash"],
+    ["Log a card repayment of ₹2,200 from HDFC to Atlas Credit Card", "cardPayment", "bank", "card"],
+    ["Add income of Rs. 18,000 into HDFC Savings", "income", "bank", ""],
+    ["Record ₹250 as income into Cash Wallet", "income", "cash", ""]
+  ]) {
+    const draft = parseAssistantAction(input, ledger, asOf);
+    assert.deepEqual([draft.type, draft.accountId, draft.destinationId], [type, accountId, destinationId]);
+  }
+});
+
+test("requires review for missing fields and does not treat balance questions or payment requests as writes", () => {
+  const draft = parseAssistantAction("Log an expense from Unknown Bank on 2026-02-31", ledger, asOf);
+  assert.deepEqual([draft.amount, draft.accountId, draft.category, draft.date], [undefined, "", "", ""]);
+  assert.equal(parseAssistantAction("How much did I spend yesterday?", ledger, asOf), null);
+  assert.equal(parseAssistantAction("Pay my credit card", ledger, asOf), null);
+  assert.equal(parseAssistantAction("Record $35 for food", ledger, asOf)?.kind, "help");
+  assert.equal(parseAssistantAction("Record ₹35 and ₹70 for food", ledger, asOf)?.kind, "help");
+});
+
+test("drafts dated personal reminders and leaves missing dates for the editor", () => {
+  assert.deepEqual(parseAssistantAction("Remind me to renew insurance tomorrow", ledger, asOf), {
+    kind:"reminder", title:"renew insurance", date:"2026-12-17"
+  });
+  assert.deepEqual(parseAssistantAction("Set a reminder for the rental renewal on 23 Jan", ledger, asOf), {
+    kind:"reminder", title:"the rental renewal", date:"2027-01-23"
+  });
+  assert.equal(parseAssistantAction("Remind me to check rent", ledger, asOf).date, "");
+  assert.equal(parseAssistantAction("Remind me to pay rent every month", ledger, asOf)?.kind, "help");
+  assert.equal(ledger.settings.personalReminders, undefined);
+});

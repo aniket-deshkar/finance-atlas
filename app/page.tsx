@@ -22,7 +22,7 @@ import { enforceHistory, matchRecordedBills, obligations, reconcileBalance, remo
 import { base64 } from "../lib/files";
 import {desktopInvoke, isDesktop} from "../lib/desktop";
 import { BillsView, BudgetView, CalendarView, DailyView, EmiView, ForecastView, GoalsView, SalaryView } from "./planning";
-import { DebtView, InsightsView, ReceiptsView, ReconcileView, ReportView, RewardsView, SettingsExtras } from "./records";
+import { BalanceFields, DebtView, InsightsView, ReceiptsView, ReconcileView, ReportView, RewardsView, SettingsExtras } from "./records";
 import { StatementsView } from "./statements";
 import { amount, Editor, Input, Select, UpcomingChooser, value, type FeatureProps } from "./feature-ui";
 import { LedgerHistory } from "./transactions";
@@ -33,7 +33,8 @@ import {matchingMessageAccount, recordedMessageFingerprints, recordMessage, type
 import {Assistant, AssistantSettings} from "./assistant";
 import {UiProvider} from "./ui-provider";
 import {Welcome} from "./welcome";
-import {SettingsLayout, type SettingsGroup} from "./settings";
+import {BackupPanel} from "./backup-panel";
+import {SettingsLayout, settingsGroup, type SettingsGroup} from "./settings";
 import {PageBrief} from "./page-brief";
 import {WorkspaceAtmosphere} from "./workspace-atmosphere";
 import {AnimatePresence, useReducedMotion} from "motion/react";
@@ -281,7 +282,16 @@ export default function Page() {
   const [hasRecovery, setHasRecovery] = useState(false);
   const [lockoutUntil, setLockoutUntil] = useState(0);
   const [session, setSession] = useState<Session | null>(null);
-  const selectedTheme = session ? row(session.ledger.settings.appearance).theme === "dark" ? "dark" : "light" : null;
+  const [systemDark, setSystemDark] = useState(false);
+  useEffect(() => {
+    const query = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setSystemDark(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const preferenceTheme = session && row(session.ledger.settings.appearance).theme;
+  const selectedTheme = session ? preferenceTheme === "dark" || (preferenceTheme === "system" && systemDark) ? "dark" : "light" : null;
   useEffect(() => {
     let theme = selectedTheme;
     try { theme ??= localStorage.getItem("atlas-appearance") === "dark" ? "dark" : "light"; }
@@ -293,7 +303,22 @@ export default function Page() {
   const [view, setView] = useState<View>("Overview");
   const [navDrawer, setNavDrawer] = useState(false);
   const navOpener = useRef<HTMLButtonElement | null>(null);
-  const [settingsSection, setSettingsSection] = useState<SettingsGroup>("Appearance & navigation");
+  const [settingsSection, setSettingsSection] = useState<SettingsGroup>("preferences");
+  function confirmLeavingSettings() {
+    return !document.querySelector("form[data-dirty]") || window.confirm("Discard unsaved preferences?");
+  }
+  useEffect(() => {
+    if (view !== "Data & settings") return;
+    function warnIfDirty(event: BeforeUnloadEvent) {
+      if (!document.querySelector("form[data-dirty]")) return;
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warnIfDirty);
+    return () => window.removeEventListener("beforeunload", warnIfDirty);
+  }, [view]);
+  const [assistantMount, setAssistantMount] = useState<HTMLDivElement | null>(null);
+  const restoreRequested = useRef(false);
   const [cloudMount, setCloudMount] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!navDrawer) return;
@@ -326,6 +351,7 @@ export default function Page() {
   const navigation = useRef<Route>({view: "Overview", accountId: "", scroll: 0});
   const previousRoutes = useRef<Route[]>([]);
   const [backDepth, setBackDepth] = useState(0);
+  const [balanceAccount, setBalanceAccount] = useState<Account | null>(null);
   const [accountEdit, setAccountEdit] = useState<Account | null>(null);
   const busyRef = useRef(false);
   const activeSession = useRef<Session | null>(null);
@@ -351,7 +377,7 @@ export default function Page() {
   useEffect(() => {
     if (!unlocked || !lockOnHide) return;
     const onHide = () => {
-      if (document.visibilityState === "hidden" && activeSession.current && !busyRef.current) lockWorkspace(false);
+      if (document.visibilityState === "hidden" && activeSession.current) lockWorkspace(false);
     };
     document.addEventListener("visibilitychange", onHide);
     return () => document.removeEventListener("visibilitychange", onHide);
@@ -359,9 +385,15 @@ export default function Page() {
   useEffect(() => {
     const restoreRoute = () => {
       const url = new URL(window.location.hash.slice(1) || "/overview", window.location.origin);
-      const resolved = views.find(item => "/" + viewIds[item] === url.pathname) ?? "Overview";
+      const resolved = url.pathname.startsWith("/settings/") ? "Data & settings" : views.find(item => "/" + viewIds[item] === url.pathname) ?? "Overview";
+      if (resolved !== "Data & settings" && !confirmLeavingSettings()) {
+        const section = document.querySelector(".settings-index [aria-current]")?.getAttribute("data-section") || "preferences";
+        window.history.pushState({atlasDepth:(Number(window.history.state?.atlasDepth) || 0) + 1}, "", "#/settings/" + section);
+        return;
+      }
+      if (resolved === "Data & settings") setSettingsSection(settingsGroup(url.pathname.split("/")[2] || url.searchParams.get("account") || "", demoMode));
       const destination = demoMode && resolved === "Assistant" ? "Overview" : resolved;
-      const accountId = url.searchParams.get("account") ?? "";
+      const accountId = resolved === "Data & settings" ? "" : url.searchParams.get("account") ?? "";
       navigation.current = {view: destination, accountId, scroll: 0};
       setView(destination);setFocusedCard(accountId);setEntryOpen(false);setAccountOpen(false);setBriefOpen(false);setCommandOpen(false);setNavDrawer(false);
       setAssistantDraft(null);
@@ -597,6 +629,11 @@ export default function Page() {
     } else {
       await forgetSession().catch(() => {});
     }
+    if (key.extractable) {
+      const raw = new Uint8Array(await crypto.subtle.exportKey("raw", key));
+      try { key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]); }
+      finally { raw.fill(0); }
+    }
     const unlocked = {ledger, key, envelope};
     sessionGeneration.current++;
     activeSession.current = unlocked;
@@ -633,7 +670,9 @@ export default function Page() {
       const snapshot = existing ?? (welcomeHead ? await fetchSnapshot(welcomeHead, AbortSignal.timeout(45_000)) : null);
       const salt = snapshot?.salt ?? crypto.getRandomValues(new Uint8Array(16));
       const key = await deriveKey(passphrase, salt, false);
-      const ledger = validateFinance(snapshot ? await decryptVault(snapshot, key) : blank(), today());
+      const initial = blank();
+      initial.settings = {...initial.settings, dailyV6: {idleLockMinutes: 15, keepTabSession: false}, appearance:{theme:"system"}};
+      const ledger = validateFinance(snapshot ? await decryptVault(snapshot, key) : initial, today());
       if (snapshot && !existing) await installVault(snapshot, null);
       const envelope = snapshot ?? await saveVault(ledger, key, salt, null);
       await activateUnlocked(key, ledger, envelope, passphrase);
@@ -692,7 +731,9 @@ export default function Page() {
       const key = await unlockWithRecoveryKey(snapshot, code, true);
       const ledger = validateFinance(await decryptVault(snapshot, key), today());
       if (snapshot && !existing) await installVault(snapshot, null);
-      await activateUnlocked(key, ledger, snapshot, undefined, "Unlocked using your recovery key. Update your passphrase in Settings → Data, backup & security.");
+      await activateUnlocked(key, ledger, snapshot, undefined, "Unlocked with your recovery key. Choose Change passphrase and select Use recovery key instead.");
+      navigate("Data & settings", "security");
+      setNotice("Use your recovery key to change your passphrase.");
     } catch (problem) {
       const nextGuard = await recordUnlockFailure().catch(() => ({failures: 0, lockedUntil: 0}));
       if (nextGuard.lockedUntil > Date.now()) setLockoutUntil(nextGuard.lockedUntil);
@@ -703,7 +744,7 @@ export default function Page() {
     }
   }
 
-  async function rekeyPassphraseAction(currentPassphrase: string, nextPassphrase: string) {
+  async function rekeyPassphraseAction(currentPassphrase: string, nextPassphrase: string, recovery: boolean) {
     const current = activeSession.current;
     if (!current || busyRef.current) throw new Error("Workspace is busy.");
     busyRef.current = true;
@@ -712,10 +753,13 @@ export default function Page() {
     setNotice("");
     try {
       const keepSession = settingsV6(current.ledger).keepTabSession !== false;
-      const rotated = await rekeyVaultPassphrase(current.envelope, currentPassphrase, nextPassphrase, keepSession);
+      const rotated = await rekeyVaultPassphrase(current.envelope, recovery ? {recoveryKey:currentPassphrase} : currentPassphrase, nextPassphrase);
+      if (activeSession.current !== current) {setExisting(rotated.envelope); return;}
       const ledger = validateFinance(rotated.ledger, today());
       const updated = {ledger, key: rotated.key, envelope: rotated.envelope};
       if (keepSession) await rememberSession(nextPassphrase, rotated.envelope.salt, Number(settingsV6(ledger).idleLockMinutes)).catch(() => {});
+      if (activeSession.current !== current) {await forgetSession();setExisting(rotated.envelope);return;}
+      lockChannel.current?.postMessage({type: "lock"});
       sessionGeneration.current++;
       activeSession.current = updated;
       setSession(updated);
@@ -729,7 +773,7 @@ export default function Page() {
     }
   }
 
-  async function save(command: (ledger: Ledger) => Ledger, replacement = false, checkpoint = false): Promise<boolean> {
+  async function save(command: (ledger: Ledger) => Ledger, replacement = false, checkpoint = false, prepare?: import("../lib/finance").PrepareDeviceUpdate): Promise<boolean> {
     const current = activeSession.current;
     if (!current || busyRef.current || renderGeneration !== sessionGeneration.current) return false;
     busyRef.current = true;
@@ -747,7 +791,9 @@ export default function Page() {
         id: crypto.randomUUID(), at: new Date().toISOString(), from: beforeRevision, to: beforeRevision + 1,
         changes: replacement ? "Restored workspace backup" : view + " · " + (ledger.transactions.length - current.ledger.transactions.length) + " ledger entry change(s)"
       }].slice(-500)}};
-      const envelope = await saveVault(ledger, current.key, current.envelope.salt, current.envelope.revision);
+      const update = await prepare?.();
+      if (activeSession.current !== current || renderGeneration !== sessionGeneration.current) return false;
+      const envelope = await saveVault(ledger, current.key, current.envelope.salt, current.envelope.revision, update);
       if (activeSession.current !== current || renderGeneration !== sessionGeneration.current) return false;
       if (replacement) sessionGeneration.current++;
       const updated = {...current, ledger, envelope};
@@ -786,7 +832,7 @@ export default function Page() {
       sessionGeneration.current++;
       const updated = {ledger, key, envelope: remote};
       activeSession.current = updated;
-      setSession(updated);setExisting(remote);setMonth(currentMonth(ledger, today()));setEntryOpen(false);setAccountOpen(false);setAccountEdit(null);
+      setSession(updated);setExisting(remote);setMonth(currentMonth(ledger, today()));setEntryOpen(false);setAccountOpen(false);setAccountEdit(null);setBalanceAccount(null);
     } finally {busyRef.current = false;setBusy(false);}
   }
 
@@ -806,6 +852,15 @@ export default function Page() {
 
   function navigate(destination: View, accountId = "") {
     if (demoMode && destination === "Assistant") destination = "Overview";
+    if (destination !== "Data & settings" && !confirmLeavingSettings()) return;
+    const nextSection = settingsGroup(accountId, demoMode);
+    if (destination === "Data & settings" && document.querySelector('form[data-draft="lock"][data-dirty]') &&
+        nextSection !== "security" && !window.confirm("Discard unsaved lock settings?")) return;
+    if (destination === "Data & settings") {
+      setSettingsSection(nextSection);
+      accountId = "";
+      if (navigation.current.view === destination) window.history.replaceState(window.history.state, "", "#/settings/" + nextSection);
+    }
     setNavDrawer(false);
     const current = navigation.current;
     if (current.view !== destination || current.accountId !== accountId) {
@@ -813,13 +868,13 @@ export default function Page() {
       if (previousRoutes.current.length > 60) previousRoutes.current.shift();
       setBackDepth(previousRoutes.current.length);
       const depth = (Number(window.history.state?.atlasDepth) || 0) + 1;
-      window.history.pushState({atlasDepth: depth}, "", "#/" + viewIds[destination] + (accountId ? "?account=" + encodeURIComponent(accountId) : ""));
+      window.history.pushState({atlasDepth: depth}, "", destination === "Data & settings" ? "#/settings/" + nextSection
+        : "#/" + viewIds[destination] + (accountId ? "?account=" + encodeURIComponent(accountId) : ""));
       setBackDepth(depth);
     }
     navigation.current = {view: destination, accountId, scroll: 0};
     setView(destination);
     setFocusedCard(accountId);
-    if (!demoMode && destination === "Data & settings" && accountId === "AI & providers") setSettingsSection("AI & providers");
     setEntryOpen(false);
     setAssistantDraft(null);
     setAccountOpen(false);
@@ -845,6 +900,7 @@ export default function Page() {
     if (activeDraft) {setAssistantDraft(null);setError("");return;}
     if (entryOpen) {setEntryOpen(false);return;}
     if (backDepth > 0) {window.history.back();return;}
+    if (!confirmLeavingSettings()) return;
     const previous = previousRoutes.current.pop() ?? {view: "Overview" as View, accountId: "", scroll: 0};
     navigation.current = previous;
     setBackDepth(previousRoutes.current.length);
@@ -865,6 +921,7 @@ export default function Page() {
     previousRoutes.current = [];
     setBackDepth(0);
     sessionGeneration.current++;
+    restoreRequested.current = false;
     activeSession.current = null;
     setSession(null);
     setSearch("");
@@ -874,7 +931,7 @@ export default function Page() {
     setEntryOpen(false);
     setAssistantDraft(null);
     setAccountOpen(false);setCommandOpen(false);setBriefOpen(false);
-    setAccountEdit(null);
+    setAccountEdit(null);setBalanceAccount(null);
     readVault().then(setExisting).catch(() => setError("Could not refresh the local vault."));
   }
 
@@ -887,7 +944,7 @@ export default function Page() {
 
   const { ledger } = session;
   const asOf = clockDay;
-  const featureProps: FeatureProps = {ledger, month, asOf, save: (command, checkpoint) => save(command, false, checkpoint), busy, error};
+  const featureProps: FeatureProps = {ledger, month, asOf, save: (command, checkpoint, prepare) => save(command, false, checkpoint, prepare), busy, error};
   const period = view === "Overview" || view === "Payment calendar" ? displayPeriod(ledger, month, asOf) : reportPeriod(ledger, month);
   const customization = row(ledger.settings.uiCustomization);
   const placement = field(customization, "navPlacement") || "left";
@@ -912,8 +969,10 @@ export default function Page() {
     if (ledger.accounts.length) setEntryOpen(true);
     else {navigate("Accounts");setAccountOpen(true);}
   };
-  const showPeriod = !["Data & settings", "Documents", "Accounts", "Assistant"].includes(view);
-  const darkTheme = row(ledger.settings.appearance).theme === "dark";
+  const showPeriod = !["Data & settings", "Documents", "Accounts", "Assistant", "Tax", "Investments", "Vehicles", "Receipts", "Cashback", "Reconciliation"].includes(view);
+  const darkTheme = selectedTheme === "dark";
+  const firstRun = !ledger.accounts.length && !ledger.transactions.length && !ledger.loans.length && !rows(ledger.settings.servicePlans).length && !rows(ledger.goals).length && !rows(ledger.settings.investments).length && !Number(settingsV6(ledger).otherAssets);
+  const settings = settingsV6(ledger);
   return <UiProvider><div className="workspace" data-view={viewIds[view]} data-nav={placement === "compact" ? "left" : placement} data-collapsed={collapsed} data-motion={reduceMotion ? "reduced" : "full"} data-theme={darkTheme ? "dark" : "light"} data-private={row(ledger.settings.appearance).private === true}>
     <WorkspaceAtmosphere reduced={reduceMotion} />
     <Sidebar available={availableViews} view={view} collapsed={collapsed} hasSidebar={hasSidebar} busy={busy} drawer={navDrawer} privacy={privacy}
@@ -931,6 +990,7 @@ export default function Page() {
         <div className="period-control"><button type="button" aria-label="Previous period" onClick={() => setMonth(monthShift(month, -1))}><Icon name="left" /></button>
           <strong>{monthLabel(month)}</strong><button type="button" aria-label="Next period" onClick={() => setMonth(monthShift(month, 1))}><Icon name="right" /></button>
           </div><button type="button" className="quiet" onClick={() => setMonth(currentMonth(ledger, asOf))}><Icon name="refresh" /><span>Current period</span></button></PeriodPicker>}
+        {!privacy && !demoMode && <div className="atlas-assistant-slot" ref={setAssistantMount} />}
         {!privacy && <button className="icon-button atlas-bell" aria-label="Reminders and suggestions" aria-haspopup="dialog" onClick={openBrief}><Icon name="bell" /></button>}
         <button className="icon-button" aria-label={darkTheme ? "Switch to light theme" : "Switch to dark theme"} title={darkTheme ? "Switch to light theme" : "Switch to dark theme"}
           disabled={busy} onClick={() => {void save(s => ({...s, settings: {...s.settings, appearance: {...row(s.settings.appearance), theme: darkTheme ? "light" : "dark"}}}));}}><Icon name={darkTheme ? "sun" : "moon"} /></button>
@@ -941,19 +1001,20 @@ export default function Page() {
       </header>
       <div className={view === "Assistant" ? "sr-only" : "page-title atlas-content-enter"} key={view}><div><h1 id="workspace-heading" tabIndex={-1}>{view === "Overview" ? "Dashboard" : view === "Data & settings" ? "Settings" : view}</h1>
         {showPeriod && <p className="muted">{period.basis} · {formatDate(period.start)} to {formatDate(period.end)}</p>}</div>
-        {!privacy && !["Data & settings", "Assistant"].includes(view) && <div className="atlas-page-actions">
-          {view === "Overview" && <button type="button" className="atlas-hero-import" onClick={openImport}><Icon name="file" /><span>Import statement</span></button>}
+        {!privacy && ["Overview", "Transactions", "Accounts", "Daily hub", "Card statements"].includes(view) && !(view === "Overview" && firstRun) && <div className="atlas-page-actions">
+          {view === "Overview" && <button type="button" className="atlas-hero-import" aria-label="Import statement" title="Import statement" onClick={openImport}><Icon name="file" /><span>Import statement</span></button>}
           {view !== "Accounts" && <button className="primary atlas-quick-add" disabled={busy} aria-label={ledger.accounts.length ? "+ New transaction" : "Set up an account"} onClick={quickEntry}>
             <Icon name="plus" /><span>{ledger.accounts.length ? "New transaction" : "Set up an account"}</span></button>}
           {view === "Accounts" && <button className="primary atlas-quick-add" disabled={busy} aria-label="+ Add account" onClick={() => {setError("");setAccountOpen(true);}}><Icon name="plus" /><span>Add account</span></button>}
         </div>}</div>
-      {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><span className="atlas-demo-badge"><Icon name="sparkle" /><strong>Fictional demo workspace</strong></span><span>Explore the real screens and add sample transactions. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents.</span><button type="button" disabled={busy} onClick={() => void save(() => demoLedger(),true)}><Icon name="refresh" /><span>Reset sample ledger</span></button></aside>}
+      {demoMode && <aside className="atlas-demo-notice" aria-label="Demo instructions"><span className="atlas-demo-badge"><Icon name="sparkle" /><strong>Fictional demo workspace</strong></span><span>Explore the real screens and add sample transactions. Changes stay in this browser. Do not enter real financial information. Reset restores the ledger; clear this site's browser data to remove demo documents.</span><button type="button" disabled={busy} onClick={() => {if (window.confirm("Reset the sample ledger? Your demo edits will be replaced. Documents stay on this device.")) void save(() => demoLedger(),true);}}><Icon name="refresh" /><span>Reset sample ledger</span></button></aside>}
       {!privacy && <SectionNav ledger={ledger} view={view} navigate={navigate} />}
-      {!privacy && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} allowAssistant={!demoMode} />}
+      {!privacy && !["Data & settings", "Transactions", "Payment calendar", "Accounts", "Documents", "Reconciliation", "Monthly budget", "Receipts", "Card statements"].includes(view) && <PageBrief ledger={ledger} view={view} month={month} asOf={asOf} target={focusedCard} allowAssistant={!demoMode} />}
       {error && !entryOpen && !accountOpen && !briefOpen && <p className="error" role="alert">{privacy ? "The action could not be completed. Show amounts to see details." : error}</p>}
       <AnimatePresence>{notice && !privacy && <DynamicIsland key={notice} reduced={reduceMotion}>
         <SaveStatus message={notice} reduced={reduceMotion} /></DynamicIsland>}</AnimatePresence>
-      <div className="atlas-dashboard-wrap" hidden={view !== "Overview"}><ViewStage viewKey="overview" reduced={reduceMotion}><Overview ledger={ledger} month={month} asOf={asOf} privacy={privacy} navigate={navigate} onImport={openImport}
+      <div className="atlas-dashboard-wrap" hidden={view !== "Overview"}><ViewStage viewKey="overview" reduced={reduceMotion}><Overview ledger={ledger} month={month} asOf={asOf} privacy={privacy} navigate={navigate} onImport={openImport} onSetup={quickEntry} firstRun={firstRun}
+        onRestore={demoMode ? undefined : () => {restoreRequested.current = true;navigate("Data & settings", "security");}}
         documentReview={view === "Overview" && !privacy && <DocumentReviewCount {...deviceProps} onOpen={openDocuments} />} attention={
         <AttentionPanel {...featureProps} visible={view === "Overview"} open={briefOpen} onOpen={openBrief} onClose={() => setBriefOpen(false)}
           privacy={privacy} cloudMount={cloudMount}
@@ -964,11 +1025,12 @@ export default function Page() {
       </section> : <ViewStage viewKey={view} reduced={reduceMotion} className="atlas-view-stage">
       {view === "Transactions" && <div className="stack">
         <LedgerHistory key={search} {...featureProps} search={search} clearSearch={() => setSearch("")} openReceipts={() => navigate("Receipts")} />
+        <details className="settings-disclosure atlas-tools"><summary>Categories and templates <Icon name="down" /></summary><SettingsExtras {...featureProps} section="tools" envelope={session.envelope} /></details>
       </div>}
       {view === "Accounts" && <div className="stack">
         <Section title="Banks, cash & cards"><p className="muted">Balances recorded as of {formatDate(asOf)}</p><div className="account-grid">{ledger.accounts.map(account =>
           <AccountCard key={account.id} account={account} ledger={ledger} asOf={asOf} amount={balance(ledger, account, asOf)}
-            edit={() => setAccountEdit(account)} statements={() => navigate("Card statements", account.id)} />)}</div>
+            edit={() => setAccountEdit(account)} confirm={() => setBalanceAccount(account)} statements={() => navigate("Card statements", account.id)} />)}</div>
           {!ledger.accounts.length && <p className="muted">Add your first bank, cash or credit account to track its balance.</p>}</Section>
       </div>}
       {view === "Card statements" && <StatementsView key={focusedCard} {...featureProps} focusedCard={focusedCard} onImport={account => navigate("Reconciliation", account)} />}
@@ -982,33 +1044,60 @@ export default function Page() {
       {view === "12-month plan" && <ForecastView {...featureProps} />}
       {view === "Insights" && <InsightsView {...featureProps} />}
       {view === "Debt & credit" && <DebtView {...featureProps} />}
-      {view === "Reconciliation" && <ReconcileView key={focusedCard} {...featureProps} {...deviceProps} initialAccount={focusedCard} />}
+      {view === "Reconciliation" && <><ReconcileView key={focusedCard} {...featureProps} {...deviceProps} initialAccount={focusedCard} /><details className="settings-disclosure atlas-tools"><summary>Statement automation <Icon name="down" /></summary><AutomationSettings {...featureProps} /></details></>}
       {view === "Cashback" && <RewardsView {...featureProps} />}
       {view === "Receipts" && <ReceiptsView {...featureProps} />}
-      {view === "Monthly report" && <ReportView {...featureProps} />}
+      {view === "Monthly report" && <><ReportView {...featureProps} /><div className="atlas-report-exports"><SettingsExtras {...featureProps} section="exports" envelope={session.envelope} /></div></>}
       {view === "Documents" && <DocumentsView {...featureProps} {...deviceProps} initialDocument={focusedCard} />}
       {view === "Tax" && <TaxView {...featureProps} {...deviceProps} openDocuments={openDocuments} />}
       {view === "Investments" && <InvestmentsView {...featureProps} openDocuments={openDocuments} />}
       {view === "Vehicles" && <VehiclesView {...featureProps} />}
-      {view === "Data & settings" && <SettingsLayout selected={settingsSection} hideAi={demoMode} onSelect={section => {setSettingsSection(section);setNotice("");}}>
-      {!demoMode && settingsSection === "AI & providers" && <AssistantSettings {...featureProps} cloudControls={<div ref={setCloudMount} />} />}
-      <SettingsExtras {...featureProps} section={settingsSection} envelope={session.envelope}
-        cloudEmail={cloudIdentity?.email} rekeyPassphrase={rekeyPassphraseAction} />
-      {settingsSection === "Transaction tools" && <AutomationSettings {...featureProps} />}
+      {view === "Data & settings" && <SettingsLayout selected={settingsSection} demo={demoMode}
+        summaries={{
+          preferences: (preferenceTheme === "system" ? "System" : darkTheme ? "Dark" : "Light") + " · " + (row(ledger.settings.reportingPeriod).mode === "salary" ? "Salary cycle" : "Calendar month"),
+          security: settings.idleLockMinutes ? "Lock after " + settings.idleLockMinutes + " min" : "Auto-lock off",
+          reminders: settings.reminders === false ? "Due reminders off" : "Due reminders on",
+          assistant: "Chat and data sharing"
+        }}
+        onSelect={section => {
+          if (section !== "security" && document.querySelector('form[data-draft="lock"][data-dirty]') &&
+              !window.confirm("Discard unsaved lock settings?")) return;
+          setSettingsSection(section);setNotice("");setError("");
+          window.history.replaceState(window.history.state, "", "#/settings/" + section);
+        }}>
+        <div id="settings-preferences" hidden={settingsSection !== "preferences"}>
+          <SettingsExtras key={renderGeneration} {...featureProps} section="preferences" envelope={session.envelope} />
+        </div>
+        {!demoMode && settingsSection === "security" && <div id="settings-security">
+          <SettingsExtras {...featureProps} section="security" envelope={session.envelope} rekeyPassphrase={rekeyPassphraseAction} />
+          <BackupPanel focusRestore={element => {
+            if (!element || !restoreRequested.current) return;
+            restoreRequested.current = false;
+            element.open = true;
+            requestAnimationFrame(() => element.querySelector("select")?.focus());
+          }} envelope={session.envelope} vaultKey={session.key} busy={busy} asOf={asOf}
+            replace={next => save(() => next, true)} />
+          {cloudConfigured && <div ref={setCloudMount} />}
+        </div>}
+        {settingsSection === "reminders" && <div id="settings-reminders"><SettingsExtras {...featureProps} section="reminders" envelope={session.envelope} /></div>}
+        {!demoMode && settingsSection === "assistant" && <div id="settings-assistant"><AssistantSettings {...featureProps} /></div>}
       </SettingsLayout>}
-      {accountEdit && <Editor title={"Account & balance · " + accountEdit.name} {...featureProps} close={() => setAccountEdit(null)}
+      {balanceAccount && <Editor title={"Confirm balance · " + balanceAccount.name} {...featureProps}
+        close={() => setBalanceAccount(null)} submit="Confirm balance"
+        onSave={data => save(s => reconcileBalance(s, balanceAccount.id, amount(data, "balance"), value(data, "date"), asOf), false, true)}>
+        <BalanceFields ledger={ledger} account={balanceAccount} asOf={asOf} />
+      </Editor>}
+      {accountEdit && <Editor title={"Edit account · " + accountEdit.name} {...featureProps} close={() => setAccountEdit(null)}
         onSave={data => save(s => {
           const old = s.accounts.find(a => a.id === accountEdit.id)!;
           const next = {...s, accounts: s.accounts.map(a => a.id === old.id ? {...a, name: value(data, "name"),
             ...(old.type !== "cash" ? {institution: value(data, "institution")} : {}),
             ...(old.type !== "cash" ? {messageEnding: value(data, "messageEnding")} : {}),
             ...(old.type === "credit" ? {network: value(data, "network"), limit: amount(data, "limit"), statementDay: Number(value(data, "statementDay")), dueDay: Number(value(data, "dueDay")), dueOffset: Number(value(data, "dueOffset"))} : {})} : a)};
-          return value(data, "current") ? reconcileBalance(next, old.id, amount(data, "current"), value(data, "date"), asOf) : next;
+          return next;
         })}><Input name="name" label="Account name" initial={accountEdit.name} maxLength={100} />
         {accountEdit.type !== "cash" && <Select name="institution" label="Bank or issuer" initial={field(accountEdit, "institution")} options={institutionOptions} required={false} placeholder="Detect from account name" />}
         {accountEdit.type !== "cash" && <label>Last four digits for message matching<input name="messageEnding" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} defaultValue={field(accountEdit, "messageEnding")} /></label>}
-        <Input name="current" label="Confirmed current balance ₹" initial={balance(ledger, accountEdit, asOf) / 100} />
-        <Input name="date" label="Current balance date" type="date" initial={asOf} max={asOf} />
         {accountEdit.type === "credit" && <><Select name="network" label="Card network" initial={field(accountEdit, "network")} options={networkOptions} required={false} placeholder="Detect from card name" /><Input name="limit" label="Credit limit ₹" initial={Number(accountEdit.limit) || 0} />
           <Input name="statementDay" label="Statement day" type="number" min={1} max={31} initial={Number(accountEdit.statementDay) || 15} />
           <Input name="dueDay" label="Due day" type="number" min={1} max={31} initial={Number(accountEdit.dueDay) || 5} />
@@ -1042,7 +1131,7 @@ export default function Page() {
       {commandOpen && <CommandMenu ledger={ledger} privacy={privacy} query={view === "Transactions" ? search : ""} close={() => setCommandOpen(false)}
         navigate={view => {setSearch("");navigate(view);}} search={query => {navigate("Transactions");setSearch(query);}}
         add={quickEntry} brief={openBrief} />}
-      {!demoMode && <Assistant key={deviceProps.scope} {...featureProps} {...deviceProps} view={view} target={focusedCard}
+      {!demoMode && <Assistant key={deviceProps.scope} {...featureProps} {...deviceProps} view={view} target={focusedCard} launcher={assistantMount}
         privacy={privacy} navigate={navigate} onDraft={reviewAssistantDraft} renderDocuments={onReference => view === "Documents" || view === "Reconciliation" ?
           <p>Open the full Assistant to reference an extracted document.</p> : <DocumentsView {...featureProps} {...deviceProps} onReference={onReference} />} />}
     </main>

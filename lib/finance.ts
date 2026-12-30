@@ -24,7 +24,8 @@ export type Obligation = {
   accountId: string; cardId?: string; bill?: Bill; installment?: Installment; statement?: Row;
   transaction?: Entry; projected?: boolean; pending?: Row;
 };
-export type Save = (command: (ledger: Ledger) => Ledger, checkpoint?: boolean) => Promise<boolean>;
+export type PrepareDeviceUpdate = () => Promise<import("./vault.ts").DeviceUpdate>;
+export type Save = (command: (ledger: Ledger) => Ledger, checkpoint?: boolean, prepare?: PrepareDeviceUpdate) => Promise<boolean>;
 export type Payment = { date: string; accountId: string; amount: number; mode: string; reference: string; initiatedDate: string; pending?: boolean };
 export const frequencies: Record<string, string> = {
   once: "One time", monthly: "Monthly", quarterly: "Quarterly", yearly: "Yearly", d28: "Every 28 days", d56: "Every 56 days", d84: "Every 84 days"
@@ -243,6 +244,19 @@ export function salaryReceipt(s: Ledger, month: string, asOf: string) {
   return s.transactions.find(t => t.type === "income" && t.date <= asOf && !hasReversal(s, t.id, asOf) &&
     (t.salaryMonth === month || (!t.salaryMonth && t.accountId === salary.accountId && t.category === "Paycheck" &&
       t.amount === salary.amount && t.date >= date && (!next || t.date < next))));
+}
+
+/** Today's cash commitments, inclusive of today and the following thirteen days.
+ * Card postings are informational until settlement falls due. */
+export function paymentCoverage(s: Ledger, asOf: string, cash: number) {
+  const end = dayShift(asOf, 13);
+  const events = obligations(s, asOf, end, asOf);
+  const payments = events.filter(item => item.impact === "out");
+  const due = sum(payments.map(item => Math.max(0, item.amount)));
+  const available = Math.max(0, cash);
+  const coverage = due === 0 ? null : available >= due ? 100 : Math.min(99, Math.floor(available * 100 / due));
+  const charges = events.filter(item => item.impact === "card");
+  return {end, payments, charges, due, available, coverage, shortfall: Math.max(0, due - available)};
 }
 
 export function cashMetrics(s: Ledger, month: string, asOf: string, period = reportPeriod(s, month)) {

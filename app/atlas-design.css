@@ -201,7 +201,7 @@ progress::-moz-progress-bar { background: var(--green); }
 .row-symbol .icon { width: 15px; height: 15px; }
 .atlas-goals { padding: 0; list-style: none; display: grid; gap: 16px; margin: 12px 0; }
 .atlas-goals li > div { display: flex; justify-content: space-between; gap: 10px; font-size: .82rem; margin-bottom: 6px; }
-.atlas-mini-card, .atlas-mini-card:hover { background: var(--hero); color: #f3f6fa; border: 0; width: 100%; align-items: stretch; display: flex; flex-direction: column; padding: 16px 18px; border-radius: 12px; text-align: left; gap: 10px; }
+.atlas-mini-card, .atlas-mini-card:hover { background: linear-gradient(120deg, #103e36, #155447); color: #fff; border: 0; width: 100%; align-items: stretch; display: flex; flex-direction: column; padding: 16px 18px; border-radius: 12px; text-align: left; gap: 10px; }
 .atlas-mini-card > span { display: flex; justify-content: space-between; gap: 10px; font-size: .8rem; }
 .atlas-mini-card > strong { font-size: 1.45rem; font-weight: 640; letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
 .atlas-mini-card small { font-size: .74rem; color: #c4dfd3; }

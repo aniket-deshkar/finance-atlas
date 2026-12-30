@@ -240,14 +240,20 @@ export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProp
     return {kind, category, plan, actual, limit};
   })).filter(item => item.plan || item.actual || item.limit);
   return <div className="stack">
-    <Stats items={[["Recorded inflow", metrics.inflow], ["Actual cash outflow", metrics.outflow], ["Expected cash outflow", metrics.expectedOutflow], ["Projected cash surplus", metrics.projectedCashSurplus, "Through the selected reporting cycle"]]} />
-    <Stats items={[["Bank EMIs paid", metrics.bankEmiPaid], ["Bank EMIs remaining", metrics.bankEmiExpected], ["Card EMIs posted", metrics.cardEmiPosted], ["Card EMI repayments", metrics.cardEmiPaid, "Based on confirmed statement portions"], ["Card postings remaining", metrics.cardEmiExpected]]} />
+    <Stats items={[["Recorded inflow", metrics.inflow], ["Actual cash outflow", metrics.outflow], ["Projected cash surplus", metrics.projectedCashSurplus, "Through the selected reporting cycle"]]} />
+    <details className="settings-disclosure atlas-tools"><summary>Expected outflow and EMI details <Icon name="down" /></summary>
+    <Stats items={[["Expected cash outflow", metrics.expectedOutflow], ["Bank EMIs paid", metrics.bankEmiPaid], ["Bank EMIs remaining", metrics.bankEmiExpected], ["Card EMIs posted", metrics.cardEmiPosted], ["Card EMI repayments", metrics.cardEmiPaid, "Based on confirmed statement portions"], ["Card postings remaining", metrics.cardEmiExpected]]} /></details>
     <Panel title="Monthly category plan" action={<div className="button-row">
-      {Object.hasOwn(ledger.budgets, previousMonth) && <button disabled={busy} onClick={() => save(s => saveBudget(s, month, structuredClone(row(s.budgets[previousMonth])), asOf))}><Icon name="copy" /><span>Copy previous period</span></button>}
+      {Object.hasOwn(ledger.budgets, previousMonth) && <button disabled={busy} onClick={() => {
+        if (Object.hasOwn(ledger.budgets, month) && !window.confirm("Replace the " + monthLabel(month) + " budget with the plan from " + monthLabel(previousMonth) + "?")) return;
+        void save(s => saveBudget(s, month, structuredClone(row(s.budgets[previousMonth])), asOf), true);
+      }}><Icon name="copy" /><span>Copy previous period</span></button>}
       <button className="primary" disabled={busy} onClick={() => {setPlanType("expense");setEditing(true);}}><Icon name="edit" /><span>Edit budget</span></button></div>}>
-      {categories.length ? <Table headers={["Category", "Planned", "Actual", "Remaining"]}>{categories.map(item =>
+      {categories.length ? <Table headers={["Category", "Planned", "Actual", "Progress"]}>{categories.map(item =>
         <tr key={item.kind + item.category}><td>{item.category}<small>{label[item.kind]}</small></td><td>{money(minor(item.plan, 20_000_000_000))}</td>
-          <td>{money(item.actual)}</td><td>{money(item.limit - item.actual)}</td></tr>)}</Table> :
+          <td>{money(item.actual)}</td><td>{!item.limit ? "Unplanned" : item.kind === "income"
+            ? money(item.actual) + " of " + money(item.limit)
+            : money(Math.abs(item.limit - item.actual)) + (item.limit >= item.actual ? " left" : " over")}</td></tr>)}</Table> :
         <p className="empty-copy">Set category limits to compare your plan with actual spending.</p>}
       {Number(ledger.settings.emiBudget) > 0 && <p className="muted section-gap">Personal monthly EMI budget · {money(minor(ledger.settings.emiBudget))}</p>}
     </Panel>
@@ -353,7 +359,8 @@ export function DailyView(props: FeatureProps) {
     .filter(e => kind === "all" || e.kind === kind).sort((a, b) => sort === "latest" ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
   const dates = [...new Set(entries.map(e => e.date))];
   return <div className="stack">
-    <Stats items={[["Available after planned payments", available], ["Daily spending room", Math.floor(Math.max(0, available) / daysRemaining)],
+    <Stats items={[["Available after planned payments", available], ["Daily spending room", period.end < asOf ? "Period ended" : Math.floor(Math.max(0, available) / daysRemaining),
+        "After " + money(reserve) + " cash buffer and planned payments"],
       ["Upcoming cash payments", cash.expectedOutflow], ["Cash on hand", position.cash]]} />
     <Panel title="Daily timeline" subtitle="Recorded activity and scheduled events grouped by day">
       <div className="filter-row"><label htmlFor="daily-sort-order">Order<select id="daily-sort-order" name="dailySort" value={sort} onChange={e => setSort(e.target.value)}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></select></label>
@@ -361,7 +368,8 @@ export function DailyView(props: FeatureProps) {
       <div className="daily-timeline">{dates.map(date => <section className="timeline-day" key={date}>
         <header><h3>{dateText(date)}</h3><small>{date === asOf ? "Today" : new Intl.DateTimeFormat("en-IN", {weekday: "long", timeZone: "UTC"}).format(new Date(date + "T12:00:00Z"))}</small></header>
         <div>{entries.filter(e => e.date === date).map(entry => <article className="timeline-event" key={entry.id}><span className="timeline-dot" />
-          <div><StatusBadge tone={entry.status === "Overdue" ? "warning" : entry.status === "Recorded" ? "success" : entry.status === "Upcoming" ? "info" : "neutral"}>{entry.status} · {entry.kind}</StatusBadge><strong>{entry.name}</strong></div><span className="number">{money(entry.amount)}</span>
+          <div><StatusBadge tone={entry.status === "Overdue" ? "warning" : entry.status === "Recorded" ? "success" : entry.status === "Upcoming" ? "info" : "neutral"}>{entry.status} · {entry.kind}</StatusBadge><strong>{entry.name}</strong>
+            {entry.item && <small>{accountName(ledger, entry.item.accountId || entry.item.cardId)} · {entry.item.pending ? "Pending settlement" : entry.item.impact === "card" ? "Card charge" : entry.item.impact === "in" ? "Expected inflow" : "Cash payment"}</small>}</div><span className="number">{money(entry.amount)}</span>
           {entry.item && (entry.item.bill || entry.item.installment || entry.item.statement) && <button onClick={() => setPayment(entry.item!)}>Record</button>}</article>)}</div>
       </section>)}</div>{!entries.length && <p className="empty-copy">No activity for this period.</p>}
     </Panel>{payment && <PaymentEditor {...props} item={payment} close={() => setPayment(null)} />}

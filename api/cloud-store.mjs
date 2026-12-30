@@ -20,12 +20,12 @@ export function createCloud({db, ownerUid, bucket, mintToken, analyze}) {
     async put(meta, bytes, expected) {
       const ref = snapshots.doc(meta.revision);
       const prior = (await ref.get()).data();
-      function replay(previous) {
+      function replay(previous, current) {
         const same = ["digest", "salt", "iv", "size"].every(key => previous[key] === meta[key]);
-        return {status: same ? "replay" : "conflict", revision: meta.revision};
+        return {status: same && current === meta.revision ? "replay" : "conflict", revision: current};
       }
-      if (prior) return replay(prior);
       const head = await sync.head();
+      if (prior) return replay(prior, head?.revision ?? null);
       if ((head?.revision ?? null) !== expected) return {status: "conflict", revision: head?.revision ?? null};
       let uploaded = false;
       try {
@@ -36,17 +36,21 @@ export function createCloud({db, ownerUid, bucket, mintToken, analyze}) {
       }
       const outcome = await db.runTransaction(async tx => {
         const [workspace, previous] = await Promise.all([tx.get(root), tx.get(ref)]);
-        if (previous.exists) return replay(previous.data());
         const latest = workspace.get("head")?.revision ?? null;
+        if (previous.exists) {
+          // A concurrent commit can own the object even when the head has since advanced.
+          const stored = previous.data();
+          return {...replay(stored, latest), referenced: stored.digest === meta.digest};
+        }
         if (latest !== expected) return {status: "conflict", revision: latest};
         tx.create(ref, meta);
         tx.set(root, {head: meta}, {merge: true});
         return {status: "saved", revision: meta.revision};
       });
-      if (outcome.status === "conflict" && uploaded) {
+      if (outcome.status === "conflict" && uploaded && !outcome.referenced) {
         await object(meta).delete({ignoreNotFound: true}).catch(() => {});
       }
-      return outcome;
+      return {status: outcome.status, revision: outcome.revision};
     }
   };
   return {

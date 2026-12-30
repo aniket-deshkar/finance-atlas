@@ -4,6 +4,7 @@ import "./globals.css";
 import "./features.css";
 import "./atlas-design.css";
 import "./atlas-surfaces.css";
+import "./workspace.css";
 
 export const metadata: Metadata = {
   title: "Finance Atlas",

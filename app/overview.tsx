@@ -3,7 +3,7 @@
 import {AnimatePresence, motion, useReducedMotion} from "motion/react";
 import {useId, useMemo, useState, type ReactNode} from "react";
 import {balance, dayShift, displayPeriod, field, kinds, latestStatement, minor, money as formatMoney, monthLabel, monthShift, reportPeriod, row, rows, statementAmounts, totals, type EntryKind, type Ledger} from "../lib/ledger";
-import {budgetLimit, cardUsage, cashMetrics, categoryActual, netPosition, obligations, postedRows, sum} from "../lib/finance";
+import {budgetLimit, cardUsage, cashMetrics, categoryActual, netPosition, paymentCoverage, postedRows, sum} from "../lib/finance";
 import {portfolio} from "../lib/assets";
 import {widgetVisible, type View} from "../lib/navigation";
 import {AnimatedBar, StaggerTile} from "./motion-primitives";
@@ -88,8 +88,8 @@ function entryIcon(type: EntryKind): IconName {
   return "expense";
 }
 
-export function Overview({ledger, month, asOf, privacy, navigate, attention, documentReview, onImport}: {
-  ledger: Ledger; month: string; asOf: string; privacy: boolean; navigate: Navigate; attention: ReactNode; documentReview: ReactNode; onImport: () => void;
+export function Overview({ledger, month, asOf, privacy, navigate, attention, documentReview, onImport, onSetup, onRestore, firstRun}: {
+  ledger: Ledger; month: string; asOf: string; privacy: boolean; navigate: Navigate; attention: ReactNode; documentReview: ReactNode; onImport: () => void; onSetup: () => void; onRestore?: () => void; firstRun: boolean;
 }) {
   const money = privacy ? () => "Hidden" : formatMoney;
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
@@ -119,7 +119,9 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
   const planned = sum(ledger.categories.expense.map(category => budgetLimit(ledger, month, category, asOf)));
   const spent = totals(ledger, actualPeriod.start, actualPeriod.end, asOf).spending;
   const activity = privacy ? [] : postedRows(ledger, period.start, period.end, asOf).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
-  const upcoming = privacy ? [] : obligations(ledger, asOf, dayShift(asOf, 14), asOf).filter(item => item.impact !== "in").slice(0, 4);
+  const schedule = useMemo(() => paymentCoverage(ledger, asOf, position.cash), [ledger, asOf, position.cash]);
+  const [expandedSchedule, setExpandedSchedule] = useState(false);
+  const upcoming = expandedSchedule ? schedule.payments : schedule.payments.slice(0, 4);
   const goals = rows(ledger.goals).filter(goal => goal.active !== false).slice(0, 3);
   const cards = ledger.accounts.filter(account => account.type === "credit");
   const card = cards[cardIndex % Math.max(cards.length, 1)];
@@ -129,8 +131,8 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
   const metrics: {label: string; note: string; value: number; target: View; icon: IconName; tone: string}[] = [
     {label: "Income", note: "Period inflow", value: cash.income, target: "Transactions", icon: "income", tone: "emerald"},
     {label: "Spending", note: "Recorded outflow", value: cash.spending, target: "Transactions", icon: "expense", tone: "rose"},
-    {label: "Net savings", note: savingsRate !== null ? `${savingsRate}% of income` : "Net retained", value: cash.savings, target: "Insights", icon: "wallet", tone: cash.savings >= 0 ? "sky" : "amber"},
-    {label: "Projected surplus", note: "14-day forecast", value: cash.projectedCashSurplus, target: "Payment calendar", icon: "activity", tone: "violet"}
+    {label: "Net savings", note: !privacy && savingsRate !== null ? `${savingsRate}% of income` : "Net retained", value: cash.savings, target: "Insights", icon: "wallet", tone: privacy || cash.savings >= 0 ? "sky" : "amber"},
+    {label: "Projected surplus", note: dateText(period.start) + " – " + dateText(period.end), value: cash.projectedCashSurplus, target: "Payment calendar", icon: "activity", tone: "violet"}
   ];
 
   const cashAmt = Math.max(0, position.cash), invAmt = Math.max(0, investments.marketValue), debtAmt = Math.max(0, position.debt);
@@ -194,8 +196,22 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
     return items.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
   }, [ledger, asOf, investments.marketValue, privacy]);
   const maxAccountAmt = Math.max(1, ...accountBars.map(a => Math.abs(a.amount)));
-  const upcomingTotal = sum(upcoming.map(u => Math.max(0, u.amount)));
-  const runwayCoverage = upcomingTotal > 0 ? Math.min(100, Math.round((Math.max(0, position.cash) / upcomingTotal) * 100)) : 100;
+  const runwayCoverage = schedule.coverage ?? 0;
+  if (!privacy && firstRun) {
+    return <div className="atlas-first-run">
+      <section className="atlas-start">
+        <Icon name="compass" />
+        <h2>Start with a balance</h2>
+        <p>Add your bank, cash or card account. Your balance and upcoming payments will appear here.</p>
+        <div className="button-row">
+          <button className="primary" onClick={onSetup}><Icon name="plus" />Set up an account</button>
+          {onRestore && <button onClick={onRestore}><Icon name="file" />Restore a backup</button>}
+        </div>
+      </section>
+      {attention}
+      {documentReview}
+    </div>;
+  }
 
   return <div className="atlas-overview atlas-21-overview">
     <div className="atlas-overview-main">
@@ -206,12 +222,6 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
             <div>
               <div className="atlas-21-hero-kicker">
                 <h2>Known net worth</h2>
-                {!privacy && history.length >= 2 && (
-                  <StatusBadge tone={netDelta >= 0 ? "success" : "critical"} dot>
-                    {(netDelta >= 0 ? "+" : "−") + formatMoney(Math.abs(netDelta))}
-                    {netDeltaPct !== null ? ` (${netDelta >= 0 ? "+" : ""}${netDeltaPct.toFixed(1)}%)` : ""} · {range}M
-                  </StatusBadge>
-                )}
               </div>
               <strong className="atlas-balance-total">{privacy ? "Hidden" : <SlidingNumber value={worth} format={formatMoney} reduced={reduced} />}</strong>
               <p>As of {dateText(asOf)}{!privacy && (position.unknown > 0 || unpriced > 0) && " · Some balances or prices are missing"}</p>
@@ -232,7 +242,14 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
             )}
           </div>
           {!privacy && widgetVisible(ledger, "cashFlow") && (selectedPoint ? <>
-            <div className="atlas-chart-context"><span>Accounts &amp; investments curve{(position.debt > 0 || position.other > 0) ? " · excludes loans & manual assets" : ""}</span><strong>{monthLabel(selectedPoint.month)} · {money(selectedPoint.amount)}</strong></div>
+            <div className="atlas-chart-context"><span>Accounts &amp; investments</span>
+                {!privacy && history.length >= 2 && (
+                  <StatusBadge tone={netDelta >= 0 ? "success" : "critical"} dot>
+                    {(netDelta >= 0 ? "+" : "−") + formatMoney(Math.abs(netDelta))}
+                    {netDeltaPct !== null ? ` (${netDelta >= 0 ? "+" : ""}${netDeltaPct.toFixed(1)}%)` : ""} · {range}M
+                  </StatusBadge>
+                )}
+              <strong>{monthLabel(selectedPoint.month)} · {money(selectedPoint.amount)}</strong></div>
             <HistoryChart key={range} points={history} current={historyIndex} select={setPointIndex} reduced={reduced} />
           </> : <div className="atlas-history-empty"><span>{!hasHistory ? "Add an account or import a statement to trace your net worth over time." : ""}</span></div>)}
           <div className="atlas-net-breakdown">
@@ -270,7 +287,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
               <strong className="atlas-21-kpi-val">
                 {privacy ? "Hidden" : <SlidingNumber value={metric.value} format={formatMoney} reduced={reduced} />}
               </strong>
-              {metric.label === "Net savings" && savingsRate !== null ? (
+              {!privacy && metric.label === "Net savings" && savingsRate !== null ? (
                 <StatusBadge tone={savingsRate >= 20 ? "success" : savingsRate >= 0 ? "info" : "critical"}>{metric.note}</StatusBadge>
               ) : (
                 <span className="atlas-21-kpi-note" data-tone={metric.tone}>{metric.note}</span>
@@ -549,7 +566,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
               reduced={reduced}
               onChange={setRailTab}
               items={[
-                {id: "schedule", label: "Schedule", icon: "calendar", count: upcoming.length},
+                {id: "schedule", label: "Schedule", icon: "calendar", count: schedule.payments.length},
                 {id: "cards", label: "Statements", icon: "receipt"}
               ]}
             />
@@ -566,14 +583,15 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
               >
                 {railTab === "schedule" && (
               <div className="atlas-21-tab-pane">
-                {upcoming.length > 0 && (
+                {schedule.due > 0 && (
                   <div className="atlas-21-runway">
                     <div className="atlas-21-goal-row">
-                      <span>14-day obligations coverage</span>
+                      <span>Cash due in 14 days</span>
                       <StatusBadge tone={runwayCoverage >= 100 ? "success" : runwayCoverage >= 60 ? "warning" : "critical"}>{runwayCoverage}% covered</StatusBadge>
                     </div>
                     <AnimatedBar value={runwayCoverage} max={100} label="14-day cash coverage" reduced={reduced} />
-                    <small>{money(upcomingTotal)} due vs {money(Math.max(0, position.cash))} liquid cash</small>
+                    <small>{money(schedule.due)} due · {money(schedule.available)} available</small>
+                    {schedule.shortfall > 0 && <strong className="atlas-shortfall">{money(schedule.shortfall)} short</strong>}
                   </div>
                 )}
                 {upcoming.length ? (
@@ -595,10 +613,15 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
                     ))}
                   </ul>
                 ) : (
-                  <Empty icon="calendar" title="Nothing due in the next 14 days">
+                  <Empty icon="calendar" title="No cash due in the next 14 days">
                     Upcoming bills, EMIs, and card statements appear here automatically.
                   </Empty>
                 )}
+                {schedule.payments.length > 4 && <button type="button" className="atlas-inline-link" aria-expanded={expandedSchedule}
+                  onClick={() => setExpandedSchedule(!expandedSchedule)}>
+                  {expandedSchedule ? "Show fewer payments" : "View all " + schedule.payments.length + " payments"}
+                </button>}
+                {schedule.charges.length > 0 && <p className="muted">{schedule.charges.length} scheduled card {schedule.charges.length === 1 ? "charge" : "charges"} · {money(sum(schedule.charges.map(item => item.amount)))} before settlement</p>}
                 <div className="atlas-21-pane-foot">
                   <button type="button" className="atlas-inline-link" onClick={() => navigate("Payment calendar")}>
                     Open payment calendar <Icon name="right" />

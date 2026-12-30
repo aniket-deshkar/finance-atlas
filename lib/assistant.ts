@@ -80,7 +80,8 @@ export function localAnswer(question: string, facts: Fact[]) {
   const selected = facts.map(fact => ({...fact, values: Object.fromEntries(Object.entries(fact.values).filter(([key]) => !matching.length || matching.includes(key)))}))
     .filter(fact => Object.keys(fact.values).length > 0);
   if (!selected.length) return {answer: "Attach a relevant page to see its figures on this device. Connect a cloud model in Settings for open-ended questions.", references: []};
-  return {answer: selected.map(fact => (Object.hasOwn(fact.values, "netWorth") && fact.asOf ? "Net worth as of " + fact.asOf :
-    fact.start + " to " + fact.end) + "\n" + formatFact(fact, false)).join("\n\n"),
+  const answers = selected.map(fact => (Object.hasOwn(fact.values, "netWorth") && fact.asOf ? "Net worth as of " + fact.asOf :
+    fact.start + " to " + fact.end) + "\n" + formatFact(fact, false));
+  return {answer: [...new Set(answers)].join("\n\n"),
     references: selected.map(fact => fact.ref)};
 }

@@ -2,7 +2,7 @@
 
 **What if your financial life could answer back?** Bank accounts, card statements, due dates and savings goals often live in different places. Finance Atlas explores how to bring them into a private workspace, and how an assistant can help explain the numbers.
 
-Explore the [interactive fictional-data demo](https://finance-atlas-demo-28fd15da.web.app/) or open the [private workspace](https://myatlas.web.app/). The demo runs the real workspace on a separate browser origin with sample records, no login and on-device Assistant answers. Changes stay in the visitor's browser; do not enter real financial information. Cloud AI and owner backup are disabled in the demo. The private workspace supports on-device use; its Google-backed cloud features are restricted to the configured owner.
+Explore the [interactive fictional-data demo](https://finance-atlas-demo-28fd15da.web.app/) or open the [private workspace](https://myatlas.web.app/). The demo runs the real workspace on a separate browser origin with sample records, no login and no Assistant. Changes stay in the visitor's browser; do not enter real financial information. Cloud AI and owner backup are disabled in the demo. The private workspace supports on-device use; its Google-backed cloud features are restricted to the configured owner.
 
 ![Workspace welcome screen](docs/screenshots/welcome.png)
 
@@ -17,9 +17,9 @@ Financial records and documents entered in the private workspace are stored encr
 
 A Next.js personal finance workspace with an encrypted local vault. The financial workflows were ported from Finance_Atlas_v10.html into shared TypeScript calculations and dedicated React screens.
 
-The homepage follows v10's liquid-balance hero, income/spending/savings summaries, cash-flow chart, spending mix, budget, EMI and card dues, recent activity and goals. Each card links to its detailed screen. A shared light/dark palette covers navigation, forms, menus and reports; change it in Data & settings. A Back button returns to the previous section, and the sidebar can be collapsed with its arrow or in navigation settings. The nonfinancial theme preference is remembered for the lock screen. Consistent entrance, hover and chart effects respect reduced-motion preferences and the Reduce animations setting. Decorative finance graphics move with page scrolling in browsers that support scroll-driven animations, with a static fallback.
+The dashboard separates known net worth from the history of accounts and investments. The 14-day cash coverage includes every scheduled cash payment from today through day 13, with upcoming card charges shown separately. The projected surplus uses the selected reporting cycle.
 
-The [product, Firebase, connector and AI implementation plan](docs/PRODUCT-AND-CLOUD-PLAN.md) records the proposed stages, public-demo privacy model, Gmail/SMS constraints and current gaps. Creating the registered Firebase web app has not connected those services to the local app.
+**Settings → Preferences** contains appearance, reporting and advanced navigation options. Choose **Reduce animations** to limit motion. Use **Transactions → Categories and templates** to manage entry tools, **Reconciliation → Statement automation** for matching rules and **Monthly report** for printing and exports.
 
 ## Run locally
 
@@ -47,7 +47,7 @@ Run `npm run eval` for the unit, browser and API-to-ADK checks. The [QA and eval
 | Documents | Local CSV and PDF extraction, password prompts, encrypted originals, statement matching and opt-in verified bank CSV posting |
 | Tax, investments and vehicles | Salary and interest tax estimates, portfolio activity and dated valuations, scheme comparison, vehicle expense links and renewal reminders |
 | Assistant | Floating and full-page conversation, transaction and reminder drafts for review, contextual figures, local history and optional cloud replies with Vertex models |
-| Settings | Appearance and navigation, finance and automation, AI models and usage, and data and backup |
+| Settings | Preferences, Security & data, Reminders, Assistant & privacy. The demo offers Preferences and Reminders. |
 
 Recorded transactions and settled payment history use reversal records for financial corrections. A plan's changed EMI amount applies to future installments. Its schedule continues to show each recorded installment's original value. Money Given plans are excluded from personal debt and EMI totals. Their real bank debits and charges on your cards still affect those accounts.
 
@@ -55,13 +55,13 @@ Reporting mode controls the period used by transactions, budgets, EMI totals and
 
 ## Import existing data
 
-In **Settings → Data, backup & security**, preview a Finance Atlas version 1 JSON backup or a legacy full ZIP archive. Unknown extension fields are retained. Known insurance/other category aliases are consolidated and their budget allocations are combined. An EMI Control Room backup can also be previewed when this workspace has no EMI plans.
+In **Settings → Security & data**, preview a Finance Atlas version 1 JSON backup or a legacy full ZIP archive. Unknown extension fields are retained. Known insurance/other category aliases are consolidated and their budget allocations are combined.
 
-Review the preview and choose **Replace local workspace** to apply it. An encrypted local recovery snapshot is taken before replacement. Use the legacy ZIP archive when migrating receipts, because older plain JSON backups do not contain the legacy browser's attachment store.
+Review the preview and choose **Replace local ledger** to apply it. An encrypted local recovery snapshot is taken before replacement. Use the legacy ZIP archive when migrating receipts, because older plain JSON backups do not contain the legacy browser's attachment store.
 
 Encrypted restore accepts this app's portable vault snapshots and the legacy `finance-atlas-enc-v1` backup format. Provide the backup's own passphrase. Restore is previewed before replacement.
 
-Open **Transactions → Import bank or card statement**, or **Card statements → Import card transactions**. Choose the account, confirm the columns and date order, then preview the rows. Review the category and transaction type, link an existing entry, or leave the row out. Likely transfers and repayments require review. The original is stored encrypted in Documents.
+Open **Reconciliation → Import a statement**, or **Card statements → Import card transactions**. Choose the account, confirm the columns and date order, then preview the rows. Review the category and transaction type, link an existing entry, or leave the row out. Likely transfers and repayments require review. The original is stored encrypted in Documents.
 
 CSV files support ISO, named-month and numeric dates, up to 3 MB and 5,000 rows. A numeric date such as 05/11/2026 follows the selected date order. Text PDFs up to 12 MB can be imported when the rows contain recognizable dates, descriptions and explicit debit or credit indicators. Password-protected PDFs open with the issuer’s password on the device. Use the issuer’s CSV export for scanned or unsupported layouts.
 
@@ -72,13 +72,15 @@ The vault uses AES-256-GCM and a passphrase-derived PBKDF2-SHA256 key with 600,0
 **Documents** keeps new originals, extracted text and
 import review results in an encrypted device store. The Assistant's local
 conversation history uses the same device store. Ledger backups cover your
-financial records. In **Settings → Data, backup & security**, download a separate
+financial records. In **Settings → Security & data**, download a separate
 encrypted device backup for originals, extracted records, and Assistant history.
 Restore it with the original vault passphrase into an empty device library.
 
-Finance Atlas creates local encrypted recovery copies automatically on unlock and after saves. To keep an additional copy outside app storage, open **Encrypted ledger backups → Choose backup folder** and grant folder access. Folder copies use encrypted `.atlasenc` files and are verified after writing. Copies run daily and after changes while the workspace is open and unlocked.
+In **Settings → Security & data**, choose **Save encrypted ledger** and **Save device library**. Keep both files and their original passphrase somewhere safe outside browser storage. Use **Restore a backup** to preview and replace the ledger. Select **Documents and chat** to restore the library separately. Replacing the ledger leaves the existing device library in place.
 
-Encrypted browser recovery snapshots retain up to 25 local versions. Clearing site data can erase both the vault and these recovery copies. The passphrase is required for encrypted restore. Downloadable JSON, CSV, XLSX and ZIP exports are readable files. Receipt ZIP archives include binary files and a manifest. The encrypted vault is limited to 30 MB, with up to 100 receipts totalling 15 MB. Each receipt is limited to 4 MB. XLSX reports support 100,000 rows per sheet; the JSON backup retains the complete workspace.
+New private vaults default to a 15-minute inactivity lock with refresh resume off. Existing vaults keep their preferences. Create a recovery key before losing access. On the same device, choose **Forgot passphrase? Use recovery key**. After unlocking, select **Change passphrase** and **Use recovery key instead**. Re-enroll passkeys and create a fresh recovery key after changing your passphrase. The recovery key requires local vault data and cannot open a portable backup.
+
+Encrypted browser recovery snapshots retain up to 25 local versions. Clearing site data can erase both the vault and these recovery copies. The passphrase is required for encrypted restore. Downloadable JSON, CSV, XLSX and ZIP exports are readable files. Receipt ZIP archives include binary files and a manifest. The encrypted vault is limited to 30 MB, with up to 100 receipts totalling 15 MB. Each receipt is limited to 4 MB. XLSX reports support 100,000 rows per sheet.
 
 In-app reminders show recorded/scheduled data. System reminders require explicit notification permission and run while the workspace is active. Auto-debit matching associates an actual recorded debit with one uniquely matching scheduled occurrence.
 
@@ -88,7 +90,7 @@ Run `npm.cmd run check`, `npm.cmd test`, `npm.cmd run build`, then `npm.cmd run 
 
 The browser check covers all screens at desktop/mobile widths, bills and cleared payments, personal EMIs, Money Given recoveries, budget persistence, card settlement, encrypted restore, reload, wrong passphrases, stale writes and outbound request checks.
 
-Financial corrections preserve settled records. Removing unused configuration records and receipt files creates a local recovery checkpoint first. Keyboard shortcuts include N for a new transaction, P for privacy and 1–0 for the first ten visible sections. Theme controls live in Data & settings.
+Financial corrections preserve settled records. Removing unused configuration records and receipt files creates a local recovery checkpoint first. Keyboard shortcuts include N for a new transaction, P for privacy and 1–0 for the first ten visible sections. Theme controls live in Settings → Preferences.
 
 To include the independent comparison with the supplied legacy app, set `ATLAS_LEGACY_HTML` to the path of Finance_Atlas_v10.html before running the tests. The comparison uses synthetic entries and the legacy pure calculation functions. Additional regressions cover short months, reversals, immutable history, auto-debit ambiguity, card cycles, salary funding, card credit assets, receipt archive integrity and workbook safety. Reconcile your authoritative bank balances and statements when reviewing your real imported ledger.
 

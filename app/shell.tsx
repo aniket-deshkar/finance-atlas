@@ -170,8 +170,8 @@ export function Sidebar({available, view, collapsed, hasSidebar, busy, drawer, p
         </button>}
         {available.includes("Assistant") && button("Assistant")}
         {button("Data & settings")}
-        <button className="lock" aria-label="Lock workspace" title="Lock workspace" disabled={busy} onClick={lock}>
-          <span className="atlas-nav-icon" data-tone="rose"><Icon name="lock" /></span><span className="nav-label">Lock workspace</span></button>
+        {process.env.NEXT_PUBLIC_ATLAS_DEMO !== "true" && <button className="lock" aria-label="Lock workspace" title="Lock workspace" disabled={busy} onClick={lock}>
+          <span className="atlas-nav-icon" data-tone="rose"><Icon name="lock" /></span><span className="nav-label">Lock workspace</span></button>}
       </div>
     </aside>
   </>;

@@ -72,26 +72,30 @@ export function Welcome(props: WelcomeProps) {
   const cooldownSeconds = lockoutUntil > now ? Math.ceil((lockoutUntil - now) / 1000) : 0;
   const unlocking = existing || remoteVault;
   const title = checking ? "Open Finance Atlas" : remoteVault ? "Unlock your cloud workspace" : existing ? "Unlock your workspace" : "Create a workspace";
-  const description = checking ? "Checking for an encrypted vault on this device." : unlocking
-    ? "Sign in with Google or unseal your device vault locally."
-    : "Sign in with Google for cloud backup & AI, and seal your local vault.";
+  const description = checking ? "Checking this device…" : remoteVault
+    ? "Enter the vault passphrase to open your encrypted cloud copy."
+    : existing ? "Enter your passphrase to open the vault on this device."
+    : "Your records are encrypted on this device. Save your passphrase somewhere safe.";
   const strength = !unlocking ? strengthInfo(draft) : {level: 0, label: ""};
   const checkCaps = (event: KeyboardEvent<HTMLInputElement>) => setCapsLock(event.getModifierState("CapsLock"));
 
   function applyGenerated() {
     const generated = generateStrongPassphrase();
     setDraft(generated);
-    setRevealed(true);
+    setRevealed(false);
+    setCopiedGenerated(false);
     const passInput = document.getElementById("vault-passphrase") as HTMLInputElement | null;
     const confirmInput = document.getElementById("vault-confirm") as HTMLInputElement | null;
     if (passInput) passInput.value = generated;
-    if (confirmInput) confirmInput.value = generated;
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(generated).then(() => {
-        setCopiedGenerated(true);
-        window.setTimeout(() => setCopiedGenerated(false), 2200);
-      }).catch(() => {});
-    }
+    if (confirmInput) confirmInput.value = "";
+  }
+
+  async function copyPassphrase() {
+    try {
+      await navigator.clipboard.writeText(draft);
+      setCopiedGenerated(true);
+      window.setTimeout(() => setCopiedGenerated(false), 2200);
+    } catch { window.alert("Copy unavailable. Use Show passphrase to copy it manually."); }
   }
 
   return <main className="atlas-welcome" data-state={checking ? "checking" : unlocking ? "unlock" : "create"}>
@@ -113,15 +117,10 @@ export function Welcome(props: WelcomeProps) {
     >
       <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
       <div className="atlas-welcome-editorial">
-        <span className="atlas-welcome-badge"><i className="atlas-editions-dot" aria-hidden="true" />Local-first encrypted vault · Edition 02</span>
-        <h2>Private ledger. Zero lock-in.</h2>
-        <p>Track bank accounts, credit cards, statements, and goals inside an AES-256-GCM vault sealed right on this device.</p>
+        <h2>Know what’s next.</h2>
+        <p>See your balances, upcoming payments and savings in one private workspace.</p>
       </div>
-      <ul className="atlas-welcome-pillars">
-        <li><span className="atlas-pillar-icon" data-tone="emerald"><Icon name="shield" /></span><span>AES-256-GCM encryption · 600k PBKDF2 rounds</span></li>
-        <li><span className="atlas-pillar-icon" data-tone="sky"><Icon name="file" /></span><span>Automatic bank &amp; credit card statement mapping</span></li>
-        <li><span className="atlas-pillar-icon" data-tone="violet"><Icon name="sparkle" /></span><span>Automatic encrypted Google Cloud sync &amp; AI</span></li>
-      </ul>
+      <div className="atlas-entry-trust"><Icon name="shield" />Encrypted on this device</div>
     </motion.section>
 
     <section className="atlas-welcome-entry" aria-labelledby="atlas-welcome-title">
@@ -152,7 +151,7 @@ export function Welcome(props: WelcomeProps) {
               </button>}
             </div> : <>
               <button type="button" disabled={busy} onClick={connect}><GoogleMark /> Continue with Google</button>
-              <small>Native Google sign-in for encrypted cloud sync &amp; AI. Your vault passphrase never leaves this device.</small>
+              <small>Optional sync for the configured owner. Google sign-in still requires your vault passphrase.</small>
             </>}
           </div>}
           {unlocking && hasPasskey && unlockPasskey && !recoveryMode && (
@@ -167,10 +166,10 @@ export function Welcome(props: WelcomeProps) {
             }} aria-describedby="atlas-welcome-note">
               <div className="atlas-welcome-field">
                 <label htmlFor="vault-recovery">Recovery key</label>
-                <input id="vault-recovery" name="recoveryKey" type="text" required minLength={20} maxLength={64}
+                <input id="vault-recovery" name="recoveryKey" type="password" required minLength={20} maxLength={64}
                   autoComplete="off" spellCheck={false} disabled={busy} placeholder="ATLAS-XXXX-XXXX-..."
                   value={recoveryCode} onChange={event => setRecoveryCode(event.target.value)} />
-                <small>One-time recovery key saved from Security settings.</small>
+                <small>Use the recovery key created on this device.</small>
               </div>
               {error && <p className="error atlas-welcome-error" role="alert">{error}</p>}
               <button type="submit" className="primary atlas-welcome-submit" disabled={busy || cooldownSeconds > 0}>
@@ -186,15 +185,16 @@ export function Welcome(props: WelcomeProps) {
               <div className="atlas-welcome-field">
                 <div className="atlas-field-label-row">
                   <label htmlFor="vault-passphrase">Vault passphrase</label>
+                  {!unlocking && draft && <button type="button" className="atlas-generate-pill" disabled={busy} onClick={copyPassphrase}>{copiedGenerated ? "Copied" : "Copy"}</button>}
                   {!unlocking && <button type="button" className="atlas-generate-pill" disabled={busy} onClick={applyGenerated}>
-                    <Icon name={copiedGenerated ? "check" : "key"} /><span>{copiedGenerated ? "Copied strong key" : "Generate"}</span>
+                    <Icon name="key" /><span>Generate</span>
                   </button>}
                 </div>
                 <div className="atlas-welcome-password">
                   <input id="vault-passphrase" name="passphrase" type={revealed ? "text" : "password"} required minLength={unlocking ? 1 : 12}
                     maxLength={128} autoComplete={unlocking ? "current-password" : "new-password"} aria-invalid={Boolean(error)}
                     aria-describedby={!unlocking ? "atlas-passphrase-hint" : undefined} spellCheck={false} disabled={busy || cooldownSeconds > 0}
-                    onChange={event => {if (!unlocking) setDraft(event.target.value);}}
+                    onChange={event => {if (!unlocking) {setDraft(event.target.value);setCopiedGenerated(false);}}}
                     onKeyUp={checkCaps} onKeyDown={checkCaps} />
                   <button type="button" aria-label={revealed ? "Hide passphrase" : "Show passphrase"} aria-pressed={revealed}
                     onClick={() => setRevealed(value => !value)}><Icon name={revealed ? "eyeOff" : "eye"} /></button>

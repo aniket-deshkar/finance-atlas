@@ -7,7 +7,7 @@ import { SlidingTabs, StatusBadge } from "./components-21st";
 import { dayShift, field, hasReversal, kinds, minor, money, reportPeriod, row, type Entry } from "../lib/ledger";
 import { billRows, confirmScheduled, linkExistingBill, postedRows, reverseEntry, splitPayment } from "../lib/finance";
 import {collectionTag, transactionTags} from "../lib/finance-answers";
-import { accountName, amount, Editor, Input, Panel, Select, Table, value, type FeatureProps } from "./feature-ui";
+import { accountName, amount, dateText, Editor, Input, Panel, Select, Table, value, type FeatureProps } from "./feature-ui";
 import { Icon } from "./icons";
 
 export function LedgerHistory(props: FeatureProps & {search: string; clearSearch: () => void; openReceipts: () => void}) {
@@ -31,7 +31,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
   const matches = detail ? billRows(ledger, dayShift(detail.date, -32), dayShift(detail.date, 32), asOf).filter(b => !b.paid && !b.transaction) : [];
   const filtersActive = Boolean(type || source || accountType || sort !== "latest" || allDates);
   const resetFilters = () => {setType("");setSource("");setAccountType("");setSort("latest");setAllDates(false);setPage(0);};
-  return <><Panel title="Transaction history" subtitle="Explore your money movements and select an entry for details." action={<button onClick={() => setSplit(true)}><Icon name="sliders" /><span>Split payment</span></button>}>
+  return <><div className="atlas-ledger"><Panel title="Activity" action={<button onClick={() => setSplit(true)}><Icon name="sliders" /><span>Split payment</span></button>}>
     {search && <div className="atlas-search-chip"><Icon name="search" /><span>Results for “{search}”</span><button type="button" onClick={clearSearch}><Icon name="close" /><span>Clear search</span></button></div>}
     <div className="atlas-explore-toolbar"><SlidingTabs
       variant="capsule"
@@ -61,7 +61,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
       const isOutflow = entry.type === "expense" && !entry.reversal && entry.signed > 0;
       const amountText = (isInflow ? "+" : isOutflow ? "−" : "") + money(entry.signed);
       const txIcon = entry.type === "income" ? "income" : entry.type === "refund" ? "refresh" : entry.type === "transfer" ? "transfer" : entry.type === "cardPayment" ? "card" : "expense";
-      return <tr key={entry.id}><td><div className="atlas-tx-lead"><span className="atlas-tx-avatar" data-kind={entry.type} aria-hidden="true"><Icon name={txIcon} /></span><div><strong>{labelText}</strong><small>{entry.date}</small>
+      return <tr key={entry.id}><td><div className="atlas-tx-lead"><span className="atlas-tx-avatar" data-kind={entry.type} aria-hidden="true"><Icon name={txIcon} /></span><div><strong>{labelText}</strong><small>{dateText(entry.date)}</small>
         {(entry.person || entry.collection) && <small>{[entry.person, entry.collection && "#" + entry.collection].filter(Boolean).join(" · ")}</small>}</div></div></td><td>{kinds[entry.type]}<small>{entry.category}</small></td>
         <td>{accountName(ledger, entry.accountId)}{entry.toId && <small>→ {accountName(ledger, entry.toId)}</small>}</td><td className={"number" + (isInflow ? " atlas-amt-pos" : "")}>{amountText}</td>
         <td><StatusBadge tone={badgeTone} dot>{statusText}</StatusBadge></td>
@@ -70,7 +70,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
     : <div className="atlas-explore-empty"><strong>Nothing to show yet</strong><p>{allDates ? "No entries match these filters." : "No matching entries in this reporting period."}</p>{filtersActive && <button type="button" onClick={resetFilters}><Icon name="refresh" /><span>Clear filters</span></button>}</div>}
     {pages > 1 && <div className="pagination"><span>{entries.length} matching entries · page {current + 1} of {pages}</span>
       <button disabled={current === 0} onClick={() => setPage(current - 1)}><Icon name="left" /><span>Previous</span></button><button disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}><span>Next</span><Icon name="right" /></button></div>}
-  </Panel>
+  </Panel></div>
   {detail && !operation && <Editor title="Transaction details" {...props} close={() => setSelected(null)}>
     <dl className="compact-details"><dt>Description</dt><dd>{detail.note || kinds[detail.type]}</dd><dt>Amount</dt><dd>{money(minor(detail.amount))}</dd>
       <dt>Date</dt><dd>{detail.date}</dd><dt>Account</dt><dd>{accountName(ledger, detail.accountId)}</dd><dt>Category</dt><dd>{detail.category || kinds[detail.type]}</dd>

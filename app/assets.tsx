@@ -78,6 +78,10 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
   const [priceMessage, setPriceMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const summary = portfolio(ledger,asOf);
+  const priceAge = (date: string) => {
+    const days = (Date.parse(asOf) - Date.parse(date)) / 86400000;
+    return days === 0 ? "Today" : days === 1 ? "1 day ago" : days + " days ago";
+  };
   const autoQuote = row(ledger.settings.marketQuotes).auto === true;
   const ref = useRef<AbortController | null>(null);
   useEffect(() => () => ref.current?.abort(), []);
@@ -109,7 +113,7 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
         (!item.quote || field(item.quote,"date") < dayShift(asOf,-1)))) void refresh();
   });
   useEffect(() => {if(autoQuote) refreshOnOpen();}, [autoQuote]);
-  return <div className="stack"><Panel title="Portfolio" action={<div className="button-row">
+  return <div className="stack"><Panel title="Portfolio" subtitle={"Valuation as of " + asOf} action={<div className="button-row">
     <button onClick={openDocuments}><Icon name="file" /><span>Open statements</span></button><button onClick={() => setEdit({type:"holding"})} className="primary"><Icon name="plus" /><span>Add instrument</span></button></div>}>
     <div className="atlas-stat-grid"><div>Current cost basis <strong data-sensitive>{money(summary.invested)}</strong></div>
       <div>Market value of priced positions <strong data-sensitive>{money(summary.marketValue)}</strong></div>
@@ -124,7 +128,7 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
     <Table headers={["Instrument", "Units", "Cost basis", "Value and price date", "Realised P/L", "Dividends", "Actions"]}>
       {summary.positions.map(item => <tr key={field(item.asset,"id")}><td><strong>{field(item.asset,"name")}</strong><br /><small>{field(item.asset,"kind")}</small>{item.invalid && <p>Review trade quantities.</p>}</td>
         <td data-sensitive>{item.quantity / unitsScale}</td><td data-sensitive>{money(item.cost)}</td><td data-sensitive>{item.worth === null ? "Price required" :
-          <>{money(item.worth)}<br /><small>{field(item.quote!,"date")} · {field(item.quote!,"source")}</small></>}</td>
+          <>{money(item.worth)}<br /><small>{field(item.quote!,"date")} · {priceAge(field(item.quote!,"date"))} · {field(item.quote!,"source")}</small></>}</td>
         <td data-sensitive>{money(item.realised)}</td><td data-sensitive>{money(item.dividends)}</td><td><div className="button-row">
           <button onClick={() => setEdit({type:"holding",item:item.asset})}>Edit</button>
           <button onClick={() => setEdit({type:"event",item:item.asset})}>Add activity</button>

@@ -38,8 +38,8 @@ export function InstitutionMark({account}: {account: Account}) {
     : <Icon name={account.type === "credit" ? "card" : account.type === "bank" ? "bank" : "wallet"} />}</span>;
 }
 
-export function AccountCard({account, ledger, asOf, amount, edit, statements}: {
-  account: Account; ledger: Ledger; asOf: string; amount: number; edit: () => void; statements: () => void;
+export function AccountCard({account, ledger, asOf, amount, edit, confirm, statements}: {
+  account: Account; ledger: Ledger; asOf: string; amount: number; edit: () => void; confirm: () => void; statements: () => void;
 }) {
   const card = account.type === "credit";
   const cardNetwork = card ? network(account) : undefined;
@@ -58,7 +58,8 @@ export function AccountCard({account, ledger, asOf, amount, edit, statements}: {
       <meter aria-label="Credit limit used" min={0} max={usage.limit} value={Math.min(usage.limit, Math.max(0, usage.used))} />
       <small>{money(Math.max(0, usage.available))} available of {money(usage.limit)}</small>
     </div>}
-    <div className="button-row"><button type="button" onClick={edit}><Icon name="edit" /><span>Edit / confirm balance</span></button>
+    <div className="button-row"><button type="button" onClick={edit} aria-label={"Edit account " + account.name}><Icon name="edit" /><span>Edit</span></button>
+      <button type="button" onClick={confirm} aria-label={"Confirm balance for " + account.name}>Confirm balance</button>
       {card && <button type="button" onClick={statements}><Icon name="receipt" /><span>Statements</span></button>}</div>
   </article>;
 }

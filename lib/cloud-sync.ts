@@ -32,7 +32,8 @@ export async function publishSnapshot(local: Envelope, expected: string | null, 
       "X-Atlas-Salt": base64(local.salt), "X-Atlas-IV": base64(local.iv)}
   });
   if (response.status === 409) return false;
-  const result = await checkedJson<{revision: string}>(response);
+  const result = await checkedJson<{revision: string; status?: string}>(response);
   if (result.revision !== local.revision) throw Error("Cloud sync did not confirm this revision.");
+  if (result.status === "replay") return (await readHead(signal))?.revision === local.revision;
   return true;
 }

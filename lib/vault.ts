@@ -104,28 +104,59 @@ export async function hasDeviceRecords(salt: Uint8Array<ArrayBuffer>): Promise<b
   } finally { db.close(); }
 }
 
-export async function deviceRecord<T>(scope: string, id: string, key: CryptoKey, value?: T): Promise<T | undefined> {
+// The IV changes on each write, including for pre-existing records without version fields.
+const deviceVersion = (record?: SealedRecord) => record ? base64(record.iv) : null;
+
+export async function readDeviceState<T>(scope: string, id: string, key: CryptoKey) {
   const db = await database();
   const recordId = scope + "/" + id;
-  const additionalData = deviceAad(recordId);
   try {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const sealed = value === undefined ? undefined : {
-      iv, data: await crypto.subtle.encrypt({name: "AES-GCM", iv, additionalData}, key, new TextEncoder().encode(JSON.stringify(value)))
-    };
     const result = await new Promise<SealedRecord | undefined>((resolve, reject) => {
-      const tx = db.transaction(recordsStore, sealed ? "readwrite" : "readonly");
-      const collection = tx.objectStore(recordsStore);
-      const request = sealed ? collection.put(sealed, recordId) : collection.get(recordId);
-      tx.oncomplete = () => resolve(sealed ? undefined : request.result);
-      tx.onabort = tx.onerror = () => reject(tx.error ?? Error("Local storage could not be updated."));
+      const tx = db.transaction(recordsStore, "readonly");
+      const request = tx.objectStore(recordsStore).get(recordId);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error ?? Error("Local storage could not be read."));
     });
-    if (sealed && typeof window !== "undefined") window.dispatchEvent(new Event("atlas-device-records-changed"));
-    if (!result) return value;
-    const clear = await crypto.subtle.decrypt({name: "AES-GCM", iv: result.iv, additionalData}, key, result.data);
-    try {return JSON.parse(decoder.decode(clear)) as T;}
+    if (!result) return {version:null, value:undefined};
+    const clear = await crypto.subtle.decrypt({name:"AES-GCM", iv:result.iv, additionalData:deviceAad(recordId)}, key, result.data);
+    try {return {version:deviceVersion(result), value: JSON.parse(decoder.decode(clear)) as T};}
     finally {new Uint8Array(clear).fill(0);}
   } finally {db.close();}
+}
+
+export type DeviceUpdate = {
+  scope: string;
+  id: string;
+  expected: string | null;
+  records: {name:string; sealed:SealedRecord}[];
+};
+
+export async function prepareDeviceUpdate(scope: string, key: CryptoKey, id: string, expected: string | null,
+  value: unknown, original?: {id:string; data:string}): Promise<DeviceUpdate> {
+  async function seal(record: string, content: unknown) {
+    const name = scope + "/" + record;
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const bytes = encoder.encode(JSON.stringify(content));
+    try {
+      const data = await crypto.subtle.encrypt({name:"AES-GCM", iv, additionalData:deviceAad(name)}, key, bytes);
+      return {name, sealed:{iv, data}};
+    } finally {bytes.fill(0);}
+  }
+  const records = [await seal(id, value)];
+  if (original) records.push(await seal("original-" + original.id, original.data));
+  return {scope,id,expected,records};
+}
+
+export async function commitDeviceUpdate(update: DeviceUpdate) {
+  await commitWorkspace(undefined, update);
+  return deviceVersion(update.records[0].sealed);
+}
+
+export async function deviceRecord<T>(scope: string, id: string, key: CryptoKey, value?: T): Promise<T | undefined> {
+  const state = await readDeviceState<T>(scope, id, key);
+  if (value === undefined) return state.value;
+  await commitDeviceUpdate(await prepareDeviceUpdate(scope, key, id, state.version, value));
+  return value;
 }
 
 export async function exportDeviceRecords(salt: Uint8Array<ArrayBuffer>, key: CryptoKey) {
@@ -187,6 +218,11 @@ export async function restoreDeviceRecords(text: string, passphrase: string, tar
   if (!Array.isArray(records) || !records.length || records.length > deviceRecordLimit ||
     records.some(record => !record || typeof record.id !== "string" || !validDeviceId(record.id) || typeof record.json !== "string") ||
     new Set(records.map(record => record.id)).size !== records.length) throw Error("The device backup contains unsupported records.");
+  for (const record of records) {
+    const value = JSON.parse(record.json);
+    if (record.id === "document-index" && !Array.isArray(value)) throw Error("Invalid document index.");
+    if (record.id.startsWith("original-") && typeof value !== "string") throw Error("Invalid document data.");
+  }
   const scope = base64(target.salt), sealed: {id: string; value: SealedRecord}[] = [];
   for (const record of records) {
     signal.throwIfAborted();
@@ -252,7 +288,7 @@ export async function decryptVault(envelope: Envelope, key: CryptoKey): Promise<
   finally { new Uint8Array(bytes).fill(0); }
 }
 
-export async function saveVault(ledger: Ledger, key: CryptoKey, salt: Uint8Array<ArrayBuffer>, expected: string | null): Promise<Envelope> {
+export async function saveVault(ledger: Ledger, key: CryptoKey, salt: Uint8Array<ArrayBuffer>, expected: string | null, update?: DeviceUpdate): Promise<Envelope> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const bytes = new TextEncoder().encode(JSON.stringify(ledger));
   if (bytes.length > 30_000_000) throw new Error("The workspace exceeds 30 MB. Export an archive and remove older receipt files before saving.");
@@ -261,33 +297,56 @@ export async function saveVault(ledger: Ledger, key: CryptoKey, salt: Uint8Array
     ciphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv, additionalData: aad}, key, bytes);
   } finally { bytes.fill(0); }
   const next: Envelope = { version: 1, revision: crypto.randomUUID(), salt, iv, ciphertext };
-  await installVault(next, expected);
+  await commitWorkspace({next, expected}, update);
   return next;
 }
 
 // Callers changing the vault from a cloud snapshot must decrypt and validate it first.
 export async function installVault(next: Envelope, expected: string | null): Promise<void> {
+  await commitWorkspace({next, expected});
+}
+
+// Prepare all encrypted bytes before starting IndexedDB. Posting rows, their review
+// outcomes and the original must all commit together or all remain unchanged.
+async function commitWorkspace(ledger?: {next: Envelope; expected: string | null}, update?: DeviceUpdate) {
   const db = await database();
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(storeName, "readwrite");
-      const objectStore = tx.objectStore(storeName);
-      const request = objectStore.get("ledger");
-      let conflict = false;
+      const tx = db.transaction(update ? [storeName, recordsStore] : storeName, "readwrite");
+      const workspace = tx.objectStore(storeName);
+      const request = workspace.get("ledger");
+      let conflict = "";
       tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(conflict
-        ? new Error("The workspace changed in another tab. Lock and reopen it before saving.")
-        : tx.error ?? new Error("The encrypted workspace could not be saved."));
+      tx.onabort = () => reject(conflict ? new Error(conflict) : tx.error ?? Error("The encrypted workspace could not be saved."));
       request.onsuccess = () => {
-        const existing = request.result as Envelope | undefined;
-        if ((existing?.revision ?? null) !== expected) {
-          conflict = true;
+        const current = request.result as Envelope | undefined;
+        if ((ledger && (current?.revision ?? null) !== ledger.expected) ||
+            (update && (!current || base64(current.salt) !== update.scope))) {
+          conflict = "The workspace changed in another tab. Lock and reopen it before saving.";
           tx.abort();
           return;
         }
-        objectStore.put(next, "ledger");
+        if (!update) {
+          if (ledger) workspace.put(ledger.next, "ledger");
+          return;
+        }
+        const records = tx.objectStore(recordsStore);
+        const check = records.get(update.scope + "/" + update.id);
+        check.onsuccess = () => {
+          if (deviceVersion(check.result) !== update.expected) {
+            conflict = "This device record changed in another tab. Lock and reopen before trying again.";
+            tx.abort();
+            return;
+          }
+          for (const item of update.records) records.put(item.sealed, item.name);
+          if (ledger) workspace.put(ledger.next, "ledger");
+        };
       };
     });
+    if (update && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("atlas-device-records-changed"));
+      if (update.id === "document-index") window.dispatchEvent(new Event("atlas-documents-changed"));
+    }
   } finally { db.close(); }
 }
 
@@ -511,12 +570,14 @@ export async function unlockWithRecoveryKey(envelope: Envelope, recoveryInput: s
  */
 export async function rekeyVaultPassphrase(
   envelope: Envelope,
-  currentPassphrase: string,
+  credential: string | {recoveryKey: string},
   nextPassphrase: string,
   extractable = false
 ): Promise<{envelope: Envelope; key: CryptoKey; ledger: Ledger}> {
   if (nextPassphrase.length < 12) throw new Error("Choose a new passphrase of at least 12 characters.");
-  const oldKey = await deriveKey(currentPassphrase, envelope.salt, false);
+  const oldKey = typeof credential === "string"
+    ? await deriveKey(credential, envelope.salt, false)
+    : await unlockWithRecoveryKey(envelope, credential.recoveryKey);
   let ledger: Ledger;
   try {
     ledger = await decryptVault(envelope, oldKey);
@@ -545,6 +606,7 @@ export async function rekeyVaultPassphrase(
     ciphertext: newCiphertext
   };
 
+  await decryptVault(nextEnvelope, newKey);
   const oldScope = base64(envelope.salt);
   const newScope = base64(newSalt);
   const db = await database();
@@ -599,13 +661,26 @@ export async function rekeyVaultPassphrase(
           tx.abort();
           return;
         }
-        ledgerStore.put(nextEnvelope, "ledger");
-        for (const item of migratedRecords) {
-          devStore.delete(item.oldKeyName);
-          devStore.put(item.value, item.newKeyName);
-        }
-        prefStore.delete("passkey/" + oldScope);
-        prefStore.delete(recoveryPrefix + oldScope);
+        const versions = new Map(oldRecords.map(item => [item.oldKeyName, deviceVersion(item.value)]));
+        const check = devStore.openCursor(scopeRange(oldScope));
+        check.onsuccess = () => {
+          const cursor = check.result;
+          if (cursor) {
+            const name = String(cursor.key);
+            if (versions.get(name) !== deviceVersion(cursor.value)) {conflict = true;tx.abort();return;}
+            versions.delete(name);
+            cursor.continue();
+            return;
+          }
+          if (versions.size) {conflict = true;tx.abort();return;}
+          ledgerStore.put(nextEnvelope, "ledger");
+          for (const item of migratedRecords) {
+            devStore.delete(item.oldKeyName);
+            devStore.put(item.value, item.newKeyName);
+          }
+          prefStore.delete("passkey/" + oldScope);
+          prefStore.delete(recoveryPrefix + oldScope);
+        };
       };
     });
   } finally {

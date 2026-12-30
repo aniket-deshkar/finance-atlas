@@ -3,7 +3,7 @@ import {base64, decodeStatementFile, detectStatementAccount, download, importSta
 import {merchantKey, readPdf, rowKey, statementCsvFromText, statementDraft, type DocumentKind, type ExtractedDocument} from "../lib/documents";
 import {rememberedCollections, suggestedCollection} from "../lib/finance-answers";
 import {field, minor, money, row, rows} from "../lib/ledger";
-import {deviceRecord} from "../lib/vault";
+import {commitDeviceUpdate, deviceRecord, prepareDeviceUpdate, readDeviceState} from "../lib/vault";
 import type {FeatureProps} from "./feature-ui";
 import {FileIntake, PdfUnlock} from "./file-intake";
 import {Icon} from "./icons";
@@ -14,16 +14,18 @@ const kinds: DocumentKind[] = ["Statement", "Tax evidence", "Policy", "Portfolio
 const statementText = (item: ExtractedDocument) => item.kind !== "Statement" ? "" :
   /\.(csv|tsv)$/i.test(item.name) ? item.pages[0] : /\.pdf$/i.test(item.name) ? statementCsvFromText(item.pages) : "";
 
-export async function saveDocumentIndex(scope: string, key: CryptoKey, batch: Batch) {
-  const commit = async () => {
-    const saved = await deviceRecord<Batch[]>(scope,"document-index",key) ?? [];
-    if (saved.length >= 100 && !saved.some(item => item.id === batch.id)) throw Error("This device library supports up to 100 documents.");
-    const next = [batch,...saved.filter(item => item.id !== batch.id)];
-    await deviceRecord(scope,"document-index",key,next);
-    window.dispatchEvent(new Event("atlas-documents-changed"));
-    return next;
-  };
-  return navigator.locks ? navigator.locks.request("atlas-documents-" + scope,commit) : commit();
+export async function prepareDocument(scope: string, key: CryptoKey, batch: Batch, original?: ArrayBuffer, isUpload = false) {
+  const {value:saved = [], version} = await readDeviceState<Batch[]>(scope, "document-index", key);
+  const previous = saved.find(item => item.id === batch.id);
+  if (isUpload && previous) throw Error("This file is already in Documents.");
+  if (saved.length >= 100 && !previous) throw Error("This device library supports up to 100 documents.");
+  if (previous?.accountId && previous.accountId !== batch.accountId) throw Error("This statement is assigned to another account.");
+  const outcomes = {...previous?.outcomes, ...batch.outcomes};
+  const merged = {...batch, outcomes, staged:batch.staged?.filter(line => !outcomes[rowKey(line)])};
+  const next = [merged,...saved.filter(item => item.id !== batch.id)];
+  const update = await prepareDeviceUpdate(scope,key,"document-index",version,next,
+    original ? {id:batch.id, data:base64(new Uint8Array(original))} : undefined);
+  return {next, update};
 }
 
 export function documentDigest(bytes: ArrayBuffer) {
@@ -91,12 +93,6 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
       window.removeEventListener("atlas-documents-changed",changed);};
   }, [scope, vaultKey, initialDocument]);
 
-  async function persist(batch: Batch) {
-    const next = await saveDocumentIndex(scope,vaultKey,batch);
-    indexRef.current = next;
-    if (alive.current) {setDocuments(next);setDoc(batch);}
-  }
-
   async function upload(files: File[]) {
     if (uploading.current || working || busy) return;
     uploading.current = true;
@@ -132,8 +128,11 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
           });}
           catch (error) {results.push(error instanceof Error ? error.message : "Review the statement format.");}
         }
-        await deviceRecord(scope, "original-" + id, vaultKey, base64(new Uint8Array(bytes)));
-        await persist({...record,staged});
+        const {next,update} = await prepareDocument(scope,vaultKey,{...record,staged},bytes,true);
+        if (!alive.current) break;
+        await commitDeviceUpdate(update);
+        indexRef.current = next;
+        if (alive.current) {setDocuments(next);setDoc(next[0]);}
         results.push(!pages.some(Boolean) ? file.name + " has no selectable text. Use a CSV or enter the records manually." :
           kind === "Statement" && !csv ? file.name + " saved for review. Use its CSV export to reconcile transactions." : file.name + " processed on this device.");
       } catch (error) {results.push(file.name + " · " + (error instanceof Error ? error.message : "Could not read file."));}
@@ -179,9 +178,9 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
         final = {...batch, accountId: target, staged: draft.filter(line => !existing.has(rowKey(line)) && !outcomes[rowKey(line)]), outcomes, at: new Date().toISOString()};
         if (!entries.some(line => line.selected || line.match)) return current;
         return importStatement(current, entries, batch.name, "", asOf, false);
-      }, true);
+      }, true, async () => (await prepareDocument(scope,vaultKey,final)).update);
       if (saved) {
-        await persist(final);setApproved([]);setAcceptedCollections({});
+        setDoc(final);setApproved([]);setAcceptedCollections({});
         setMessage(issues.length ? "Reconciliation finished for the reviewed rows. " + issues.length + " unreadable rows were excluded." :
           "Reconciliation finished. Review any unmatched rows below.");
       }

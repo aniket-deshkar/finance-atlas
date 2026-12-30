@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { amountFromInput, field, hasReversal, money, rows, type Ledger, type Row } from "../lib/ledger";
+import { balance, amountFromInput, field, hasReversal, money, rows, type Ledger, type Row } from "../lib/ledger";
 import {
   linkExistingBill, obligations, paymentModes, recordBill, recordEmi, recordPendingCard, saveTransaction,
   type Obligation, type Save
@@ -91,6 +91,11 @@ export function PaymentEditor({item, ledger, asOf, save, close, busy, error}: {
   const cash = ledger.accounts.filter(a => a.type !== "credit");
   const source = field(pending ?? {}, "accountId") || item.accountId || field(ledger.settings.salary as Row ?? {}, "accountId") || cash[0]?.id;
   const accounts = item.bill ? ledger.accounts : cash;
+  const [fundingId, setFundingId] = useState(source);
+  const [paymentAmount, setPaymentAmount] = useState((item.pending ? Number(item.pending.amount) : item.amount / 100).toFixed(2));
+  const funding = cash.find(account => account.id === fundingId);
+  const recorded = funding ? balance(ledger, funding, asOf) : 0;
+  const remaining = recorded - Math.round(Number(paymentAmount) * 100);
   const matching = item.statement ? ledger.transactions.filter(t => t.type === "cardPayment" && t.toId === item.statement?.cardId &&
     !hasReversal(ledger, t.id, asOf) && !((ledger.settings.cardStatementPayments as Row[] | undefined) ?? []).some(p => p.transactionId === t.id)) :
     item.bill ? ledger.transactions.filter(t => t.type === "expense" && t.date <= asOf && !t.serviceId && !t.billId && !t.loanId &&
@@ -118,11 +123,19 @@ export function PaymentEditor({item, ledger, asOf, save, close, busy, error}: {
     <p className="editor-note">{item.name} · due {dateText(item.date)} · {money(item.amount)}
       {item.impact === "card" && <small>A card charge increases the card balance. The card repayment is recorded separately.</small>}</p>
     {canPending && <Select name="status" label="Payment status" initial="cleared" options={[{id: "cleared", name: "Cleared — money has moved"}, {id: "pending", name: "Pending — awaiting settlement"}]} />}
-    <Input name="amount" label="Amount ₹" initial={(item.pending ? Number(item.pending.amount) : item.amount / 100).toFixed(2)} readOnly={Boolean(item.installment)} />
+    <label>Amount ₹<input name="amount" inputMode="decimal" required value={paymentAmount}
+      onChange={event => setPaymentAmount(event.target.value)} readOnly={Boolean(item.installment)} /></label>
     <Input name="initiatedDate" label="Initiated on" type="date" initial={field(pending ?? {}, "initiatedDate") || asOf} max={asOf} />
     <Input name="date" label="Cleared / posted on" type="date" initial={asOf} max={asOf} />
-    {item.impact !== "card" || item.bill ? <Select name="accountId" label="Payment account" initial={source} options={accounts.map(a => ({id: a.id, name: a.name}))} /> :
+    {item.impact !== "card" || item.bill ? <label>Payment account<select name="accountId" required value={fundingId} onChange={event => setFundingId(event.target.value)}>
+      <option value="">Choose…</option>
+      {accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+    </select></label> :
       <p className="editor-note">Posted to {accountName(ledger, item.accountId)}</p>}
+    {funding && item.impact !== "card" && /^\d{1,10}(\.\d{1,2})?$/.test(paymentAmount.trim()) &&
+      <p className="editor-note" aria-live="polite">Recorded today · {money(recorded)}
+        <small>After a new payment · {money(remaining)}{remaining < 0 ? " · Insufficient recorded cash" : ""}</small>
+      </p>}
     <Select name="mode" label="Payment mode" initial={field(pending ?? {}, "mode") || "Other"} options={paymentModes.map(mode => ({id: mode, name: mode}))} />
     <Input name="reference" label="Reference / UTR" initial={field(pending ?? {}, "reference")} required={false} maxLength={100} />
     {matching.length > 0 && <Select name="existing" label={item.bill ? "Link an existing expense" : "Link an existing repayment"} required={false}
