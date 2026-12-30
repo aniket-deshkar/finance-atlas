@@ -43,7 +43,7 @@ import {DynamicIsland} from "./dynamic-island";
 import {DisclosureDrawer, ViewStage} from "./motion-primitives";
 import {SlidingTabs} from "./components-21st";
 import {AccountCard, institutionOptions, networkOptions} from "./accounts";
-import {AutomationSettings, DocumentReviewCount, DocumentsView} from "./documents";
+import {AutomationSettings, StatementQueue, DocumentsView} from "./documents";
 import {InvestmentsView, PolicyResearch, TaxView, VehiclesView} from "./assets";
 import {demoLedger} from "../lib/demo";
 
@@ -1015,7 +1015,7 @@ export default function Page() {
         <SaveStatus message={notice} reduced={reduceMotion} /></DynamicIsland>}</AnimatePresence>
       <div className="atlas-dashboard-wrap" hidden={view !== "Overview"}><ViewStage viewKey="overview" reduced={reduceMotion}><Overview ledger={ledger} month={month} asOf={asOf} privacy={privacy} navigate={navigate} onImport={openImport} onSetup={quickEntry} firstRun={firstRun}
         onRestore={demoMode ? undefined : () => {restoreRequested.current = true;navigate("Data & settings", "security");}}
-        documentReview={view === "Overview" && !privacy && <DocumentReviewCount {...deviceProps} onOpen={openDocuments} />} attention={
+        documentReview={view === "Overview" && !privacy && <StatementQueue {...deviceProps} ledger={ledger} onOpen={id => navigate("Documents", id)} />} attention={
         <AttentionPanel {...featureProps} visible={view === "Overview"} open={briefOpen} onOpen={openBrief} onClose={() => setBriefOpen(false)}
           privacy={privacy} cloudMount={cloudMount}
           envelope={session.envelope} vaultKey={session.key} navigate={navigate} restore={restoreCloud} reissue={reissueCloudRevision} />
@@ -1044,11 +1044,13 @@ export default function Page() {
       {view === "12-month plan" && <ForecastView {...featureProps} />}
       {view === "Insights" && <InsightsView {...featureProps} />}
       {view === "Debt & credit" && <DebtView {...featureProps} />}
-      {view === "Reconciliation" && <><ReconcileView key={focusedCard} {...featureProps} {...deviceProps} initialAccount={focusedCard} /><details className="settings-disclosure atlas-tools"><summary>Statement automation <Icon name="down" /></summary><AutomationSettings {...featureProps} /></details></>}
+      {view === "Reconciliation" && <>
+        <StatementQueue {...deviceProps} ledger={ledger} onOpen={id => navigate("Documents", id)} />
+        <ReconcileView key={focusedCard} {...featureProps} {...deviceProps} initialAccount={focusedCard} /><details className="settings-disclosure atlas-tools"><summary>Statement automation <Icon name="down" /></summary><AutomationSettings {...featureProps} /></details></>}
       {view === "Cashback" && <RewardsView {...featureProps} />}
       {view === "Receipts" && <ReceiptsView {...featureProps} />}
       {view === "Monthly report" && <><ReportView {...featureProps} /><div className="atlas-report-exports"><SettingsExtras {...featureProps} section="exports" envelope={session.envelope} /></div></>}
-      {view === "Documents" && <DocumentsView {...featureProps} {...deviceProps} initialDocument={focusedCard} />}
+      {view === "Documents" && <DocumentsView key={focusedCard} {...featureProps} {...deviceProps} initialDocument={focusedCard} />}
       {view === "Tax" && <TaxView {...featureProps} {...deviceProps} openDocuments={openDocuments} />}
       {view === "Investments" && <InvestmentsView {...featureProps} openDocuments={openDocuments} />}
       {view === "Vehicles" && <VehiclesView {...featureProps} />}

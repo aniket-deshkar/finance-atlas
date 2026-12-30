@@ -50,10 +50,32 @@ export function useDocumentIndex(scope: string, key: CryptoKey) {
   return entries;
 }
 
-export function DocumentReviewCount({scope,vaultKey,onOpen}: {scope:string; vaultKey:CryptoKey; onOpen:()=>void}) {
-  const documents = useDocumentIndex(scope,vaultKey);
-  const count = documents.reduce((sum,item) => sum + (item.staged?.length ?? 0), 0);
-  return count > 0 && <p><button onClick={onOpen}>{count} imported {count === 1 ? "row needs" : "rows need"} review in Documents</button></p>;
+function pendingRows(batch: Batch, posted: Set<string>) {
+  return batch.staged?.filter(line => !batch.outcomes?.[rowKey(line)] && !posted.has(rowKey(line))) ?? [];
+}
+
+export function StatementQueue({scope, vaultKey, ledger, onOpen}: {
+  scope: string;
+  vaultKey: CryptoKey;
+  ledger: Ledger;
+  onOpen: (id: string) => void;
+}) {
+  const documents = useDocumentIndex(scope, vaultKey);
+  const queue = useMemo(() => {
+    const posted = new Set(ledger.transactions.map(entry => field(entry, "importRowKey")));
+    return documents.filter(batch => batch.kind === "Statement").map(batch => ({
+      batch,
+      remaining: pendingRows(batch, posted).length
+    })).filter(({batch, remaining}) => remaining > 0 || (!batch.staged && statementText(batch)));
+  }, [documents, ledger.transactions]);
+  if (!queue.length) return null;
+  return <section className="panel atlas-statement-queue">
+    <h2>Statements to review</h2>
+    {queue.map(({batch, remaining}) => <button key={batch.id} type="button" onClick={() => onOpen(batch.id)}>
+      <span>{batch.name}<small>{remaining ? remaining + (remaining === 1 ? " row" : " rows") : "Choose an account"}</small></span>
+      <span>Resume review <Icon name="right" /></span>
+    </button>)}
+  </section>;
 }
 
 export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onReference, initialDocument}: FeatureProps & {
@@ -84,7 +106,11 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
       void deviceRecord<Batch[]>(scope, "document-index", vaultKey).then(value => {
         if (!alive.current || revision !== request) return;
         indexRef.current = value ?? [];setDocuments(indexRef.current);
-        if (initial) setDoc(indexRef.current.find(document => document.id === initialDocument) ?? null);
+        if (initial) {
+          const selected = indexRef.current.find(document => document.id === initialDocument) ?? null;
+          setDoc(selected);
+          if (selected?.accountId) setAccount(selected.accountId);
+        }
       }).catch(() => {if (alive.current && revision === request) setMessage("Could not unlock local documents.");});
     };
     const changed = () => refresh();
@@ -188,7 +214,8 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
     finally {setWorking(false);}
   }
 
-  const unread = doc?.staged?.filter(line => !doc.outcomes?.[rowKey(line)] && !ledger.transactions.some(entry => entry.importRowKey === rowKey(line))) ?? [];
+  const posted = useMemo(() => new Set(ledger.transactions.map(entry => field(entry, "importRowKey"))), [ledger.transactions]);
+  const unread = doc ? pendingRows(doc, posted) : [];
   const ready = unread.filter(line => !line.match && !line.possible);
   return <section className="panel atlas-docs stack"><div className="panel-head"><h2>Import documents</h2>
     <button disabled={!documents.length} onClick={() => download("Finance_Atlas_Extracted_Documents.json", JSON.stringify(documents.map(item => ({

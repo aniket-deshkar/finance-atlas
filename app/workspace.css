@@ -1,4 +1,19 @@
 /* Workspace layout and interaction states */
+.workspace .atlas-statement-queue { min-width: 0; }
+.atlas-statement-queue > button {
+  display: flex;
+  justify-content: space-between;
+  gap: .75rem;
+  width: 100%;
+  padding: .8rem 0;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+.atlas-statement-queue > button > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.atlas-statement-queue > button > span:last-child { display: flex; align-items: center; gap: .3rem; color: var(--green); }
+.atlas-statement-queue small { display: block; color: var(--muted); }
 .atlas-picker { display: grid; gap: .75rem; grid-column: 1 / -1; width: 100%; min-width: 0; }
 .atlas-picker select { max-width: 100%; text-overflow: ellipsis; }
 .atlas-picker label { min-width: 0; }

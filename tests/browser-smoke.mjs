@@ -812,6 +812,10 @@ async function main() {
     input.dispatchEvent(new Event('input', {bubbles:true}));
   })()`);
   await until("[...document.querySelectorAll('button')].some(button=>button.textContent === 'Add to #birthday')");
+  await click("Reconciliation");
+  await until("document.querySelector('.atlas-statement-queue')?.innerText.includes('birthday.csv')");
+  await evaluate("[...document.querySelectorAll('.atlas-statement-queue button')].find(button => button.innerText.includes('birthday.csv')).click()");
+  await until("document.querySelector('.atlas-docs')?.innerText.includes('Synthetic birthday party')");
   await click("Add to #birthday");
   await click("Select ready rows");
   await click("Post selected rows");
