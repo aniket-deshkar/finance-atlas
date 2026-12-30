@@ -127,7 +127,10 @@ try {
   }
   await evaluate("document.documentElement.dataset.reloadCheck = 'before'");
   await send("Page.reload");
-  await until("document.documentElement.dataset.reloadCheck !== 'before' && document.querySelector('h1')?.textContent === 'Dashboard'");
+  await until("document.documentElement.dataset.reloadCheck !== 'before' && document.querySelector('.atlas-welcome h1')?.textContent === 'Unlock your workspace'");
+  await set("[name=passphrase]", "fictional-native-check-12345");
+  await evaluate("document.querySelector('form').requestSubmit()");
+  await until("document.querySelector('h1')?.textContent === 'Dashboard'");
   assert.equal(await evaluate("document.documentElement.dataset.theme"), "dark");
   assert.equal(await evaluate("document.querySelector('.atlas-balance-total').textContent.includes('12,345.67')"), true);
   await closeApp();
