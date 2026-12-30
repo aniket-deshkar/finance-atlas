@@ -4,6 +4,7 @@ import {motion, useReducedMotion} from "motion/react";
 import {useEffect, useState, type FormEvent, type KeyboardEvent} from "react";
 import {generateStrongPassphrase} from "../lib/vault";
 import {Icon} from "./icons";
+import {AtlasEditionsLogo, EditionsHorizonCanvas} from "./editions-scene";
 
 export function GoogleMark() {
   return <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48">
@@ -100,6 +101,7 @@ export function Welcome(props: WelcomeProps) {
 
   return <main className="atlas-welcome" data-state={checking ? "checking" : unlocking ? "unlock" : "create"}>
     <div className="atlas-login-lights" aria-hidden="true">
+      <EditionsHorizonCanvas variant="welcome" reduced={reduced} />
       <div className="atlas-login-grid" />
       <svg className="atlas-login-rings" viewBox="0 0 600 600" fill="none">
         <circle cx="300" cy="300" r="148" stroke="currentColor" strokeWidth="1" strokeDasharray="4 6" />
@@ -115,7 +117,7 @@ export function Welcome(props: WelcomeProps) {
       animate={{opacity: 1, y: 0}}
       transition={reduced ? {duration: 0} : {duration: 0.4, ease: [0.22, 1, 0.36, 1]}}
     >
-      <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
+      <div className="atlas-welcome-brand"><AtlasEditionsLogo size="md" />Finance Atlas</div>
       <div className="atlas-welcome-editorial">
         <h2>Know what’s next.</h2>
         <p>See your balances, upcoming payments and savings in one private workspace.</p>
@@ -131,7 +133,7 @@ export function Welcome(props: WelcomeProps) {
         transition={reduced ? {duration: 0} : {duration: 0.38, delay: 0.05, ease: [0.22, 1, 0.36, 1]}}
       >
         <div className="atlas-welcome-card-top">
-          <div className="atlas-welcome-brand"><span><Icon name="compass" /></span>Finance Atlas</div>
+          <div className="atlas-welcome-brand"><AtlasEditionsLogo size="md" />Finance Atlas</div>
           {!checking && <span className="atlas-welcome-pill">{unlocking ? "Device vault" : "New setup"}</span>}
         </div>
         <h1 id="atlas-welcome-title">{title}</h1>

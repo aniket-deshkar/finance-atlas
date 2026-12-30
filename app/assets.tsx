@@ -1,11 +1,13 @@
 import {useEffect, useEffectEvent, useRef, useState} from "react";
 import {financialYear, portfolio, putFinancialRecord, taxFigures, unitsScale, vehicleCosts, workspaceRows, yearLabel} from "../lib/assets";
+import {portfolioAnalytics} from "../lib/intelligence";
+import {download} from "../lib/files";
 import {checkedJson, cloudConfigured, cloudConnected, cloudFetch, json} from "../lib/cloud";
 import {desktopInvoke,isDesktop} from "../lib/desktop";
 import {dayShift, displayPeriod, field, minor, money, row, validDate, type Row} from "../lib/ledger";
 import {deviceRecord} from "../lib/vault";
 import {documentHints} from "../lib/documents";
-import {useDocumentIndex} from "./documents";
+import {useDocumentIndex} from "./document-index";
 import {amount, Editor, Input, Panel, Select, Table, value, type FeatureProps} from "./feature-ui";
 import {Icon} from "./icons";
 
@@ -18,7 +20,7 @@ function PublicSource({url,title}: {url:string; title:string}) {
 }
 
 export function TaxView(props: FeatureProps & {openDocuments: () => void; scope: string; vaultKey: CryptoKey}) {
-  const {ledger, asOf, save, openDocuments, scope, vaultKey} = props;
+  const {ledger, asOf, save, busy, openDocuments, scope, vaultKey} = props;
   const current = financialYear(asOf), [year, setYear] = useState(current);
   const [edit, setEdit] = useState(false);
   const [evidenceId, setEvidenceId] = useState("");
@@ -26,8 +28,19 @@ export function TaxView(props: FeatureProps & {openDocuments: () => void; scope:
   const selected = documents.find(item => item.id === evidenceId);
   const suggestions = selected ? documentHints(selected) : undefined;
   const facts = taxFigures(ledger, year, asOf);
+  const capGains = portfolioAnalytics(ledger, asOf);
+  const dedCfg = row(row(ledger.settings.dailyV6).taxDeductions);
+  const ded80c = Math.min(15_000_000, minor(Number(dedCfg.sec80c) || 0));
+  const dedNps = Math.min(5_000_000, minor(Number(dedCfg.sec80ccd) || 0));
+  const ded80d = Math.min(10_000_000, minor(Number(dedCfg.sec80d) || 0));
+  const dedHra = Math.max(0, minor(Number(dedCfg.hra) || 0));
   return <div className="stack">
     <Panel title="India tax estimate" action={<div className="button-row"><button onClick={openDocuments}><Icon name="file" /><span>Open evidence library</span></button>
+      <button type="button" onClick={() => download(`Finance_Atlas_ITR_Summary_${yearLabel(year)}.json`, JSON.stringify({
+        year: yearLabel(year), salary: facts.salary / 100, interest: facts.interest / 100, tds: facts.tds / 100,
+        deductions: {sec80c: ded80c / 100, sec80ccd1b: dedNps / 100, sec80d: ded80d / 100, hra: dedHra / 100},
+        estimate: facts.estimate, capitalGains: {stcg: capGains.totalStcg / 100, ltcg: capGains.totalLtcg / 100}
+      }, null, 2))}><Icon name="download" /><span>Export ITR pack</span></button>
       <button className="primary" onClick={() => setEdit(true)}><Icon name="edit" /><span>Review tax inputs</span></button></div>}>
       <label>Financial year<select value={year} onChange={event => setYear(Number(event.target.value))}>
         {[...new Set([current, 2026, 2025])].sort((a,b) => b-a).map(item => <option key={item} value={item}>{yearLabel(item)}</option>)}</select></label>
@@ -47,7 +60,27 @@ export function TaxView(props: FeatureProps & {openDocuments: () => void; scope:
       <PublicSource url="https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/income-and-tax-estimator-um"
         title="Income Tax Department estimator guide" />
     </Panel>
-    <Panel title="Capital gains to review">
+    <Panel title="Itemized deductions (Old regime)" subtitle="Statutory limits apply across Section 80C, 80CCD(1B), 80D and HRA">
+      <form className="filter-row" onSubmit={e => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        void save(s => ({...s, settings: {...s.settings, dailyV6: {...row(s.settings.dailyV6), taxDeductions: {
+          sec80c: amount(data, "sec80c"), sec80ccd: amount(data, "sec80ccd"), sec80d: amount(data, "sec80d"), hra: amount(data, "hra")
+        }}}}));
+      }}>
+        <Input name="sec80c" label="80C ₹ (max 1.5L)" initial={Number(dedCfg.sec80c) || 0} required={false} />
+        <Input name="sec80ccd" label="80CCD(1B) NPS ₹ (max 50k)" initial={Number(dedCfg.sec80ccd) || 0} required={false} />
+        <Input name="sec80d" label="80D Health ₹" initial={Number(dedCfg.sec80d) || 0} required={false} />
+        <Input name="hra" label="HRA exempt ₹" initial={Number(dedCfg.hra) || 0} required={false} />
+        <button type="submit" disabled={busy}>Save deductions</button>
+      </form>
+      <p className="muted">Eligible old-regime total tracked: <strong>{money(ded80c + dedNps + ded80d + dedHra)}</strong> · Non-TDS advance tax dates: Jun 15, Sep 15, Dec 15, Mar 15.</p>
+    </Panel>
+    <Panel title="Capital gains (STCG / LTCG) & sales to review">
+      <div className="atlas-stat-grid">
+        <div>Short-term gains (&le; 12m) <strong data-sensitive>{money(capGains.totalStcg)}</strong></div>
+        <div>Long-term gains (&gt; 12m) <strong data-sensitive>{money(capGains.totalLtcg)}</strong></div>
+      </div>
       <p className="muted">Portfolio sales appear here. Review their acquisition records and tax treatment separately.</p>
       <Table headers={["Date", "Instrument", "Sale proceeds"]}>{workspaceRows(ledger,"investmentEvents")
         .filter(event => event.type === "Sell" && financialYear(field(event,"date")) === year)
@@ -78,6 +111,7 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
   const [priceMessage, setPriceMessage] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const summary = portfolio(ledger,asOf);
+  const analytics = portfolioAnalytics(ledger, asOf);
   const priceAge = (date: string) => {
     const days = (Date.parse(asOf) - Date.parse(date)) / 86400000;
     return days === 0 ? "Today" : days === 1 ? "1 day ago" : days + " days ago";
@@ -92,7 +126,11 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
     const request = new AbortController();
     ref.current = request;setRefreshing(true);setPriceMessage("");
     try {
-      const result = await checkedJson<{quotes: {id: string; date: string; price: number; source: string}[]}>(await cloudFetch("/v1/market/quotes", json({
+      const result = await checkedJson<{
+        quotes: {id: string; date: string; price: number; source: string}[];
+        missing?: {id: string; reason: string}[];
+        checkedAt?: string;
+      }>(await cloudFetch("/v1/market/quotes", json({
         instruments: candidates.map((item,index) => ({id:String(index), kind:item.asset.kind, code:item.asset.symbol}))
       }, request.signal)));
       request.signal.throwIfAborted();
@@ -104,7 +142,20 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
       const saved = !quotes.length || await save(s => quotes.reduce((next, quote) => putFinancialRecord(next,"prices",{
         ...quote, id:quote.id + ":" + quote.date + ":" + quote.source, assetId:quote.id
       }),s));
-      if (saved) setPriceMessage(quotes.length + " of " + candidates.length + " prices refreshed. Last available prices remain visible.");
+      if (saved) {
+        const reasons: Record<string, string> = {
+          not_found: "No quote found", unavailable: "Provider unavailable", not_configured: "Provider not configured"
+        };
+        const missing = (result.missing ?? []).map(item => {
+          const position = candidates[Number(item.id)];
+          return position ? field(position.asset, "name") + " · " + (reasons[item.reason] || "Price unavailable") : "";
+        }).filter(Boolean);
+        const checked = result.checkedAt && Number.isFinite(Date.parse(result.checkedAt))
+          ? " Checked " + new Date(result.checkedAt).toLocaleString("en-IN") + "." : "";
+        setPriceMessage(quotes.length + " of " + candidates.length + " prices refreshed." + checked +
+          (missing.length ? " " + missing.join(". ") + "." : "") +
+          (quotes.length < candidates.length ? " Earlier prices retained." : ""));
+      }
     } catch (error) {if (!request.signal.aborted) setPriceMessage(error instanceof Error ? error.message : "Market feed unavailable.");}
     finally {if (!request.signal.aborted) setRefreshing(false);}
   }
@@ -117,6 +168,7 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
     <button onClick={openDocuments}><Icon name="file" /><span>Open statements</span></button><button onClick={() => setEdit({type:"holding"})} className="primary"><Icon name="plus" /><span>Add instrument</span></button></div>}>
     <div className="atlas-stat-grid"><div>Current cost basis <strong data-sensitive>{money(summary.invested)}</strong></div>
       <div>Market value of priced positions <strong data-sensitive>{money(summary.marketValue)}</strong></div>
+      <div>Portfolio XIRR <strong>{analytics.portfolioXirrPct !== null ? `${analytics.portfolioXirrPct}%` : "Needs buy + valuation"}</strong></div>
       <div>Priced positions <strong>{summary.valuedCount} of {summary.positions.filter(pos => pos.quantity > 0).length}</strong></div></div>
     <p className="muted">Prices are dated. AMFI and optional Dhan data refresh shares only public instrument IDs. Dhan requires its own active data entitlement.</p>
     <div className="button-row"><button disabled={!cloudConfigured || refreshing || busy} onClick={() => void refresh()}><Icon name="refresh" /><span>Refresh market prices</span></button>
@@ -125,14 +177,26 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
       onChange={event => {const enabled = event.target.checked;
         void save(s => ({...s,settings:{...s.settings,marketQuotes:{...row(s.settings.marketQuotes),auto:enabled}}}));
       }} />Refresh dated prices when I open Investments while connected</label>
-    <Table headers={["Instrument", "Units", "Cost basis", "Value and price date", "Realised P/L", "Dividends", "Actions"]}>
-      {summary.positions.map(item => <tr key={field(item.asset,"id")}><td><strong>{field(item.asset,"name")}</strong><br /><small>{field(item.asset,"kind")}</small>{item.invalid && <p>Review trade quantities.</p>}</td>
+    <Table headers={["Instrument", "Units", "Cost basis", "Value and price date", "XIRR", "Realised P/L", "Dividends", "Actions"]}>
+      {summary.positions.map(item => {
+        const meta = analytics.positions.find(p => p.id === field(item.asset, "id"));
+        const stale = (meta?.staleDays ?? 0) > 30;
+        return <tr key={field(item.asset,"id")}><td><strong>{field(item.asset,"name")}</strong><br /><small>{field(item.asset,"kind")}</small>{item.invalid && <p>Review trade quantities.</p>}</td>
         <td data-sensitive>{item.quantity / unitsScale}</td><td data-sensitive>{money(item.cost)}</td><td data-sensitive>{item.worth === null ? "Price required" :
-          <>{money(item.worth)}<br /><small>{field(item.quote!,"date")} · {priceAge(field(item.quote!,"date"))} · {field(item.quote!,"source")}</small></>}</td>
+          <>{money(item.worth)}<br /><small>{field(item.quote!,"date")} · {priceAge(field(item.quote!,"date"))} {stale ? "⚠" : ""} · {field(item.quote!,"source")}</small></>}</td>
+        <td>{meta?.xirrPct !== null && meta?.xirrPct !== undefined ? `${meta.xirrPct}%` : "—"}</td>
         <td data-sensitive>{money(item.realised)}</td><td data-sensitive>{money(item.dividends)}</td><td><div className="button-row">
           <button onClick={() => setEdit({type:"holding",item:item.asset})}>Edit</button>
           <button onClick={() => setEdit({type:"event",item:item.asset})}>Add activity</button>
-          <button onClick={() => setEdit({type:"price",item:item.asset})}>Set price</button></div></td></tr>)}</Table>
+          <button onClick={() => setEdit({type:"price",item:item.asset})}>{stale ? "Confirm value" : "Set price"}</button></div></td></tr>;
+      })}</Table>
+    {analytics.allocationDrift.length > 0 && <div className="section-gap">
+      <h3>Allocation breakdown &amp; rebalance drift</h3>
+      <Table headers={["Asset class", "Current value", "Actual share", "Target %", "Drift"]}>
+        {analytics.allocationDrift.map(rowItem => <tr key={rowItem.kind}><td>{rowItem.kind}</td><td data-sensitive>{money(rowItem.value)}</td><td>{rowItem.actualPct}%</td><td>{rowItem.targetPct}%</td>
+          <td>{rowItem.driftPct > 0 ? `+${rowItem.driftPct}% (Trim)` : rowItem.driftPct < 0 ? `${rowItem.driftPct}% (Add)` : "On target"}</td></tr>)}
+      </Table>
+    </div>}
     {!summary.positions.length && <p className="muted">Add an instrument and record purchases or an opening position.</p>}
   </Panel>
   {edit && <Editor title={edit.type === "holding" ? "Instrument" : edit.type === "event" ? "Investment activity" : "Dated price"} {...props}

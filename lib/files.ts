@@ -83,8 +83,21 @@ export function statementMovement(entry: Entry, accountId: string) {
   if (entry.accountId === accountId) return minor(entry.amount) * (entry.type === "income" || entry.type === "refund" ? 1 : -1);
   return entry.toId === accountId && (entry.type === "transfer" || entry.type === "cardPayment") ? minor(entry.amount) : 0;
 }
-export function statementMatches(ledger: Ledger, item: Staged) {
-  return ledger.transactions.filter(t => withinPostingDay(t.date, item.entry.date) && statementMovement(t, item.statementAccountId) === item.signed)
+export function statementMatchIndex(ledger: Ledger, accountId: string) {
+  const index = new Map<number, Entry[]>();
+  for (const entry of ledger.transactions) {
+    const movement = statementMovement(entry, accountId);
+    if (!movement) continue;
+    const matching = index.get(movement);
+    if (matching) matching.push(entry);
+    else index.set(movement, [entry]);
+  }
+  return index;
+}
+
+export function statementMatches(ledger: Ledger, item: Staged, index?: Map<number, Entry[]>) {
+  const candidates = index ? index.get(item.signed) ?? [] : ledger.transactions;
+  return candidates.filter(t => withinPostingDay(t.date, item.entry.date) && statementMovement(t, item.statementAccountId) === item.signed)
     .sort((a,b) => Number(b.date === item.entry.date) - Number(a.date === item.entry.date) || a.date.localeCompare(b.date));
 }
 const withinPostingDay = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 86_400_000;

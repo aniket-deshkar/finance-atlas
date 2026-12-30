@@ -1,5 +1,7 @@
 import {createHash, randomBytes, timingSafeEqual} from "node:crypto";
 
+import {withWorkerSignal} from "./worker-request.mjs";
+
 const revision = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const secret = /^[A-Za-z0-9_-]{43}$/;
 const factId = /^(?:spend|due)-[0-9]{1,2}$/;
@@ -91,12 +93,19 @@ export function registerCloudRoutes(app, owner, {sync, pairing, analyze, reserve
 
   app.post("/v1/ai/analyze", {onRequest: owner, bodyLimit: 12_000}, async (request, reply) => {
     if (!analyze) return reply.code(503).send({error: "Cloud analysis is disabled."});
-    if (!validateAnalysis(request.body)) return reply.code(400).send({error: "Invalid analysis summary."});
+    const {runId, ...summary} = request.body ?? {};
+    if ((runId !== undefined && (typeof runId !== "string" || !revision.test(runId))) || !validateAnalysis(summary))
+      return reply.code(400).send({error: "Invalid analysis summary."});
     if (!request.body.spending.length && !request.body.obligations.length) return {results: filterAnalysis({spending: [], obligations: []}, request.body)};
-    if (!await reserveAnalysis()) return reply.code(429).send({error: "The five-analysis daily limit has been reached."});
+    const reserved = await reserveAnalysis(runId);
+    if (reserved === null) return reply.code(409).send({error: "This analysis was already submitted."});
+    if (!reserved) return reply.code(429).send({error: "The five-analysis daily limit has been reached."});
     try {
-      return {results: filterAnalysis(await analyze(request.body), request.body)};
+      const result = await withWorkerSignal(reply, signal => analyze(summary, runId, signal));
+      return {results: filterAnalysis(result, summary)};
     } catch (error) {
+      if (error?.code === "ATLAS_AI_REPLAY") return reply.code(409).send({error: "This analysis was already submitted."});
+      if (error?.code === "ATLAS_AI_TIMEOUT") return reply.code(504).send({error: "The AI service timed out."});
       if (error?.code === "ATLAS_AI_LIMIT") return reply.code(429).send({error: "The monthly AI budget limit has been reached."});
       return reply.code(502).send({error: "The AI service could not complete this request."});
     }

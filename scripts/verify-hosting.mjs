@@ -24,7 +24,10 @@ for (const response of [home, connect]) {
   assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 }
 for (const response of [release, health, sync, models]) assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/);
-assert.equal((await release.json()).revision, expected, "Hosting release revision");
+const metadata = await release.json();
+assert.equal(metadata.revision, expected, "Hosting release revision");
+assert.equal(metadata.flavor, "private", "Private workspace build");
+assert.equal(metadata.cloud, true, "Cloud integration enabled");
 const status = await health.json();
 assert.equal(status.status, "ok");
 assert.equal(status.revision, expectedApi, "API release revision");

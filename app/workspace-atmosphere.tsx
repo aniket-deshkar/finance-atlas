@@ -1,8 +1,10 @@
 "use client";
 
 import {useEffect, useRef} from "react";
+import type {IconTone} from "../lib/navigation";
+import {EditionsHorizonCanvas} from "./editions-scene";
 
-export function WorkspaceAtmosphere({reduced}: {reduced: boolean}) {
+export function WorkspaceAtmosphere({reduced, tone = "emerald"}: {reduced: boolean; tone?: IconTone}) {
   const layer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -39,6 +41,7 @@ export function WorkspaceAtmosphere({reduced}: {reduced: boolean}) {
 
   return (
     <div className="atlas-atmosphere" ref={layer} aria-hidden="true">
+      <EditionsHorizonCanvas variant="workspace" reduced={reduced} tone={tone} />
       <div className="atlas-atmosphere-grid" />
       <div className="atlas-atmosphere-orbit" />
     </div>

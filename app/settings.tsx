@@ -1,5 +1,6 @@
 import {type ReactNode} from "react";
 import {Icon, type IconName} from "./icons";
+import {AtlasEditionsLogo, EditionsOrbCanvas} from "./editions-scene";
 
 const groups = {
   preferences: {label:"Preferences", icon:"sliders"},
@@ -15,9 +16,9 @@ export function settingsGroup(value: string, demo: boolean): SettingsGroup {
   return value as SettingsGroup;
 }
 
-export function SettingsLayout({selected, onSelect, demo, summaries, children}: {
+export function SettingsLayout({selected, onSelect, demo, summaries, reduced = false, children}: {
   selected: SettingsGroup; onSelect: (group: SettingsGroup) => void; demo: boolean;
-  summaries: Record<SettingsGroup,string>; children: ReactNode;
+  summaries: Record<SettingsGroup,string>; reduced?: boolean; children: ReactNode;
 }) {
   return <div className="atlas-settings">
     <nav className="settings-index" aria-label="Settings sections">
@@ -29,6 +30,15 @@ export function SettingsLayout({selected, onSelect, demo, summaries, children}: 
           <Icon name="right" />
         </button>)}
     </nav>
-    <div className="atlas-preference-body">{children}</div>
+    <div className="atlas-preference-body">
+      <div className="atlas-editions-banner atlas-editions-settings-banner">
+        <div className="atlas-editions-banner-copy">
+          <div className="atlas-editions-kicker"><AtlasEditionsLogo size="sm" /><span>Workspace Editions · {groups[selected].label}</span></div>
+          <strong>{summaries[selected]}</strong>
+        </div>
+        <EditionsOrbCanvas variant="settings" reduced={reduced} />
+      </div>
+      {children}
+    </div>
   </div>;
 }

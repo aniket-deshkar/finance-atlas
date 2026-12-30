@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:#FAFAF7;color:#0B1F3A}
+.app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+nav{background:#fff;border-right:1px solid #E3E7E0;padding:22px 14px;font-size:14px}
+.logo{display:flex;gap:10px;align-items:center;font-weight:700;font-size:17px;padding:2px 10px 20px}
+.mark{width:32px;height:32px;border-radius:9px;background:#0E7A5F;display:grid;place-items:center}
+.item{padding:9px 12px;border-radius:9px;color:#31445C;margin:2px 0}.item.on{background:#DCEDE3;font-weight:600}
+.grp{margin:18px 12px 6px;font-size:11px;letter-spacing:.12em;color:#8A9A8B;font-weight:700}
+main{padding:26px 34px}h1{font-size:30px;letter-spacing:-.5px}.sub{color:#5A6B7C;font-size:14px;margin:5px 0 18px}
+.grid{display:grid;grid-template-columns:1.55fr 1fr;gap:20px}
+.panel{background:#fff;border:1px solid #E3E7E0;border-radius:18px;padding:22px}
+.panel h2{font-size:17px;margin-bottom:4px}.panel .hint{font-size:13px;color:#5A6B7C;margin-bottom:14px}
+.brow{display:grid;grid-template-columns:150px 1fr 120px 90px;gap:14px;align-items:center;padding:12px 0;border-top:1px solid #EEF1EA;font-size:14px}
+.bar{height:9px;background:#EDF1EA;border-radius:99px}.bar i{display:block;height:100%;border-radius:99px}
+.brow small{color:#5A6B7C;display:block;font-size:12px;margin-top:3px}
+.amt{text-align:right;font-variant-numeric:tabular-nums}.amt b{display:block}
+.over{color:#C0392B}.under{color:#0E7A5F}
+.roll{font-size:11px;background:#FFF3D6;color:#7A5200;border-radius:99px;padding:3px 8px;font-weight:700}
+.goal{display:flex;gap:16px;align-items:center;border-top:1px solid #EEF1EA;padding:16px 0}
+.ring{width:64px;height:64px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:800;font-size:14px;background:#fff}
+.goal b{font-size:16px}.goal p{font-size:13px;color:#5A6B7C;line-height:1.5;margin-top:3px}
+.slider{margin-top:18px;background:#F4FAF6;border:1px solid #DCEDE3;border-radius:14px;padding:16px}
+input[type=range]{width:100%;accent-color:#0E7A5F}
+.btn{display:inline-block;background:#0E7A5F;color:#fff;border-radius:9px;padding:10px 16px;font-weight:700;font-size:13px;margin-top:14px}
+.btn2{display:inline-block;border:1px solid #D8DED6;border-radius:9px;padding:10px 15px;font-weight:600;font-size:13px;background:#fff;margin-right:8px}
+</style></head><body><div class="app">
+<nav><div class="logo"><div class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5L12 12l-3.5 3.5 1-4z" fill="#E3B341" stroke="none"/></svg></div>Finance Atlas</div>
+<div class="item">▦ Dashboard</div><div class="item">⇄ Transactions</div><div class="item">▤ Payment calendar</div><div class="item">🏦 Accounts</div><div class="item on">◎ Goals</div>
+<div class="grp">PLANNING</div><div class="item">◎ Monthly budget</div><div class="item">◈ 12-month plan</div><div class="item">◉ Insights</div><div class="item">▭ Monthly report</div>
+<div class="grp">PAYMENTS</div><div class="item">▤ Bills &amp; policies</div><div class="item">📅 EMIs &amp; recoveries</div>
+<div class="item" style="margin-top:20px">✦ Atlas Brief</div><div class="item">💬 Assistant</div><div class="item">⚙ Data &amp; settings</div></nav>
+<main><h1>Monthly budget · Goals</h1><div class="sub">December 2026 · salary-cycle reporting · actual cash outflow vs plan</div>
+<div class="grid">
+<section class="panel"><h2>Category budgets</h2><div class="hint">Copy from November · Rollover <b>on</b> for Food &amp; Travel · EMI strip: ₹1,000 paid · ₹0 remaining</div>
+<div class="brow"><span><b>Food</b><small>Plan ₹12,000</small></span><div class="bar"><i style="width:77%;background:#0E7A5F"></i></div><span class="amt"><b>₹9,240</b><small>77% used</small></span><span class="roll">+₹2,760 rolls</span></div>
+<div class="brow"><span><b>Travel</b><small>Plan ₹8,000</small></span><div class="bar"><i style="width:104%;background:#C0392B"></i></div><span class="amt over"><b>₹8,320</b><small>104% · ₹320 over</small></span><span></span></div>
+<div class="brow"><span><b>Groceries</b><small>Plan ₹10,000</small></span><div class="bar"><i style="width:52%;background:#0E7A5F"></i></div><span class="amt"><b>₹5,180</b><small>52% used</small></span><span></span></div>
+<div class="brow"><span><b>Bills &amp; utilities</b><small>Expected ₹5,399</small></span><div class="bar"><i style="width:100%;background:#B7791F"></i></div><span class="amt"><b>₹5,399</b><small>all scheduled</small></span><span></span></div>
+<div class="brow"><span><b>Shopping</b><small>Plan ₹6,000</small></span><div class="bar"><i style="width:18%;background:#0E7A5F"></i></div><span class="amt under"><b>₹1,080</b><small>18% used</small></span><span></span></div>
+<div style="margin-top:18px"><span class="btn2">Copy prior period</span><span class="btn">Save budgets</span></div></section>
+<section class="panel"><h2>Savings goals</h2><div class="hint">Allocated from recorded transfers — expected money is never counted as saved.</div>
+<div class="goal"><div class="ring" style="border:6px solid #0E7A5F;color:#0B4F3A">62%</div><span><b>Japan trip — Mar 2027</b><p>₹62,000 of ₹1,00,000 · ₹10,000/mo<br>On track · 3 months to go</p></span></div>
+<div class="goal"><div class="ring" style="border:6px solid #E3B341;color:#7A5200">31%</div><span><b>Emergency fund</b><p>₹46,500 of ₹1,50,000<br>Suggested target = 3× median outflow (₹50,000)</p></span></div>
+<div class="goal"><div class="ring" style="border:6px solid #C9D4C8;color:#5A6B7C">0%</div><span><b>New phone</b><p>₹0 of ₹45,000 · starts Jan</p></span></div>
+<div class="slider"><b style="font-size:14px">What if I saved ₹2,000 more?</b>
+<input type="range" value="40"><div style="display:flex;justify-content:space-between;font-size:12px;color:#5A6B7C"><span>₹0 extra</span><span><b style="color:#0E7A5F">Trip done 5 weeks earlier</b></span></div></div>
+<span class="btn">+ New goal</span></section>
+</div></main></div></body></html>

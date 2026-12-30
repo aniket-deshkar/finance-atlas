@@ -11,7 +11,7 @@ from google.auth import default as google_credentials
 from google.auth.transport.requests import AuthorizedSession
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
-from runtime import read_json, run_agent, vertex_model
+from runtime import ModelResponseError, read_json, run_agent, vertex_model
 
 
 class Fact(BaseModel):
@@ -84,6 +84,12 @@ def configuration(request):
     )
 
 
+def timed_out(error):
+    return isinstance(error, TimeoutError) or (
+        isinstance(error, ModelResponseError) and error.code == "DEADLINE_EXCEEDED"
+    )
+
+
 def metadata(response):
     info = response.usage_metadata
     if not info or info.prompt_token_count is None or info.candidates_token_count is None:
@@ -110,7 +116,8 @@ FACT_INSTRUCTIONS = (
 
 
 def model_garden_reply(request, instruction, prompt):
-    project = os.environ["GOOGLE_CLOUD_PROJECT"]
+    credentials, detected_project = google_credentials(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCLOUD_PROJECT") or detected_project or ""
     if not re.fullmatch(r"[a-z][a-z0-9-]{4,29}|[0-9]{6,20}", project):
         raise ValueError("Invalid Google Cloud project.")
     if request.location != "global" or request.reasoning not in {"low", "medium", "high"}:
@@ -134,7 +141,6 @@ def model_garden_reply(request, instruction, prompt):
             "reasoning_effort": request.reasoning, "max_tokens": request.maxOutput,
             "response_format": {"type": "json_schema", "json_schema": schema},
         }
-    credentials, _ = google_credentials(scopes=["https://www.googleapis.com/auth/cloud-platform"])
     with AuthorizedSession(credentials) as session:
         response = session.post(endpoint, json=payload, timeout=(5, 27), allow_redirects=False)
         response.raise_for_status()
@@ -175,6 +181,13 @@ def groups(facts):
     return [(role, items) for role, items in assigned.items() if items]
 
 
+def _parse_answer(text: str) -> Answer:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```(?:json)?\s*|\s*```$", "", stripped, flags=re.I | re.S).strip()
+    return Answer.model_validate_json(stripped)
+
+
 async def run_specialist(request, role, facts):
     prompt = {"question": request.question, "history": [item.model_dump() for item in request.history],
               "facts": [item.model_dump(exclude_none=True) for item in facts]}
@@ -187,11 +200,11 @@ async def run_specialist(request, role, facts):
             instruction=instruction, generate_content_config=configuration(request), output_schema=Answer,
         )
         text, event = await run_agent(agent, prompt)
-        answer, tokens = Answer.model_validate_json(text), metadata(event)
+        answer, tokens = _parse_answer(text), metadata(event)
     refs = {item.ref for item in facts}
     if any(value not in refs for value in answer.references):
-        raise ValueError("Unknown reference.")
-    return answer, tokens
+        raise ValueError("The specialist cited an unavailable fact.")
+    return Answer(answer=answer.answer, references=list(dict.fromkeys(answer.references))), tokens
 
 
 def register_assistant(app):
@@ -207,7 +220,9 @@ def register_assistant(app):
         )
         try:
             answer, event = await asyncio.wait_for(run_agent(agent, {"publicQuestion": PUBLIC_QUESTIONS[request.topic]}), timeout=36)
-        except Exception:
+        except Exception as error:
+            if timed_out(error):
+                raise HTTPException(504, "Research timed out.") from None
             raise HTTPException(503, "Public research unavailable.") from None
         grounding = event.grounding_metadata
         sources = [{"title": chunk.web.title or "Public source", "url": chunk.web.uri}
@@ -228,7 +243,10 @@ def register_assistant(app):
         ], return_exceptions=True)
         valid = [item for item in results if not isinstance(item, BaseException)]
         if not valid:
-            raise HTTPException(503, "Model unavailable.")
+            if any(timed_out(item) for item in results):
+                raise HTTPException(504, "Model request timed out.")
+            code = next((item.code for item in results if isinstance(item, ModelResponseError) and item.code), None)
+            raise HTTPException(503, f"Model unavailable ({code})." if code else "Model unavailable.")
         usage = None
         if len(valid) == len(results) and all(cost is not None for _, cost in valid):
             usage = {"input": sum(cost["input"] for _, cost in valid),
@@ -252,7 +270,9 @@ def register_assistant(app):
             text, event = await asyncio.wait_for(run_agent(agent, {
                 "insurer": request.insurer, "product": request.product, "uin": request.uin,
             }), timeout=36)
-        except Exception:
+        except Exception as error:
+            if timed_out(error):
+                raise HTTPException(504, "Research timed out.") from None
             raise HTTPException(503, "Research unavailable.") from None
         grounding = event.grounding_metadata
         sources = [{"title": chunk.web.title or "Public source", "url": chunk.web.uri}

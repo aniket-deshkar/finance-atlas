@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { createFirestoreRateLimitStore } from "./rate-limit-store.mjs";
 import { createApi, resolveUpdate } from "./app.mjs";
 import { createCloud } from "./cloud-store.mjs";
+import {workerFailure} from "./worker-request.mjs";
 import { assistantCatalog, createUsage } from "./assistant.mjs";
 
 const ownerUid = process.env.ATLAS_OWNER_UID;
@@ -50,26 +51,32 @@ const analysisModel = catalog.find(model => model.enabled && model.provider === 
 const cloud = process.env.ATLAS_SYNC_BUCKET ? createCloud({
   db, ownerUid, bucket: new Storage({projectId}).bucket(process.env.ATLAS_SYNC_BUCKET),
   mintToken: () => auth.createCustomToken(ownerUid),
-  analyze: cloudAi && analysisModel ? async summary => {
+  analyze: cloudAi && analysisModel ? async (summary, runId, signal) => {
     const estimate = Math.ceil((Buffer.byteLength(JSON.stringify(summary)) + 4000) * 2 * analysisModel.input + 1500 * analysisModel.output);
-    const run = {id: randomUUID(), model: analysisModel.id, reasoning: "Worker default", estimate, kind: "analysis"};
+    const run = {id: runId ?? randomUUID(), model: analysisModel.id, reasoning: "Worker default", estimate, kind: "analysis"};
     const month = await usage.reserve(run);
+    if (month === null) throw Object.assign(Error("Duplicate analysis."), {code: "ATLAS_AI_REPLAY"});
     if (!month) throw Object.assign(Error("AI budget limit reached."), {code: "ATLAS_AI_LIMIT"});
     let status = "failed";
     try {
       const response = await client.request({
-        url: worker + "/analyze", method: "POST", data: summary, timeout: 48_000, retry: false,
+        url: worker + "/analyze", method: "POST", data: summary, signal, timeout: 48_000, retry: false,
         headers: {"x-atlas-model": analysisModel.id, "x-atlas-location": analysisModel.location}
       });
+      signal.throwIfAborted();
       status = "complete";
       return response.data;
+    } catch (error) {
+      status = workerFailure(error, signal);
+      if (status === "timeout") throw Object.assign(Error("Analysis timed out."), {code: "ATLAS_AI_TIMEOUT"});
+      throw error;
     } finally {
       await usage.finish(run, month, {status, cost: null});
     }
   } : null
 }) : undefined;
-const invokeWorker = path => async input => (await client.request({
-  url: worker + path, data: input, method: "POST", timeout: 48_000, retry: false
+const invokeWorker = path => async (input, signal) => (await client.request({
+  url: worker + path, data: input, method: "POST", timeout: 48_000, retry: false, signal
 })).data;
 const assistant = cloudAi ? {
   catalog, usage, invoke: invokeWorker("/chat"),

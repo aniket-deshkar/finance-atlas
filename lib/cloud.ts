@@ -11,7 +11,11 @@ export type CloudIdentity = {
 const apiKey = process.env.NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY;
 const projectId = process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT;
 const origin = process.env.NEXT_PUBLIC_ATLAS_ORIGIN;
-const authDomain = origin && /^https:\/\/[a-z0-9-]+\.web\.app$/.test(origin) ? new URL(origin).hostname : undefined;
+const siteName = origin && /^https:\/\/([a-z0-9-]+)\.(?:web\.app|firebaseapp\.com)$/.exec(origin)?.[1];
+const altOrigin = siteName ? `https://${siteName}.firebaseapp.com` : undefined;
+const authDomain = origin && siteName ? new URL(origin).hostname : undefined;
+const matchesCloudOrigin = () => typeof window !== "undefined" && Boolean(origin && (window.location.origin === origin || window.location.origin === altOrigin));
+const apiOrigin = () => !isDesktop() && matchesCloudOrigin() ? window.location.origin : (origin ?? "");
 export const cloudConfigured = process.env.NEXT_PUBLIC_ATLAS_DEMO !== "true" && Boolean(apiKey && projectId && authDomain);
 let auth: Auth | undefined;
 let sdk: Promise<{client: Auth; firebase: typeof import("firebase/auth")}> | undefined;
@@ -44,7 +48,7 @@ function toUrlBase64(bytes: Uint8Array) {
 }
 
 function requireWebCloudOrigin() {
-  if (window.location.origin !== origin) throw Error("Open the configured Finance Atlas cloud site in your browser to sign in.");
+  if (!matchesCloudOrigin()) throw Error("Open the configured Finance Atlas cloud site in your browser to sign in.");
 }
 
 export async function startWebCloudSignIn(signal: AbortSignal): Promise<void> {
@@ -85,7 +89,7 @@ export async function startWebCloudSignIn(signal: AbortSignal): Promise<void> {
 }
 
 export function resumeWebCloudSignIn(): Promise<boolean> {
-  if (!cloudConfigured || isDesktop() || window.location.origin !== origin) return Promise.resolve(false);
+  if (!cloudConfigured || isDesktop() || !matchesCloudOrigin()) return Promise.resolve(false);
   if (redirectResult) return redirectResult;
   if (sessionStorage.getItem(redirectKey) !== location.pathname) return Promise.resolve(false);
   sessionStorage.removeItem(redirectKey);
@@ -138,14 +142,14 @@ export async function disconnectCloud() {
 export const cloudConnected = () => Boolean(auth?.currentUser);
 
 export async function restoreCloudConnection() {
-  if (!cloudConfigured || (!isDesktop() && window.location.origin !== origin)) return false;
+  if (!cloudConfigured || (!isDesktop() && !matchesCloudOrigin())) return false;
   const {client} = await getCloudAuth();
   await client.authStateReady();
   return Boolean(client.currentUser);
 }
 
 export function watchCloudConnection(listener: (connected: boolean, user: CloudIdentity | null) => void) {
-  if (!cloudConfigured || (!isDesktop() && window.location.origin !== origin)) {
+  if (!cloudConfigured || (!isDesktop() && !matchesCloudOrigin())) {
     listener(false, null);
     return () => {};
   }
@@ -164,7 +168,7 @@ export function json(body: unknown, signal?: AbortSignal): RequestInit {
 }
 
 export async function cloudFetch(path: string, init: RequestInit = {}, authorized = true) {
-  if (!cloudConfigured || !path.startsWith("/v1/") || (!isDesktop() && window.location.origin !== origin))
+  if (!cloudConfigured || !path.startsWith("/v1/") || (!isDesktop() && !matchesCloudOrigin()))
     throw Error("Open the configured Finance Atlas cloud site to use this feature.");
   const headers = new Headers(init.headers);
   if (authorized) {
@@ -172,11 +176,11 @@ export async function cloudFetch(path: string, init: RequestInit = {}, authorize
     await client.authStateReady();
     init.signal?.throwIfAborted();
     const user = client.currentUser;
-    if (!user) throw Error("Connect to Google Cloud first.");
+    if (!user) throw Error("Sign in with Google first.");
     headers.set("Authorization", "Bearer " + await user.getIdToken());
     init.signal?.throwIfAborted();
   }
-  return fetch(origin + path, {...init, headers, cache: "no-store", credentials: "omit", redirect: "error"});
+  return fetch(apiOrigin() + path, {...init, headers, cache: "no-store", credentials: "omit", redirect: "error"});
 }
 
 export async function checkedJson<T = unknown>(response: Response): Promise<T> {

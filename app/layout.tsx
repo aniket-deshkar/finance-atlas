@@ -8,7 +8,13 @@ import "./workspace.css";
 
 export const metadata: Metadata = {
   title: "Finance Atlas",
-  description: "A private workspace for your accounts, transactions and savings."
+  description: "A private workspace for your accounts, transactions and savings.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Finance Atlas",
+  },
 };
 
 export const viewport: Viewport = {

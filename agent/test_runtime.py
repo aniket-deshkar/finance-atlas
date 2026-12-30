@@ -149,6 +149,24 @@ class WorkerRoutes(TestCase):
             response = client.post("/chat", json={**body, "context": []})
             self.assertEqual(response.status_code, 503)
 
+    def test_worker_timeouts_preserve_unknown_provider_cost(self):
+        client = TestClient(app)
+        model = {"model": "gemini-3.1-flash-lite", "location": "global", "reasoning": "low", "maxOutput": 768}
+        chat = {
+            **model, "id": "2c8d72ab-a0e1-462c-870f-4192a186f4dd", "question": "Fictional question",
+            "context": [{"ref": "overview", "start": "2026-11-01", "end": "2026-11-30", "values": {"savings": 200}}],
+            "history": [],
+        }
+        with patch("assistant.run_specialist", side_effect=TimeoutError("private data")):
+            response = client.post("/chat", json=chat)
+            self.assertEqual(response.status_code, 504)
+            self.assertNotIn("private data", response.text)
+        with patch("assistant.vertex_model", return_value=PolicyModel(model=model["model"])), \
+                patch("assistant.run_agent", side_effect=ModelResponseError("DEADLINE_EXCEEDED")):
+            policy = {**model, "insurer": "Fictional insurer", "product": "Fictional policy", "uin": ""}
+            self.assertEqual(client.post("/policy", json=policy).status_code, 504)
+            self.assertEqual(client.post("/public-search", json={**model, "topic": "budgeting"}).status_code, 504)
+
     def test_worker_bounds_body_and_does_not_echo_input(self):
         client = TestClient(app)
         self.assertEqual(client.post("/policy", content="{}", headers={"content-type": "text/plain"}).status_code, 415)

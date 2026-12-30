@@ -58,7 +58,7 @@ export function publicTopic(question: string): PublicTopic | undefined {
 }
 
 function savingsAmount(question: string) {
-  const amount = /(?:₹|\b(?:inr|rs\.?)\s*)?([\d][\d,]*(?:\.\d{1,2})?)\s*(k\b|lakhs?\b|lac\b)?/i;
+  const amount = /(?:₹|\b(?:inr|rs\.?)\s*)?([\d][\d,]*(?:\.\d{1,2})?)\s*(k\b|lakhs?\b|lac\b|l\b)?/i;
   const afterVerb = new RegExp("\\b(?:save|saving|set aside|invest|put aside|park)\\s+(?:around\\s+|about\\s+|say\\s+)?" + amount.source, "i");
   const beforeFrequency = new RegExp(amount.source + "\\s*(?:per\\s+month|monthly|a\\s+month|every\\s+month)\\b", "i");
   const afterFrequency = new RegExp("\\b(?:monthly|per month)(?:\\s+(?:say|of|amount))*\\s+" + amount.source, "i");
@@ -116,6 +116,7 @@ export function savingsAnswer(ledger: Ledger, question: string, asOf: string, to
     const months = deadline ? (Number(deadline.slice(0, 4)) - Number(asOf.slice(0, 4))) * 12 + Number(deadline.slice(5)) - Number(asOf.slice(5, 7)) + 1 : 0;
     lines.push((goal ? field(goal, "name") : "Your proposed goal") + " has " + money(remaining) + " left to fund.");
     if (monthly && remaining) lines.push("At that pace, allow " + Math.ceil(remaining / monthly) + " monthly contributions.");
+    else if (!monthly && median && median > 0 && remaining) lines.push("At your recorded median monthly savings of " + money(median) + ", allow " + Math.ceil(remaining / median) + " monthly contributions.");
     if (remaining && deadline) {
       if (months > 0) {
         const required = Math.ceil(remaining / months);
@@ -125,7 +126,8 @@ export function savingsAnswer(ledger: Ledger, question: string, asOf: string, to
     }
   } else if (topic === "trip-savings" || topic === "emergency-fund") lines.push("Add a target amount and month in Goals to measure progress against a deadline.");
   const accounts = ledger.accounts.filter(account => account.type === "bank" && account.openingDate <= asOf).slice(0, 5);
-  if (accounts.length) lines.push("Existing bank accounts you can review for a separate allocation: " +
+  const wantsAccountAdvice = topic === "trip-savings" || topic === "emergency-fund" || /\bwhere\b/i.test(question);
+  if (accounts.length && wantsAccountAdvice) lines.push("Existing bank accounts you can review for a separate allocation: " +
     accounts.map(account => account.name + " (" + money(balance(ledger, account, asOf)) + " recorded)").join(", ") +
     ". Check withdrawal access, minimum balance and account terms before choosing.");
   if (topic === "emergency-fund") lines.push("Keep the portion you may need immediately in an account you can access quickly. Compare any deposit option on withdrawal delays and penalties.");

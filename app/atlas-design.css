@@ -297,7 +297,8 @@ progress::-moz-progress-bar { background: var(--green); }
 .atlas-analysis-review button { justify-self: start; }
 
 /* Dialogs, Command Menu & Composers */
-.atlas-quick-dialog, .atlas-command-dialog { width: min(34rem, calc(100vw - 26px)); }
+.atlas-quick-dialog { width: min(41rem, calc(100vw - 24px)); }
+.atlas-command-dialog { width: min(36rem, calc(100vw - 26px)); }
 .atlas-brief-editor { width: min(41rem, calc(100vw - 26px)); }
 .feature-dialog .dialog-heading { border-bottom-color: var(--line); }
 .feature-dialog .dialog-heading h2 { font-size: 1.15rem; font-weight: 650; }

@@ -6,6 +6,8 @@ import { SlidingTabs, StatusBadge } from "./components-21st";
 import { addStatement, field, hasReversal, latestStatement, minor, money, reportPeriod, row, rows, statementAmounts, type Row } from "../lib/ledger";
 import { activeLinks, addMonths, confirmStatementEmi, loans, postedRows, recordPendingCard, removeUnsettledStatement, reverseEntry, schedule, sum, updateStatement, type Obligation } from "../lib/finance";
 import { accountName, amount, dateText, Editor, Input, Panel, PaymentEditor, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
+import { CardNetworkBadge, InstitutionMark } from "./accounts";
+import { institutionFor } from "../lib/brands";
 import { Icon } from "./icons";
 
 export function StatementsView(props: FeatureProps & {focusedCard?: string; onImport: (account: string) => void}) {
@@ -47,12 +49,14 @@ export function StatementsView(props: FeatureProps & {focusedCard?: string; onIm
       </div>
       {!selected.length ? <p className="empty-copy">No statements match these filters.</p> : layout === "list" ? <Table headers={["Card / issued", "Due", "Total billed", "Settled", "Current remaining", ""]}>{selected.map(st => {
         const totals = statementAmounts(ledger, st, asOf), current = latest.includes(st);
-        return <tr key={field(st, "id")}><td><strong>{accountName(ledger, st.cardId)}</strong><small>{st.statementDate as string}</small></td><td>{st.dueDate as string}</td>
+        const cardAcc = ledger.accounts.find(a => a.id === st.cardId);
+        return <tr key={field(st, "id")}><td><span className="atlas-tx-account-cell">{cardAcc && institutionFor(cardAcc) && <InstitutionMark account={cardAcc} size="sm" />}<span><strong>{accountName(ledger, st.cardId)}</strong><small>{st.statementDate as string}</small></span></span></td><td>{st.dueDate as string}</td>
           <td>{money(totals.billed)}</td><td>{money(totals.paid)}</td><td>{current ? money(totals.due) : "Carried into newer snapshot"}</td>
           <td><div className="button-row">{current && totals.due > 0 && <button onClick={() => choosePayment(st)}><Icon name="check" /><span>Record payment</span></button>}<button onClick={() => setEditing(st)}><Icon name="edit" /><span>Edit</span></button><button onClick={() => setBreakdown(st)}><Icon name="sliders" /><span>EMI breakdown</span></button></div></td></tr>;
       })}</Table> : <div className="plan-grid">{selected.map(st => {
         const total = statementAmounts(ledger, st, asOf), current = latest.includes(st);
-        return <article className="plan-card" key={field(st, "id")}><h3>{accountName(ledger, st.cardId)}</h3><p className="muted">Issued {dateText(field(st, "statementDate"))} · due {dateText(field(st, "dueDate"))}</p>
+        const cardAcc = ledger.accounts.find(a => a.id === st.cardId);
+        return <article className="plan-card" key={field(st, "id")}><div className="atlas-account-top">{cardAcc && <InstitutionMark account={cardAcc} size="sm" />}{cardAcc && <CardNetworkBadge account={cardAcc} />}</div><h3>{accountName(ledger, st.cardId)}</h3><p className="muted">Issued {dateText(field(st, "statementDate"))} · due {dateText(field(st, "dueDate"))}</p>
           <dl className="compact-details"><dt>Total billed</dt><dd>{money(total.billed)}</dd><dt>Settled</dt><dd>{money(total.paid)}</dd><dt>Current due</dt><dd>{current ? money(total.due) : "Superseded snapshot"}</dd></dl>
           <div className="button-row">{current && total.due > 0 && <button className="primary" onClick={() => choosePayment(st)}><Icon name="check" /><span>Record payment</span></button>}
             <button onClick={() => setEditing(st)}><Icon name="edit" /><span>Edit statement</span></button><button onClick={() => setBreakdown(st)}><Icon name="sliders" /><span>EMI breakdown</span></button></div></article>;

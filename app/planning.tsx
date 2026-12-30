@@ -8,10 +8,16 @@ import { addEntry, dayShift, displayPeriod, field, hasReversal, minor, money, mo
 import {vehicleReminders} from "../lib/assets";
 import {
   billKinds, billRows, budgetLimit, cardCycle, cashMetrics, categoryActual, frequencies, loans,
-  migrateLegacyBills, netPosition, obligations, personal, postedRows, receivables, recordRecovery, recordSalary, salaryDate, salaryFunding, salaryReceipt,
+  migrateLegacyBills, netPosition, periodActivity, personal, receivables, recordRecovery, recordSalary, salaryDate, salaryFunding, salaryReceipt,
   removeUnusedLoan, reverseEntry, saveBudget, schedule, sum, upsertLoan, upsertService, type Bill, type Loan, type Obligation
 } from "../lib/finance";
 import { accountName, amount, Check, dateText, Editor, Input, Panel, PaymentEditor, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
+import {buildCalendarIcs, buildUpiIntentUri, defaultUpiVpa} from "../lib/ics";
+import {deriveBudgetPlan, evaluateScenario, expiryRadar, safeToSpendSummary, sinkingFundMonthly, subscriptionInsights, variableIncomeSummary, weeklyRecapSummary, type ScenarioInput} from "../lib/intelligence";
+import {download} from "../lib/files";
+import { InstitutionMark } from "./accounts";
+import { AtlasEditionsLogo } from "./editions-scene";
+import { institutionFor } from "../lib/brands";
 import { Icon } from "./icons";
 
 function billItem(bill: Bill): Obligation {
@@ -30,10 +36,14 @@ export function BillsView(props: FeatureProps) {
   const [payment, setPayment] = useState<Obligation | null>(null);
   const [reversal, setReversal] = useState("");
   const [migration, setMigration] = useState(false);
+  const [sectionTab, setSectionTab] = useState<"schedule" | "subscriptions" | "expiry">("schedule");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filter, setFilter] = useState(""), [status, setStatus] = useState(""), [account, setAccount] = useState(""), [search, setSearch] = useState("");
   const period = reportPeriod(ledger, month);
   const plans = [...rows(ledger.settings.servicePlans).map(plan => ({plan, legacy: false})), ...rows(ledger.settings.billRules).map(plan => ({plan, legacy: true}))];
+  const subs = subscriptionInsights(ledger, asOf);
+  const expiring = expiryRadar(ledger, asOf, 60);
+  const fallbackVpa = defaultUpiVpa(ledger);
   const match = (p: Row) => (!filter || p.kind === filter) && (!account || p.accountId === account) && field(p, "name").toLowerCase().includes(search.toLowerCase());
   const bills = billRows(ledger, period.start, period.end, asOf).filter(bill => match(bill.plan) &&
     (!status || (bill.paid ? "paid" : bill.pending ? "pending" : bill.date < asOf ? "overdue" : "upcoming") === status));
@@ -45,6 +55,52 @@ export function BillsView(props: FeatureProps) {
   return <div className="stack">
     <Stats items={[["Scheduled this period", sum(bills.map(b => b.amount))], ["Paid / charged", sum(bills.filter(b => b.paid).map(b => b.amount))],
       ["Still to record", sum(bills.filter(b => !b.paid).map(b => b.amount)), "Card charges follow their billing cycle"]]} />
+    <div className="atlas-explore-toolbar">
+      <SlidingTabs
+        variant="neutral"
+        label="Bills and subscriptions view"
+        value={sectionTab}
+        reduced={reduced}
+        onChange={setSectionTab}
+        items={[
+          {id: "schedule", label: "Bills & plans", icon: "schedule"},
+          {id: "subscriptions", label: "Subscriptions & UPI", icon: "card", count: subs.length},
+          {id: "expiry", label: "Expiry radar (60d)", icon: "bell", count: expiring.length}
+        ]}
+      />
+    </div>
+    {sectionTab === "subscriptions" && <Panel title="Subscription manager & UPI AutoPay" subtitle="Tracks next charges, price increases, unused plans and e-mandate status">
+      {subs.length ? <Table headers={["Service", "Account", "Charge", "Price change", "Mandate", "Next date", ""]}>
+        {subs.map(item => {
+          const upi = buildUpiIntentUri({pa: item.upiVpa || fallbackVpa, pn: item.name, am: item.amount, tn: item.name});
+          return <tr key={item.id}>
+            <td><strong>{item.name}</strong><small>{item.frequency}{item.unused ? " · Unused >50d" : ""}</small></td>
+            <td>{accountName(ledger, item.accountId)}</td>
+            <td className="number">{money(item.amount)}</td>
+            <td>{item.priceDelta > 0
+              ? <StatusBadge tone="warning" dot>{money(item.previousAmount!)} → {money(item.amount)}</StatusBadge>
+              : <StatusBadge tone="success">Steady</StatusBadge>}</td>
+            <td><StatusBadge tone={item.mandateStatus === "expired" || item.mandateStatus === "mismatch" ? "warning" : item.mandateStatus === "active" ? "info" : "neutral"} dot>
+              {item.mandateStatus === "none" ? "Manual" : item.mandateStatus === "expired" ? "Mandate expired" : item.mandateStatus === "mismatch" ? "Unlinked debit" : "AutoPay"}
+            </StatusBadge></td>
+            <td>{dateText(item.nextDate)}</td>
+            <td><div className="button-row">
+              {upi && <a className="atlas-upi-link" href={upi}>Pay via UPI</a>}
+            </div></td>
+          </tr>;
+        })}
+      </Table> : <p className="empty-copy">Add recurring subscriptions or bills to monitor price hikes and UPI mandates.</p>}
+    </Panel>}
+    {sectionTab === "expiry" && <Panel title="Expiry radar · Next 60 days" subtitle="Policies, UPI mandates and vehicle renewals approaching expiry"
+      action={<button type="button" onClick={() => download("Finance_Atlas_Expiries_" + asOf + ".ics", buildCalendarIcs(ledger, asOf))}><Icon name="download" /><span>Export .ics</span></button>}>
+      {expiring.length ? <Table headers={["Item", "Category", "Expires on", "Days left", ""]}>
+        {expiring.map(exp => <tr key={exp.id}><td><strong>{exp.title}</strong></td><td>{exp.source}</td><td>{dateText(exp.date)}</td>
+          <td><StatusBadge tone={exp.daysLeft <= 14 ? "warning" : "info"} dot>{exp.daysLeft <= 0 ? "Due now" : `${exp.daysLeft}d left`}</StatusBadge></td>
+          <td><button type="button" onClick={() => setEditing({plan: {name: exp.title, kind: exp.source === "insurance" ? "insurance" : "utility", dueDate: exp.date, amount: exp.amount ? exp.amount / 100 : ""}, legacy: false})}>
+            <Icon name="plus" /><span>Create renewal bill</span></button></td></tr>)}
+      </Table> : <p className="empty-copy">No policies, vehicle documents or mandates expiring in the next 60 days.</p>}
+    </Panel>}
+    {sectionTab === "schedule" && <>
     <Panel title="Bills & policies" action={<button className="primary" aria-label="+ Add bill or policy" onClick={() => setEditing({plan: {}, legacy: false})}><Icon name="plus" /><span>Add bill or policy</span></button>}>
       <div className="atlas-explore-toolbar">
         <SlidingTabs
@@ -72,7 +128,11 @@ export function BillsView(props: FeatureProps) {
         {bills.map(bill => <tr key={bill.key}><td>{dateText(bill.date)}</td><td><strong>{field(bill.plan, "name")}</strong><small>{billKinds[field(bill.plan, "kind")] || "Bill"}</small></td>
           <td>{accountName(ledger, bill.accountId)}{bill.credit && <small>Card payment due {dateText(cardCycle(ledger, ledger.accounts.find(a => a.id === bill.accountId)!, bill.transaction?.date || bill.date).due)}</small>}</td>
           <td>{money(bill.amount)}</td><td><StatusBadge dot tone={bill.paid ? "success" : bill.pending ? "warning" : bill.date < asOf ? "critical" : "info"}>{bill.paid ? bill.credit ? "Charged to card" : "Paid" : bill.pending ? "Pending settlement" : bill.date < asOf ? "Overdue" : "Upcoming"}</StatusBadge></td>
-          <td>{!bill.paid && !bill.transaction && <button disabled={busy} onClick={() => setPayment(billItem(bill))}>{bill.pending ? "Settle" : bill.credit ? "Post charge" : "Record payment"}</button>}</td></tr>)}
+          <td>{!bill.paid && !bill.transaction && <div className="button-row"><button disabled={busy} onClick={() => setPayment(billItem(bill))}>{bill.pending ? "Settle" : bill.credit ? "Post charge" : "Record payment"}</button>
+            {(() => {
+              const upi = buildUpiIntentUri({pa: field(bill.plan, "upiVpa") || fallbackVpa, pn: field(bill.plan, "name"), am: bill.amount, tn: field(bill.plan, "name")});
+              return upi ? <a className="atlas-upi-link" href={upi}>UPI Pay</a> : null;
+            })()}</div>}</td></tr>)}
       </Table> : <div className="atlas-explore-empty"><strong>No scheduled bills in this view</strong><p>{filtersActive ? "Adjust your filters or switch status tabs." : "Add a recurring bill or insurance policy to track upcoming due dates."}</p></div>}
     </Panel>
     <Panel title="Recurring plans and policy details">
@@ -103,7 +163,7 @@ export function BillsView(props: FeatureProps) {
             <td>{t.date}</td><td>{hasReversal(ledger, t.id, asOf) ? "Reversed" : t.date > asOf ? "Scheduled" : "Cleared"}</td>
             <td>{t.date <= asOf && !hasReversal(ledger, t.id, asOf) && <button onClick={() => setReversal(t.id)}>Reverse</button>}</td></tr>)}
       </Table> : <p className="empty-copy">No bill payments recorded yet.</p>}
-    </Panel>
+    </Panel></>}
     {editing && <BillEditor {...props} plan={editing.plan} legacy={editing.legacy} close={() => setEditing(null)} />}
     {migration && <Editor title="Review recurring-plan migration" {...props} close={() => setMigration(false)} submit="Convert plans"
       onSave={() => save(s => migrateLegacyBills(s, asOf), true)}>
@@ -127,6 +187,8 @@ function BillEditor({plan, legacy, close, ...props}: FeatureProps & {plan: Row; 
       dueDay: value(data, "dueDate") === initialDue ? Number(plan.dueDay) : Number(value(data, "dueDate").slice(8))} :
       {recurrenceDay: value(data, "dueDate") === initialDue && Number(plan.recurrenceDay) || Number(value(data, "dueDate").slice(8))}),
     active: data.has("active"), autopay: data.has("autopay"), remindDays: 3,
+    upiVpa: value(data, "upiVpa"),
+    mandate: data.has("mandate") ? {enabled: true, expiry: value(data, "mandateExpiry")} : undefined,
     ...(kind === "insurance" ? {policyType: value(data, "policyType"), insuredPerson: value(data, "insuredPerson"), coverageAmount: amount(data, "coverage", 1_000_000_000_000),
       policyStartDate: value(data, "coverageStart"), policyEndDate: value(data, "coverageEnd"), policyNotes: value(data, "policyNotes")} : {})
   }, legacy, asOf))}>
@@ -141,8 +203,11 @@ function BillEditor({plan, legacy, close, ...props}: FeatureProps & {plan: Row; 
       options={Object.entries(frequencies).filter(([id]) => !legacy || id === "monthly").map(([id, name]) => ({id, name}))} />
     <Input name="provider" label="Provider" initial={field(plan, "provider")} required={false} maxLength={80} />
     <Input name="reference" label="Policy / bill reference" initial={field(plan, "reference")} required={false} maxLength={100} />
+    <Input name="upiVpa" label="Payee UPI ID (for quick Pay link)" initial={field(plan, "upiVpa")} required={false} maxLength={100} />
     <Check name="active" label="Active plan" initial={plan.active !== false} />
     <Check name="autopay" label="Match recorded auto-debits automatically" initial={plan.autopay === true} />
+    <Check name="mandate" label="Active UPI AutoPay / e-mandate" initial={row(plan.mandate).enabled === true} />
+    <Input name="mandateExpiry" label="Mandate expiry date" type="date" initial={field(row(plan.mandate), "expiry")} required={false} />
     {kind === "insurance" && <>
       <Select name="policyType" label="Insurance type" initial={field(plan, "policyType") || "other"} options={["health", "term", "life", "motor", "home", "travel", "other"].map(id => ({id, name: id}))} />
       <Input name="insuredPerson" label="Covered person / asset" initial={field(plan, "insuredPerson")} required={false} maxLength={120} />
@@ -228,9 +293,15 @@ export function EmiView(props: FeatureProps) {
 export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProps) {
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [editing, setEditing] = useState(false);
+  const [closeWizard, setCloseWizard] = useState(false);
   const [planType, setPlanType] = useState<"expense" | "income">("expense");
   const metrics = cashMetrics(ledger, month, asOf), budget = row(ledger.budgets[month]);
   const previousMonth = monthShift(month, -1);
+  const nextMonth = monthShift(month, 1);
+  const variableMode = row(ledger.settings.dailyV6).budgetMode === "variable";
+  const varSummary = variableIncomeSummary(ledger, month, asOf);
+  const closedMonths = rows(row(ledger.settings.dailyV6).closedMonths).map(m => field(m, "month"));
+  const isClosed = closedMonths.includes(month);
   const kinds = ["expense", "income"] as const;
   const label = {expense: "Spending", income: "Income"};
   const categories = kinds.flatMap(kind => ledger.categories[kind].map(category => {
@@ -241,9 +312,18 @@ export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProp
   })).filter(item => item.plan || item.actual || item.limit);
   return <div className="stack">
     <Stats items={[["Recorded inflow", metrics.inflow], ["Actual cash outflow", metrics.outflow], ["Projected cash surplus", metrics.projectedCashSurplus, "Through the selected reporting cycle"]]} />
+    {variableMode && <Panel title="Variable-income baseline" subtitle="Uses 6-month median income and smooths peak months">
+      <div className="atlas-stat-grid">
+        <div>6-month median income <strong>{money(varSummary.medianIncome)}</strong></div>
+        <div>Suggested smoothing reserve <strong>{money(varSummary.smoothingSuggested)}</strong></div>
+        <div>Expense runway buffer <strong>{varSummary.bufferMonths} months</strong></div>
+      </div>
+    </Panel>}
     <details className="settings-disclosure atlas-tools"><summary>Expected outflow and EMI details <Icon name="down" /></summary>
     <Stats items={[["Expected cash outflow", metrics.expectedOutflow], ["Bank EMIs paid", metrics.bankEmiPaid], ["Bank EMIs remaining", metrics.bankEmiExpected], ["Card EMIs posted", metrics.cardEmiPosted], ["Card EMI repayments", metrics.cardEmiPaid, "Based on confirmed statement portions"], ["Card postings remaining", metrics.cardEmiExpected]]} /></details>
     <Panel title="Monthly category plan" action={<div className="button-row">
+      <StatusBadge tone={isClosed ? "success" : "neutral"} dot>{isClosed ? "Month closed ✓" : "Open"}</StatusBadge>
+      <button type="button" disabled={busy} onClick={() => setCloseWizard(true)}><Icon name="check" /><span>Month-end close</span></button>
       {Object.hasOwn(ledger.budgets, previousMonth) && <button disabled={busy} onClick={() => {
         if (Object.hasOwn(ledger.budgets, month) && !window.confirm("Replace the " + monthLabel(month) + " budget with the plan from " + monthLabel(previousMonth) + "?")) return;
         void save(s => saveBudget(s, month, structuredClone(row(s.budgets[previousMonth])), asOf), true);
@@ -282,6 +362,27 @@ export function BudgetView({ledger, month, asOf, save, busy, error}: FeatureProp
           <Input name="emiBudget" label="Personal monthly EMI budget ₹" initial={Number(ledger.settings.emiBudget) || 0} required={false} /></details>
       </div>
     </Editor>}
+    {closeWizard && <Editor title={`Month-end close · ${monthLabel(month)}`} close={() => setCloseWizard(false)} busy={busy} error={error} submit="Complete month close"
+      onSave={data => save(s => {
+        const templateMode = value(data, "nextTemplate") as "last" | "avg3" | "50-30-20";
+        const derived = deriveBudgetPlan(s, nextMonth, templateMode, asOf);
+        const withNextBudget = saveBudget(s, nextMonth, derived, asOf);
+        const existingClosed = rows(row(withNextBudget.settings.dailyV6).closedMonths).filter(m => field(m, "month") !== month);
+        return {
+          ...withNextBudget,
+          settings: {
+            ...withNextBudget.settings,
+            dailyV6: {
+              ...row(withNextBudget.settings.dailyV6),
+              closedMonths: [...existingClosed, {month, closedAt: asOf, surplus: metrics.projectedCashSurplus / 100}]
+            }
+          }
+        };
+      }, true)}>
+      <p className="editor-note">1. Balances checked as of {dateText(asOf)} · 2. Derive {monthLabel(nextMonth)} budget · 3. Archive month close marker.</p>
+      <Select name="nextTemplate" label={`Derive ${monthLabel(nextMonth)} budget using`} initial="avg3"
+        options={[{id: "avg3", name: "3-month spending average"}, {id: "last", name: "Copy this month's budget"}, {id: "50-30-20", name: "50 / 30 / 20 balanced split"}]} />
+    </Editor>}
   </div>;
 }
 
@@ -298,9 +399,11 @@ export function CalendarView(props: FeatureProps) {
   const {ledger, month, asOf} = props;
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const [kind, setKind] = useState(""), [status, setStatus] = useState("due"), [selected, setSelected] = useState("");
+  const [layoutMode, setLayoutMode] = useState<"calendar" | "timeline">("calendar");
+  const [hideIcsAmounts, setHideIcsAmounts] = useState(false);
   const [payment, setPayment] = useState<Obligation | null>(null);
-  const period = displayPeriod(ledger, month, asOf), due = obligations(ledger, period.start, period.end, asOf);
-  const posted = postedRows(ledger, period.start, period.end, asOf);
+  const period = displayPeriod(ledger, month, asOf);
+  const {expected: due, posted} = periodActivity(ledger, period, asOf);
   const events = [
     ...vehicleReminders(ledger,period.start,period.end).map(item => ({...item,amount:null,kind:"vehicle",
       status:item.date < asOf ? "overdue" : "upcoming",item:undefined})),
@@ -311,57 +414,156 @@ export function CalendarView(props: FeatureProps) {
   const days: string[] = [];
   for (let date = period.start; date <= period.end; date = dayShift(date, 1)) days.push(date);
   const kinds = [...new Set(events.map(e => e.kind).filter(Boolean))];
-  return <div className="stack calendar-workspace">
-    <Panel title="Upcoming payments">
-      <div className="calendar-pointers"><div><small>Cash payments remaining</small><strong>{money(sum(due.filter(d => d.impact === "out").map(d => d.amount)))}</strong></div>
-        <div><small>Unrecorded / overdue</small><strong>{due.filter(d => d.date < asOf).length}</strong></div>
-        <div><small>Next payment</small><strong>{due[0]?.name || "All clear"}</strong><small>{due[0]?.date}</small></div></div>
-      {due.filter(item => item.impact === "out").length > 1 && <div className="upcoming-chips">{due.filter(item => item.impact === "out").slice(0, 4).map(item =>
-        <button key={item.id} onClick={() => setSelected(item.date)}>{item.name}<small>{item.date} · {money(item.amount)}</small></button>)}</div>}
-    </Panel>
-    <Panel title="Your calendar" subtitle="Choose a date to see its payments and activity."><SlidingTabs
-      variant="capsule"
-      label="Calendar event status"
-      value={status}
-      reduced={reduced}
-      onChange={setStatus}
-      items={[{id:"due", label:"To do", icon:"clock"}, {id:"upcoming", label:"Upcoming", icon:"calendar"}, {id:"overdue", label:"Overdue", icon:"bell"}, {id:"recorded", label:"Recorded", icon:"check"}, {id:"all", label:"Everything", icon:"layers"}]}
-    /><details className="atlas-filter-disclosure"><summary><span>Filter by event type{kind && <span> · Active</span>}</span><Icon name="down" className="atlas-summary-caret" /></summary><div className="filter-row">
-      <label htmlFor="cal-event-kind">Bill / event type<select id="cal-event-kind" name="calKind" value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option>
-        {[...new Set([...Object.keys(billKinds), "emi", "card", "expense", "income", "refund", "transfer", "vehicle", ...kinds])].map(id => <option key={id} value={id}>{billKinds[id] || id}</option>)}</select></label>
-      <label htmlFor="cal-event-status">Show<select id="cal-event-status" name="calStatus" value={status} onChange={e => setStatus(e.target.value)}>{["due", "upcoming", "overdue", "recorded", "all"].map(id => <option key={id}>{id}</option>)}</select></label>
-    </div></details><div className="calendar-layout"><div className="calendar-grid">
-      {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(day => <span className="weekday" key={day}>{day}</span>)}
-      {Array.from({length: new Date(period.start + "T12:00:00Z").getUTCDay()}, (_, i) => <span key={"pad" + i} />)}
-      {days.map(date => {const daily = events.filter(e => e.date === date); return <button key={date} className={"calendar-day" + (date === asOf ? " today" : "")}
-        aria-pressed={date === active} aria-label={dateText(date) + (date === asOf ? ", today" : "") + ", " + daily.length + (daily.length === 1 ? " event" : " events")} onClick={() => setSelected(date)}><span>{Number(date.slice(8))}{date.slice(8) === "01" && <small>{monthLabel(date.slice(0, 7)).split(" ")[0]}</small>}</span>
-        {daily.length > 0 && <><span className="event-dots">{daily.slice(0, 3).map(e => <i key={e.id} className={e.status} />)}</span><small>{daily.length} event{daily.length > 1 ? "s" : ""}</small></>}</button>;})}
-    </div><div className="day-agenda" aria-live="polite"><h3>{dateText(active)}</h3>{events.filter(e => e.date === active).map(e =>
-      <article className="agenda-entry" key={e.id}><StatusBadge tone={e.status === "overdue" ? "warning" : e.status === "recorded" ? "success" : "info"} dot>{e.status} · {billKinds[e.kind] || e.kind}</StatusBadge><strong>{e.name}</strong>{e.amount !== null && <span className="number">{money(e.amount)}</span>}
-        {e.item && (e.item.bill || e.item.installment || e.item.statement) && <button onClick={() => setPayment(e.item!)}>Record {e.item.impact === "card" ? "charge" : "payment"}</button>}</article>)}
-      {!events.some(e => e.date === active) && <p className="empty-copy">No matching events on this day.</p>}</div></div>
-    </Panel>
+  const timelineDates = [...new Set(events.map(e => e.date))].sort();
+  const upcomingOut = due.filter(item => item.impact === "out");
+  return <div className="calendar-workspace">
+    <div className="calendar-main">
+      <Panel title="Your calendar" subtitle="Switch between monthly grid and chronological timeline." action={<div className="button-row">
+        <SlidingTabs
+          variant="neutral"
+          label="Calendar display mode"
+          value={layoutMode}
+          reduced={reduced}
+          onChange={setLayoutMode}
+          items={[{id: "calendar", label: "Calendar", icon: "calendar"}, {id: "timeline", label: "Timeline", icon: "activity"}]}
+        />
+        <label className="checkbox"><input type="checkbox" checked={hideIcsAmounts} onChange={e => setHideIcsAmounts(e.target.checked)} /><span>Mask ₹ in .ics</span></label>
+        <button type="button" onClick={() => download("Finance_Atlas_Reminders_" + asOf + ".ics", buildCalendarIcs(ledger, asOf, {hideAmounts: hideIcsAmounts}))}><Icon name="download" /><span>Export .ics calendar</span></button>
+      </div>}><div className="atlas-explore-toolbar"><SlidingTabs
+        variant="capsule"
+        label="Calendar event status"
+        value={status}
+        reduced={reduced}
+        onChange={setStatus}
+        items={[{id:"due", label:"To do", icon:"clock"}, {id:"upcoming", label:"Upcoming", icon:"calendar"}, {id:"overdue", label:"Overdue", icon:"bell"}, {id:"recorded", label:"Recorded", icon:"check"}, {id:"all", label:"Everything", icon:"layers"}]}
+      /></div><details className="atlas-filter-disclosure"><summary><span>Filter by event type{kind && <span> · Active</span>}</span><Icon name="down" className="atlas-summary-caret" /></summary><div className="filter-row">
+        <label htmlFor="cal-event-kind">Bill / event type<select id="cal-event-kind" name="calKind" value={kind} onChange={e => setKind(e.target.value)}><option value="">All types</option>
+          {[...new Set([...Object.keys(billKinds), "emi", "card", "expense", "income", "refund", "transfer", "vehicle", ...kinds])].map(id => <option key={id} value={id}>{billKinds[id] || id}</option>)}</select></label>
+        <label htmlFor="cal-event-status">Show<select id="cal-event-status" name="calStatus" value={status} onChange={e => setStatus(e.target.value)}>{["due", "upcoming", "overdue", "recorded", "all"].map(id => <option key={id}>{id}</option>)}</select></label>
+      </div></details>
+      {layoutMode === "calendar" ? <div className="calendar-layout"><div className="calendar-grid">
+        {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(day => <span className="weekday" key={day}>{day}</span>)}
+        {Array.from({length: new Date(period.start + "T12:00:00Z").getUTCDay()}, (_, i) => <span key={"pad" + i} />)}
+        {days.map(date => {const daily = events.filter(e => e.date === date); return <button key={date} className={"calendar-day" + (date === asOf ? " today" : "")}
+          aria-pressed={date === active} aria-label={dateText(date) + (date === asOf ? ", today" : "") + ", " + daily.length + (daily.length === 1 ? " event" : " events")} onClick={() => setSelected(date)}><span>{Number(date.slice(8))}{date.slice(8) === "01" && <small>{monthLabel(date.slice(0, 7)).split(" ")[0]}</small>}</span>
+          {daily.length > 0 && <><span className="event-dots">{daily.slice(0, 3).map(e => <i key={e.id} className={e.status} />)}</span><small>{daily.length} event{daily.length > 1 ? "s" : ""}</small></>}</button>;})}
+      </div><div className="day-agenda" aria-live="polite"><div className="day-agenda-head"><h3>{dateText(active)}</h3><small>{events.filter(e => e.date === active).length} scheduled</small></div>{events.filter(e => e.date === active).map(e => {
+        const acctId = e.item?.cardId || e.item?.accountId;
+        const linkedAcct = acctId ? ledger.accounts.find(a => a.id === acctId) : undefined;
+        return <article className="agenda-entry" key={e.id}>
+          <div className="agenda-entry-top">
+            <StatusBadge tone={e.status === "overdue" ? "warning" : e.status === "recorded" ? "success" : "info"} dot>{e.status} · {billKinds[e.kind] || e.kind}</StatusBadge>
+            {linkedAcct && institutionFor(linkedAcct) && <InstitutionMark account={linkedAcct} size="sm" />}
+          </div>
+          <div className="agenda-entry-main"><strong>{e.name}</strong>{e.amount !== null && <span className="number">{money(e.amount)}</span>}</div>
+          {e.item && (e.item.bill || e.item.installment || e.item.statement) && <button className="primary" onClick={() => setPayment(e.item!)}>Record {e.item.impact === "card" ? "charge" : "payment"}</button>}
+        </article>;})}
+        {!events.some(e => e.date === active) && <p className="empty-copy">No matching events on this day.</p>}</div></div>
+      : <div className="calendar-timeline" aria-live="polite">
+        {timelineDates.length > 0 ? timelineDates.map(date => {
+          const dayEvents = events.filter(e => e.date === date);
+          const weekdayName = new Intl.DateTimeFormat("en-IN", {weekday: "short", timeZone: "UTC"}).format(new Date(date + "T12:00:00Z"));
+          return <section key={date} className={"calendar-timeline-day" + (date === active ? " is-focused" : "")}>
+            <header className="calendar-timeline-head">
+              <div>
+                <strong>{dateText(date)}</strong>
+                <small>{date === asOf ? "Today · " : ""}{weekdayName}</small>
+              </div>
+              <button type="button" onClick={() => {setSelected(date);setLayoutMode("calendar");}}>Open day</button>
+            </header>
+            <div className="calendar-timeline-items">
+              {dayEvents.map(e => {
+                const acctId = e.item?.cardId || e.item?.accountId;
+                const linkedAcct = acctId ? ledger.accounts.find(a => a.id === acctId) : undefined;
+                return <article className="calendar-timeline-item" key={e.id}>
+                  <div className="calendar-timeline-meta">
+                    <StatusBadge tone={e.status === "overdue" ? "warning" : e.status === "recorded" ? "success" : "info"} dot>{e.status} · {billKinds[e.kind] || e.kind}</StatusBadge>
+                    {linkedAcct && institutionFor(linkedAcct) && <InstitutionMark account={linkedAcct} size="sm" />}
+                  </div>
+                  <div className="calendar-timeline-body">
+                    <strong>{e.name}</strong>
+                    {e.amount !== null && <span className="number">{money(e.amount)}</span>}
+                  </div>
+                  {e.item && (e.item.bill || e.item.installment || e.item.statement) && <button type="button" className="primary" onClick={() => setPayment(e.item!)}>Record {e.item.impact === "card" ? "charge" : "payment"}</button>}
+                </article>;
+              })}
+            </div>
+          </section>;
+        }) : <p className="empty-copy">No matching calendar events in this reporting period.</p>}
+      </div>}
+      </Panel>
+    </div>
+    <aside className="calendar-side" aria-label="Upcoming payments summary">
+      <Panel title="Upcoming payments" subtitle={upcomingOut.length ? `${upcomingOut.length} scheduled outflow${upcomingOut.length === 1 ? "" : "s"}` : "All caught up for now"}>
+        <div className="calendar-pointers">
+          <div><small>Cash payments remaining</small><strong>{money(sum(upcomingOut.map(d => d.amount)))}</strong></div>
+          <div><small>Unrecorded / overdue</small><strong>{due.filter(d => d.date < asOf).length}</strong></div>
+          <div><small>Next payment</small><strong>{due[0]?.name || "All clear"}</strong><small>{due[0]?.date ? dateText(due[0].date) : "—"}</small></div>
+        </div>
+        {upcomingOut.length > 0 && <div className="upcoming-chips">
+          {upcomingOut.slice(0, 6).map(item => <button key={item.id} type="button" data-selected={item.date === active} onClick={() => setSelected(item.date)}>
+            <span>{item.name}</span>
+            <small>{dateText(item.date)} · {money(item.amount)}</small>
+          </button>)}
+        </div>}
+      </Panel>
+    </aside>
     {payment && <PaymentEditor {...props} item={payment} close={() => setPayment(null)} />}
   </div>;
 }
 
 export function DailyView(props: FeatureProps) {
-  const {ledger, month, asOf} = props;
+  const {ledger, month, asOf, save} = props;
   const [sort, setSort] = useState("latest"), [kind, setKind] = useState("all"), [payment, setPayment] = useState<Obligation | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [digestCopied, setDigestCopied] = useState(false);
   const period = reportPeriod(ledger, month), cash = cashMetrics(ledger, month, asOf);
   const position = netPosition(ledger, asOf), reserve = minor(Number(row(ledger.settings.dailyV6).reservedCash) || 0);
-  const upcoming = obligations(ledger, period.start, period.end, asOf);
-  const daysRemaining = Math.max(1, Math.round((Date.parse(period.end) - Date.parse(asOf)) / 86400000) + 1);
-  const available = position.cash - reserve - cash.expectedOutflow;
-  const entries = [...postedRows(ledger, period.start, period.end, asOf).map(t =>
+  const upcoming = cash.expected;
+  const room = safeToSpendSummary(ledger, month, asOf);
+  const todayDue = upcoming.filter(item => item.date === asOf && item.impact === "out");
+  const overdueDue = upcoming.filter(item => item.date < asOf && item.impact === "out");
+  const yesterday = dayShift(asOf, -1);
+  const yesterdaySpent = sum(cash.posted.filter(t => t.date === yesterday && t.type === "expense").map(t => t.signed));
+  const recap = weeklyRecapSummary(ledger, month, asOf);
+  const entries = [...cash.posted.map(t =>
     ({id: t.id, date: t.date, name: t.note || t.category || t.type, amount: t.signed, kind: t.loanId ? "emi" : t.type, status: t.reversal ? "Reversal" : "Recorded", item: undefined as Obligation | undefined})),
     ...upcoming.map(item => ({id: item.id, date: item.date, name: item.name, amount: item.amount, kind: item.installment ? "emi" : item.bill ? "bill" : item.cardId ? "cardPayment" : "scheduled", status: item.date < asOf ? "Overdue" : "Upcoming", item}))]
     .filter(e => kind === "all" || e.kind === kind).sort((a, b) => sort === "latest" ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
   const dates = [...new Set(entries.map(e => e.date))];
   return <div className="stack">
-    <Stats items={[["Available after planned payments", available], ["Daily spending room", period.end < asOf ? "Period ended" : Math.floor(Math.max(0, available) / daysRemaining),
+    <Stats items={[["Safe to spend before salary", room.safeBeforeSalary], ["Daily spending room", period.end < asOf ? "Period ended" : room.dailyRoom,
         "After " + money(reserve) + " cash buffer and planned payments"],
       ["Upcoming cash payments", cash.expectedOutflow], ["Cash on hand", position.cash]]} />
+    <div className="plan-grid">
+      <Panel title="Today card" subtitle={dateText(asOf)} action={!salaryReceipt(ledger, month, asOf) && row(ledger.settings.salary).enabled !== false ?
+        <button type="button" className="primary" onClick={() => setWizardOpen(true)}><Icon name="sparkle" /><span>Salary-day wizard</span></button> : undefined}>
+        <div className="atlas-today-summary">
+          <div><small>Yesterday spent vs daily room</small><strong>{money(yesterdaySpent)} <span className="muted">/ {money(room.dailyRoom)}</span></strong></div>
+          <div><small>Due today</small><strong>{todayDue.length} item{todayDue.length === 1 ? "" : "s"}</strong></div>
+          <div><small>Overdue</small><StatusBadge tone={overdueDue.length > 0 ? "warning" : "success"} dot>{overdueDue.length} overdue</StatusBadge></div>
+        </div>
+        {(todayDue.length > 0 || overdueDue.length > 0) ? <ul className="atlas-overview-list">
+          {[...overdueDue, ...todayDue].slice(0, 5).map(item => <li key={item.id} className="atlas-widget-line">
+            <div><strong>{item.name}</strong><small>{item.date < asOf ? "Overdue · " : "Today · "}{money(item.amount)}</small></div>
+            {(item.bill || item.installment || item.statement) && <button type="button" className="primary" onClick={() => setPayment(item)}>Record</button>}
+          </li>)}
+        </ul> : <p className="muted">No dues left for today. Stay within {money(room.dailyRoom)}/day.</p>}
+      </Panel>
+      <Panel title="Weekly recap" subtitle={`${dateText(recap.weekStart)} → ${dateText(recap.weekEnd)}`} action={<button type="button" onClick={() => {
+        const digest = `Finance Atlas Weekly Recap (${recap.weekStart} to ${recap.weekEnd})\nSpent: ${money(recap.weekSpent)} (Pace: ${money(recap.paceWeekly)})\nTop merchants: ${recap.topMerchants.map(m => `${m.name} ${money(m.amount)}`).join(", ") || "None"}\nNext 7d dues: ${money(recap.nextWeekTotal)} (${recap.nextWeekCount} item(s))\nSafe to spend before salary: ${money(room.safeBeforeSalary)}`;
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(digest).then(() => {setDigestCopied(true);window.setTimeout(() => setDigestCopied(false), 1800);}).catch(() => {});
+        }
+      }}><Icon name={digestCopied ? "check" : "copy"} /><span>{digestCopied ? "Copied digest" : "Copy recap"}</span></button>}>
+        <dl className="compact-details">
+          <dt>7-day spending</dt><dd>{money(recap.weekSpent)}</dd>
+          <dt>7-day target pace</dt><dd>{money(recap.paceWeekly)}</dd>
+          <dt>Next 7 days due</dt><dd>{money(recap.nextWeekTotal)} ({recap.nextWeekCount})</dd>
+          <dt>Top merchants</dt><dd>{recap.topMerchants.map(m => `${m.name} (${money(m.amount)})`).join(" · ") || "No expenses yet"}</dd>
+        </dl>
+      </Panel>
+    </div>
     <Panel title="Daily timeline" subtitle="Recorded activity and scheduled events grouped by day">
       <div className="filter-row"><label htmlFor="daily-sort-order">Order<select id="daily-sort-order" name="dailySort" value={sort} onChange={e => setSort(e.target.value)}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></select></label>
         <label htmlFor="daily-event-kind">Events<select id="daily-event-kind" name="dailyKind" value={kind} onChange={e => setKind(e.target.value)}>{["all", "income", "expense", "refund", "transfer", "cardPayment", "emi", "bill"].map(id => <option key={id}>{id}</option>)}</select></label></div>
@@ -373,19 +575,85 @@ export function DailyView(props: FeatureProps) {
           {entry.item && (entry.item.bill || entry.item.installment || entry.item.statement) && <button onClick={() => setPayment(entry.item!)}>Record</button>}</article>)}</div>
       </section>)}</div>{!entries.length && <p className="empty-copy">No activity for this period.</p>}
     </Panel>{payment && <PaymentEditor {...props} item={payment} close={() => setPayment(null)} />}
+    {wizardOpen && <SalaryWizardDialog {...props} save={save} close={() => setWizardOpen(false)} />}
   </div>;
+}
+
+function SalaryWizardDialog({ledger, month, asOf, save, busy, error, close}: FeatureProps & {close: () => void}) {
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const salary = row(ledger.settings.salary);
+  const funding = salaryFunding(ledger, month, asOf);
+  const banks = ledger.accounts.filter(a => a.type !== "credit");
+  const activeGoals = rows(ledger.goals).filter(g => g.active !== false);
+  const room = safeToSpendSummary(ledger, month, asOf);
+  return <Editor title={`Salary-day wizard · Step ${step} of 4`} close={close} busy={busy} error={error} className="atlas-wide-dialog">
+    <div className="stack">
+      <div className="atlas-wizard-steps">
+        {["1. Record salary", "2. Fund accounts", "3. Allocate goals", "4. Safe-to-spend"].map((label, i) => (
+          <StatusBadge key={label} tone={step === i + 1 ? "info" : step > i + 1 ? "success" : "neutral"} dot={step === i + 1}>{label}</StatusBadge>
+        ))}
+      </div>
+      {step === 1 && <div className="stack">
+        {funding.receipt ? <p className="muted">Salary receipt for {monthLabel(month)} is already recorded.</p>
+          : <form className="stack" onSubmit={async event => {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            if (await save(s => recordSalary(s, month, {date: value(data, "date"), amount: amount(data, "amount"), accountId: value(data, "account"), initiatedDate: value(data, "date"), mode: "Other", reference: ""}, asOf))) setStep(2);
+          }}>
+            <Input name="amount" label="Salary credited ₹" initial={Number(salary.amount) || ""} />
+            <Input name="date" label="Credited on" type="date" initial={asOf} max={asOf} />
+            <Select name="account" label="Receiving account" initial={field(salary, "accountId")} options={banks.map(a => ({id: a.id, name: a.name}))} />
+            <button type="submit" className="primary" disabled={busy}><Icon name="check" /><span>Record salary & continue</span></button>
+          </form>}
+        {funding.receipt && <button type="button" className="primary" onClick={() => setStep(2)}>Next: Fund transfers</button>}
+      </div>}
+      {step === 2 && <div className="stack">
+        <p className="muted">Recommended transfers to cover dues in each linked account:</p>
+        <Table headers={["Account", "Dues", "Suggested transfer", ""]}>
+          {funding.accounts.map(item => <tr key={item.account.id}><td>{item.account.name}</td><td>{money(item.due)}</td><td>{money(item.required)}</td>
+            <td>{item.account.id !== funding.sourceId && item.required > 0 && <button type="button" disabled={busy || !funding.receipt} onClick={() => void save(s => addEntry(s, {
+              id: crypto.randomUUID(), type: "transfer", date: asOf, amount: item.required / 100, accountId: funding.sourceId, toId: item.account.id, category: "", note: "Salary funding · " + month
+            }, asOf))}>Record transfer</button>}</td></tr>)}
+        </Table>
+        <div className="button-row"><button type="button" onClick={() => setStep(1)}>Back</button><button type="button" className="primary" onClick={() => setStep(3)}>Next: Allocate goals</button></div>
+      </div>}
+      {step === 3 && <div className="stack">
+        {activeGoals.length ? <form className="stack" onSubmit={async event => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          const goalId = value(data, "goalId"), amt = amount(data, "goalAmt");
+          if (amt > 0 && !await save(s => ({
+            ...s,
+            goals: rows(s.goals).map(g => g.id === goalId ? {...g, saved: (minor(g.saved) + minor(amt)) / 100} : g),
+            settings: {...s.settings, goalMovements: [...rows(s.settings.goalMovements), {id: crypto.randomUUID(), goalId, amount: amt, date: asOf}]}
+          }))) return;
+          setStep(4);
+        }}>
+          <Select name="goalId" label="Goal / sinking fund" options={activeGoals.map(g => ({id: field(g, "id"), name: field(g, "name")}))} />
+          <Input name="goalAmt" label="Allocate this salary cycle ₹" initial={0} />
+          <div className="button-row"><button type="button" onClick={() => setStep(2)}>Back</button><button type="submit" className="primary" disabled={busy}>Allocate & finish</button></div>
+        </form> : <div className="stack"><p className="muted">No active goals yet. You can add sinking funds or targets in Goals.</p>
+          <div className="button-row"><button type="button" onClick={() => setStep(2)}>Back</button><button type="button" className="primary" onClick={() => setStep(4)}>Next: Review summary</button></div></div>}
+      </div>}
+      {step === 4 && <div className="stack">
+        <Stats items={[["Safe to spend before next salary", room.safeBeforeSalary], ["Daily spending room", room.dailyRoom]]} />
+        <p className="muted">Salary allocation complete. Your updated safe-to-spend balance is pinned in the topbar and sidebar.</p>
+        <button type="button" className="primary" onClick={close}>Done</button>
+      </div>}
+    </div>
+  </Editor>;
 }
 
 export function SalaryView(props: FeatureProps) {
   const {ledger, month, asOf, save, busy} = props;
-  const [edit, setEdit] = useState(false), [receive, setReceive] = useState(false), [transfer, setTransfer] = useState<{id: string; amount: number} | null>(null);
+  const [edit, setEdit] = useState(false), [receive, setReceive] = useState(false), [wizardOpen, setWizardOpen] = useState(false), [transfer, setTransfer] = useState<{id: string; amount: number} | null>(null);
   const salary = row(ledger.settings.salary), cfg = row(ledger.settings.salaryAllocation), funding = salaryFunding(ledger, month, asOf);
   const banks = ledger.accounts.filter(a => a.type !== "credit");
   return <div className="stack">
     <Stats items={[["Expected salary", minor(Number(salary.amount) || 0), salaryDate(ledger, month) || "Configure salary schedule"],
       ["Receipt", funding.receipt ? "Recorded" : "Awaiting entry"], ["Transfers to fund", funding.transferTotal], ["Unassigned payments", sum(funding.unassigned.map(item => item.amount))], ["Funding shortfall", funding.shortfall]]} />
     <Panel title="Salary schedule" subtitle={"Funding cycle · " + funding.start + " to " + funding.end}
-      action={<div className="button-row"><button onClick={() => setEdit(true)}><Icon name="edit" /><span>Edit schedule</span></button><button className="primary" disabled={Boolean(salaryReceipt(ledger, month, asOf))} onClick={() => setReceive(true)}><Icon name="income" /><span>Record salary</span></button></div>}>
+      action={<div className="button-row"><button type="button" onClick={() => setWizardOpen(true)}><Icon name="sparkle" /><span>Salary-day wizard</span></button><button onClick={() => setEdit(true)}><Icon name="edit" /><span>Edit schedule</span></button><button className="primary" disabled={Boolean(salaryReceipt(ledger, month, asOf))} onClick={() => setReceive(true)}><Icon name="income" /><span>Record salary</span></button></div>}>
       <p>{accountName(ledger, salary.accountId)} · day {Number(salary.day) || "—"} · weekend adjustment {field(salary, "weekend") || "none"}</p>
       <p className="muted">Transfer suggestions include unpaid bills, upcoming EMIs and issued card statements, including pending payments and overdue amounts. Save a transfer only after moving the money.</p>
     </Panel>
@@ -432,30 +700,37 @@ export function SalaryView(props: FeatureProps) {
     }, asOf))}><p className="editor-note">{accountName(ledger, funding.sourceId)} → {accountName(ledger, transfer.id)}</p>
       <Input name="amount" label="Transferred ₹" initial={transfer.amount / 100} /><Input name="date" label="Transferred on" type="date" initial={asOf} max={asOf} />
     </Editor>}
+    {wizardOpen && <SalaryWizardDialog {...props} close={() => setWizardOpen(false)} />}
   </div>;
 }
 
 export function GoalsView(props: FeatureProps) {
   const {ledger, save, month, asOf, busy} = props;
-  const [edit, setEdit] = useState<Row | null>(null), [adjust, setAdjust] = useState<Row | null>(null);
-  const goals = rows(ledger.goals).filter(g => g.active !== false);
-  return <div className="stack"><Stats items={[["Saved towards goals", sum(goals.map(g => minor(g.saved)))], ["Target total", sum(goals.map(g => minor(g.target)))], ["Recorded savings this cycle", cashMetrics(ledger, month, asOf).savings]]} />
-    <Panel title="Savings goals" action={<button className="primary" aria-label="+ Add goal" onClick={() => setEdit({})}><Icon name="plus" /><span>Add goal</span></button>}>
+  const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
+  const [edit, setEdit] = useState<Row | null>(null), [adjust, setAdjust] = useState<Row | null>(null), [goalFilter, setGoalFilter] = useState<"all" | "goal" | "sinking">("all");
+  const allGoals = rows(ledger.goals).filter(g => g.active !== false);
+  const goals = allGoals.filter(g => goalFilter === "all" ? true : goalFilter === "sinking" ? field(g, "goalKind") === "sinking" : field(g, "goalKind") !== "sinking");
+  return <div className="stack"><Stats items={[["Saved towards goals", sum(allGoals.map(g => minor(g.saved)))], ["Target total", sum(allGoals.map(g => minor(g.target)))], ["Recorded savings this cycle", cashMetrics(ledger, month, asOf).savings]]} />
+    <Panel title="Savings goals & sinking funds" action={<button className="primary" aria-label="+ Add goal" onClick={() => setEdit({})}><Icon name="plus" /><span>Add goal</span></button>}>
+      <div className="atlas-explore-toolbar"><SlidingTabs variant="neutral" label="Filter goals" value={goalFilter} reduced={reduced} onChange={setGoalFilter}
+        items={[{id: "all", label: "All", count: allGoals.length}, {id: "goal", label: "Goals", icon: "target"}, {id: "sinking", label: "Sinking funds", icon: "calendar"}]} /></div>
       <div className="plan-grid">{goals.map(goal => {
-        const left = Math.max(0, minor(goal.target) - minor(goal.saved)), deadline = field(goal, "deadline");
-        const months = deadline ? Math.max(1, (Number(deadline.slice(0, 4)) - Number(asOf.slice(0, 4))) * 12 + Number(deadline.slice(5)) - Number(asOf.slice(5, 7)) + 1) : 0;
-        return <article className="plan-card" key={field(goal, "id")}><h3>{field(goal, "name")}</h3><strong>{money(minor(goal.saved))}</strong><small>of {money(minor(goal.target))}</small>
-          <progress aria-label={field(goal, "name")} max="100" value={Math.min(100, Number(goal.saved) / Number(goal.target) * 100)} />
-          <p className="muted">{deadline ? "By " + monthLabel(deadline) + " · " + money(Math.ceil(left / months)) + " per month" : money(left) + " to go"}</p>
+        const left = Math.max(0, minor(goal.target) - minor(goal.saved)), deadline = field(goal, "deadline"), isSinking = field(goal, "goalKind") === "sinking";
+        const perMonth = sinkingFundMonthly(goal, asOf);
+        return <article className="plan-card" key={field(goal, "id")}><div className="panel-head"><h3>{field(goal, "name")}</h3><StatusBadge tone={isSinking ? "info" : "neutral"}>{isSinking ? "Sinking fund ÷ 12" : "Goal"}</StatusBadge></div><strong>{money(minor(goal.saved))}</strong><small>of {money(minor(goal.target))}</small>
+          <progress aria-label={field(goal, "name")} max="100" value={Math.min(100, Number(goal.saved) / Math.max(1, Number(goal.target)) * 100)} />
+          <p className="muted">{isSinking ? `${money(perMonth)} / month annual sinking set-aside` : deadline ? "By " + monthLabel(deadline) + " · " + money(perMonth) + " per month" : money(left) + " to go"}</p>
           <div className="button-row"><button onClick={() => setAdjust(goal)}><Icon name="plus" /><span>Add / withdraw</span></button><button onClick={() => setEdit(goal)}><Icon name="edit" /><span>Edit</span></button>
             <button disabled={busy} onClick={() => save(s => ({...s, goals: rows(s.goals).map(g => g.id === goal.id ? {...g, active: false} : g)}))}><Icon name="trash" /><span>Archive</span></button></div></article>;
-      })}</div>{!goals.length && <p className="empty-copy">Create a goal for a house, travel, an emergency fund or another event.</p>}
+      })}</div>{!goals.length && <p className="empty-copy">Create a savings goal or sinking fund for insurance, festivals, travel or an emergency fund.</p>}
       <p className="muted">Goal allocations earmark money already in your accounts. They do not create a second expense or move funds.</p>
     </Panel>
     {edit && <Editor title={edit.id ? "Edit goal" : "Add goal"} {...props} close={() => setEdit(null)} onSave={data => save(s => {
-      const goal = {...edit, id: field(edit, "id") || crypto.randomUUID(), name: value(data, "name"), target: amount(data, "target"), saved: edit.id ? Number(edit.saved) : amount(data, "saved"), deadline: value(data, "deadline"), active: true};
+      const goal = {...edit, id: field(edit, "id") || crypto.randomUUID(), name: value(data, "name"), goalKind: value(data, "goalKind") || "goal", target: amount(data, "target"), saved: edit.id ? Number(edit.saved) : amount(data, "saved"), deadline: value(data, "deadline"), active: true};
       return {...s, goals: edit.id ? rows(s.goals).map(g => g.id === edit.id ? goal : g) : [...rows(s.goals), goal]};
-    })}><Input name="name" label="Goal name" initial={field(edit, "name")} maxLength={100} /><Input name="target" label="Target ₹" initial={Number(edit.target) || ""} />
+    })}><Input name="name" label="Goal name" initial={field(edit, "name")} maxLength={100} />
+      <Select name="goalKind" label="Type" initial={field(edit, "goalKind") || "goal"} options={[{id: "goal", name: "Target goal"}, {id: "sinking", name: "Annual sinking fund (auto ÷ 12)"}]} />
+      <Input name="target" label="Target / annual ₹" initial={Number(edit.target) || ""} />
       {!edit.id && <Input name="saved" label="Already allocated ₹" initial={0} />}<Input name="deadline" label="Target month" type="month" required={false} initial={field(edit, "deadline")} />
     </Editor>}
     {adjust && <Editor title="Adjust goal allocation" {...props} close={() => setAdjust(null)} onSave={data => save(s => {
@@ -468,7 +743,7 @@ export function GoalsView(props: FeatureProps) {
   </div>;
 }
 
-export function ForecastView({ledger, month, asOf}: FeatureProps) {
+export function ForecastView({ledger, month, asOf, save, busy}: FeatureProps) {
   const first = reportPeriod(ledger, month);
   const forecasts = Array.from({length: 12}, (_, i) => {
     const label = monthShift(month, i);
@@ -476,8 +751,55 @@ export function ForecastView({ledger, month, asOf}: FeatureProps) {
   });
   const anchor = dayShift(first.start, -1) < asOf ? dayShift(first.start, -1) : asOf;
   let running = netPosition(ledger, anchor).cash;
+  const savedScenarios = rows(row(ledger.settings.dailyV6).scenarios) as unknown as ScenarioInput[];
+  const [name, setName] = useState("Salary raise +15%");
+  const [raisePct, setRaisePct] = useState("15");
+  const [bonus, setBonus] = useState("50000");
+  const [expenseDelta, setExpenseDelta] = useState("0");
+  const [loanEmi, setLoanEmi] = useState("0");
+  const draftScenario: ScenarioInput = {
+    id: "preview",
+    name: name || "What-if scenario",
+    salaryRaisePct: Number(raisePct) || 0,
+    oneTimeBonusMinor: Math.round((Number(bonus) || 0) * 100),
+    monthlyExpenseDeltaMinor: Math.round((Number(expenseDelta) || 0) * 100),
+    newLoanEmiMinor: Math.round((Number(loanEmi) || 0) * 100),
+  };
+  const previewResult = evaluateScenario(ledger, month, asOf, draftScenario);
   return <div className="stack"><Stats items={[["Expected inflow", sum(forecasts.map(f => f.expectedIncome))], ["Expected cash outflow", sum(forecasts.map(f => f.expectedOutflow))],
     ["Future personal bank EMIs", sum(forecasts.map(f => f.bankEmiExpected))]]} />
+    <Panel title="Scenario sandbox (What-if planner)" subtitle="Model changes against your live ledger without modifying real accounts">
+      <div className="filter-row">
+        <label>Scenario name<input value={name} onChange={e => setName(e.target.value)} maxLength={60} /></label>
+        <label>Salary change %<input type="number" value={raisePct} onChange={e => setRaisePct(e.target.value)} /></label>
+        <label>One-time bonus ₹<input type="number" value={bonus} onChange={e => setBonus(e.target.value)} /></label>
+        <label>Monthly expense change ₹<input type="number" value={expenseDelta} onChange={e => setExpenseDelta(e.target.value)} /></label>
+        <label>New loan EMI ₹/mo<input type="number" value={loanEmi} onChange={e => setLoanEmi(e.target.value)} /></label>
+      </div>
+      <div className="plan-grid">
+        <article className="plan-card"><h3>Baseline trajectory</h3>
+          <p>12m net worth: <strong>{money(previewResult.base12NetWorth)}</strong></p>
+          <p>24m net worth: <strong>{money(previewResult.base24NetWorth)}</strong></p>
+        </article>
+        <article className="plan-card"><h3>{draftScenario.name}</h3>
+          <p>12m net worth: <strong>{money(previewResult.scenario12NetWorth)}</strong></p>
+          <p>24m net worth: <strong>{money(previewResult.scenario24NetWorth)}</strong></p>
+          <small>{previewResult.monthlyDelta >= 0 ? "+" : ""}{money(previewResult.monthlyDelta)} monthly surplus delta</small>
+        </article>
+      </div>
+      <div className="button-row section-gap">
+        <button type="button" className="primary" disabled={busy || !name.trim()} onClick={() => void save(s => ({
+          ...s, settings: {...s.settings, dailyV6: {...row(s.settings.dailyV6), scenarios: [...rows(row(s.settings.dailyV6).scenarios), {...draftScenario, id: crypto.randomUUID()}].slice(-8)}}
+        }))}><Icon name="plus" /><span>Save scenario</span></button>
+      </div>
+      {savedScenarios.length > 0 && <Table headers={["Saved scenario", "Monthly delta", "12m net worth", "24m net worth", ""]}>
+        {savedScenarios.map(sc => {
+          const ev = evaluateScenario(ledger, month, asOf, sc);
+          return <tr key={sc.id}><td>{sc.name}</td><td>{money(ev.monthlyDelta)}</td><td>{money(ev.scenario12NetWorth)}</td><td>{money(ev.scenario24NetWorth)}</td>
+            <td><button type="button" disabled={busy} onClick={() => void save(s => ({...s, settings: {...s.settings, dailyV6: {...row(s.settings.dailyV6), scenarios: rows(row(s.settings.dailyV6).scenarios).filter(x => x.id !== sc.id)}}}))}>Remove</button></td></tr>;
+        })}
+      </Table>}
+    </Panel>
     <Panel title="12-month cash-flow plan" subtitle="Known schedules and recorded entries. Unplanned spending is outside this forecast.">
       <Table headers={["Period", "Expected inflow", "Actual outflow", "Expected outflow", "Bank EMIs left", "Card postings left", "Projected cash balance"]}>
         {forecasts.map(item => {running += item.inflow - item.outflow + item.expectedIncome - item.expectedOutflow; return <tr key={item.month}>

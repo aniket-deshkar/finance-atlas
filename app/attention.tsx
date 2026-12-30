@@ -1,178 +1,61 @@
 "use client";
-import {useEffect, useEffectEvent, useMemo, useRef, useState} from "react";
-import {useReducedMotion} from "motion/react";
+import {useEffect, useMemo, useState} from "react";
+import {AnimatePresence, motion, useReducedMotion} from "motion/react";
 import {SlidingTabs, StatusBadge} from "./components-21st";
 import {createPortal} from "react-dom";
 import {addReminder, analysisContext, attentionItems, completeReminder, reviewProposals, updateReview, type AgentResult} from "../lib/attention";
-import {checkedJson, cloudConfigured, cloudConnected, cloudFetch, connectCloud, disconnectCloud, getCloudUser, json, watchCloudConnection, type CloudIdentity} from "../lib/cloud";
-import {fetchSnapshot, publishSnapshot, readHead, type CloudHead} from "../lib/cloud-sync";
+import {netPosition, paymentCoverage, upsertService} from "../lib/finance";
+import {expiryRadar, ledgerDoctorReport, recurringCandidates, subscriptionInsights} from "../lib/intelligence";
+import {checkedJson, cloudConfigured, cloudFetch, json} from "../lib/cloud";
+import {fetchSnapshot} from "../lib/cloud-sync";
+import {useLedgerSync, message, type SyncOptions} from "./use-ledger-sync";
 import {base64, download} from "../lib/files";
 import {dayShift, money, row, rows} from "../lib/ledger";
 import type {View} from "../lib/navigation";
-import {exportDeviceRecords, preference, saveSnapshot, serializeEnvelope, type Envelope} from "../lib/vault";
-import {dateText, Editor, value, type FeatureProps} from "./feature-ui";
-import {Icon} from "./icons";
+import {exportDeviceRecords, serializeEnvelope} from "../lib/vault";
+import {dateText, DateField, Editor, value, type FeatureProps} from "./feature-ui";
+import {AtlasEditionsLogo, EditionsOrbCanvas} from "./editions-scene";
+import {GoogleMark, Icon} from "./icons";
 
-type Props = FeatureProps & {
-  visible: boolean; open: boolean; onOpen: () => void; onClose: () => void; privacy: boolean; envelope: Envelope; vaultKey: CryptoKey; cloudMount: HTMLElement | null; navigate: (view: View, target?: string) => void;
-  restore: (remote: Envelope, localRevision: string, passphrase: string, signal: AbortSignal) => Promise<void>;
-  reissue: (localRevision: string) => Promise<Envelope>;
+type Props = FeatureProps & SyncOptions & {
+  briefMount: HTMLElement | null; open: boolean; onOpen: () => void; onClose: () => void; privacy: boolean; vaultKey: CryptoKey; cloudMount: HTMLElement | null; navigate: (view: View, target?: string) => void;
 };
-type Conflict = {head: CloudHead; localRevision: string};
-const syncPref = "cloud-sync-base:" + process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT + ":" + process.env.NEXT_PUBLIC_ATLAS_ORIGIN;
-const message = (problem: unknown) => problem instanceof Error ? problem.message : typeof problem === "string" ? problem : "The operation could not be completed.";
 
-export function AttentionPanel({ledger, month, asOf, busy, save, error: saveError, visible, open, onOpen, onClose, privacy, envelope, vaultKey, navigate, restore, reissue, cloudMount}: Props) {
+export function AttentionPanel({ledger, month, asOf, busy, save, error: saveError, briefMount, open, onOpen, onClose, privacy, envelope, vaultKey, navigate, restore, reissue, cloudMount}: Props) {
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
-  const [connected, setConnected] = useState<boolean | null>(() => cloudConnected() || (cloudConfigured ? null : false)), [cloudUser, setCloudUser] = useState<CloudIdentity | null>(getCloudUser), [working, setWorking] = useState(false);
-  const [conflict, setConflict] = useState<Conflict | null>(null), [notice, setNotice] = useState(""), [error, setError] = useState("");
+  const {connected, cloudUser, working, conflict, notice, error, syncFailure, status, run, setNotice,
+    connect, disconnect, resolveConflict, retry} = useLedgerSync({envelope, busy, restore, reissue});
   const [review, setReview] = useState<"settings" | "brief" | null>(null), [approved, setApproved] = useState("");
   const [adding, setAdding] = useState(false), [reminderError, setReminderError] = useState("");
-  const [filter, setFilter] = useState<"All" | "Reminders" | "Suggestions">("All");
+  const [filter, setFilter] = useState<"All" | "Reminders" | "Suggestions" | "Inbox">("All");
   const [reports, setReports] = useState<string[]>([]);
-  const operation = useRef<AbortController | null>(null);
-  const autoAttempted = useRef("");
-  const [confirmedRevision, setConfirmedRevision] = useState("");
-  const [syncFailure, setSyncFailure] = useState("");
-  const attempts = useRef(0);
-  const mounted = useRef(true);
-  const context = useMemo(() => analysisContext(ledger, month, asOf), [ledger, month, asOf]);
-  const items = useMemo(() => attentionItems(ledger, month, asOf, context), [ledger, month, asOf, context]);
+  useEffect(() => {
+    if (!connected) {
+      setReview(null);
+      setApproved("");
+    }
+  }, [connected]);
+  const showBrief = Boolean(briefMount || open || review);
+  const context = useMemo(() => showBrief ? analysisContext(ledger, month, asOf) : null, [ledger, month, asOf, showBrief]);
+  const items = useMemo(() => context ? attentionItems(ledger, month, asOf, context) : [], [ledger, month, asOf, context, showBrief]);
+  const unifiedFeed = useMemo(() => {
+    if (!showBrief || privacy) return {recurring: [], priceRises: [], expiring: [], doctor: []};
+    return {
+      recurring: recurringCandidates(ledger, asOf),
+      priceRises: subscriptionInsights(ledger, asOf).filter(s => s.priceDelta > 0 || s.mandateStatus === "expired" || s.mandateStatus === "mismatch"),
+      expiring: expiryRadar(ledger, asOf, 60),
+      doctor: ledgerDoctorReport(ledger, asOf)
+    };
+  }, [ledger, asOf, showBrief, privacy]);
+  const inboxTotal = items.length + unifiedFeed.recurring.length + unifiedFeed.priceRises.length + unifiedFeed.expiring.length + unifiedFeed.doctor.length;
   const localRevision = envelope.revision;
   const differentVault = Boolean(conflict && conflict.head.salt !== base64(envelope.salt));
   const approvalKey = localRevision + ":" + month + ":" + asOf;
   const confirmed = approved === approvalKey;
 
-  useEffect(() => {
-    mounted.current = true;
-    const stopWatch = watchCloudConnection((isConnected, identity) => {
-      if (!mounted.current) return;
-      if (!isConnected) {
-        autoAttempted.current = "";
-        setConfirmedRevision("");setSyncFailure("");setConflict(null);
-      }
-      setConnected(isConnected);
-      setCloudUser(identity);
-    });
-    return () => {mounted.current = false;operation.current?.abort();stopWatch();};
-  }, []);
-
-  async function run(work: (signal: AbortSignal) => Promise<void>) {
-    if (operation.current) return;
-    const request = new AbortController();
-    operation.current = request;
-    setWorking(true);setError("");setNotice("");
-    try {await work(AbortSignal.any([request.signal, AbortSignal.timeout(125_000)]));}
-    catch (problem) {if (!request.signal.aborted && mounted.current) setError(message(problem));}
-    finally {operation.current = null;if (mounted.current) setWorking(false);}
-  }
-
-  async function sync(local: Envelope, signal: AbortSignal) {
-    try {
-      await reconcile(local, signal);
-      attempts.current = 0;
-      setSyncFailure("");
-    } catch (problem) {
-      if (!signal.aborted || mounted.current) {
-        attempts.current++;
-        setSyncFailure(message(problem));
-      }
-      throw problem;
-    }
-  }
-
-  async function reconcile(local: Envelope, signal: AbortSignal) {
-    let acknowledged = local.revision;
-    const head = await readHead(signal);
-    const base = await preference<string>(syncPref) || null;
-    signal.throwIfAborted();
-    if (head?.revision === local.revision) {
-      await preference(syncPref, local.revision);
-    } else if (head && base === local.revision) {
-      const remote = await fetchSnapshot(head, signal);
-      await saveSnapshot(local, new Date().toISOString() + " · Before cloud update");
-      try {await restore(remote, local.revision, "", signal);}
-      catch (problem) {
-        if (!signal.aborted) setConflict({head, localRevision: local.revision});
-        throw problem;
-      }
-      await preference(syncPref, head.revision);
-      acknowledged = head.revision;
-    } else if (head && base !== head.revision) {
-      setConflict({head, localRevision: local.revision});
-      return;
-    } else {
-      if (!head && base) throw Error("The cloud workspace is missing. Your local vault remains available.");
-      if (!await publishSnapshot(local, head?.revision ?? null, signal)) {
-        const newer = await readHead(signal);
-        if (!newer) throw Error("Cloud sync changed. Try again.");
-        setConflict({head: newer, localRevision: local.revision});
-        return;
-      }
-      await preference(syncPref, local.revision);
-    }
-    setConflict(null);
-    setConfirmedRevision(acknowledged);
-  }
-
-  const autoSync = useEffectEvent(() => {
-    if (busy || working || conflict) return;
-    autoAttempted.current = envelope.revision;
-    void run(signal => sync(envelope, signal));
-  });
-  useEffect(() => {
-    if (!connected || busy || working || conflict) return;
-    const retry = autoAttempted.current === localRevision;
-    if (retry && (!syncFailure || attempts.current > 4)) return;
-    const timeout = setTimeout(() => autoSync(), retry ? 2500 * 2 ** attempts.current : 650);
-    return () => clearTimeout(timeout);
-  }, [localRevision, connected, busy, working, conflict, syncFailure]);
-
-  const refreshOnFocus = useEffectEvent(() => {
-    if (!connected || busy || working || conflict || operation.current) return;
-    void run(signal => sync(envelope, signal));
-  });
-  useEffect(() => {
-    const refresh = () => { if (document.visibilityState === "visible") refreshOnFocus(); };
-    window.addEventListener("focus", refresh);
-    window.addEventListener("online", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {window.removeEventListener("online", refresh);window.removeEventListener("focus", refresh);document.removeEventListener("visibilitychange", refresh);};
-  }, []);
-
-  async function resolveConflict(passphrase: string, useRemote: boolean, signal: AbortSignal) {
-    if (!conflict || conflict.localRevision !== envelope.revision) {
-      await sync(envelope, signal);
-      throw Error("Review the refreshed conflict before choosing a version.");
-    }
-    const latest = await readHead(signal);
-    if (!latest || latest.revision !== conflict.head.revision) {
-      await sync(envelope, signal);
-      throw Error("The cloud revision changed. Review the current copies.");
-    }
-    const remote = await fetchSnapshot(latest, signal);
-    const now = new Date().toISOString();
-    await saveSnapshot(envelope, now + " · Local conflict copy");
-    await saveSnapshot(remote, now + " · Cloud conflict copy");
-    signal.throwIfAborted();
-    if (useRemote) {
-      await restore(remote, localRevision, passphrase, signal);
-      await preference(syncPref, remote.revision);
-    } else {
-      const updated = await reissue(localRevision);
-      if (!await publishSnapshot(updated, remote.revision, signal)) {
-        const head = await readHead(signal);
-        if (head) setConflict({head, localRevision: updated.revision});
-        throw Error("The cloud changed again. Both copies remain recoverable.");
-      }
-      await preference(syncPref, updated.revision);
-    }
-    setConflict(null);setSyncFailure("");autoAttempted.current = "";setNotice("Vault version selected. Earlier copies are in recovery history.");
-  }
-
   async function analyze(signal: AbortSignal) {
-    if (privacy || !confirmed) return;
-    const {results} = await checkedJson<{results: AgentResult[]}>(await cloudFetch("/v1/ai/analyze", json(context.summary, signal)));
+    if (privacy || !confirmed || !context) return;
+    const {results} = await checkedJson<{results: AgentResult[]}>(await cloudFetch("/v1/ai/analyze", json({...context.summary, runId: crypto.randomUUID()}, signal)));
     const next = reviewProposals(results, context);
     signal.throwIfAborted();
     if (!await save(candidate => {
@@ -192,7 +75,7 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
     onClose();
   }
 
-  const approval = !privacy && <div className="atlas-analysis-review">
+  const approval = context && !privacy && <div className="atlas-analysis-review">
     <h3>Approve the figures sent to Gemini</h3>
     <p>Reporting period {context.summary.start} through {context.summary.end}. Data as of {asOf}.</p>
     <ul>{context.summary.spending.map(item => <li key={item.id}>{item.id} · Actual {money(item.actual)} · Budget {money(item.budget)}</li>)}
@@ -202,43 +85,66 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
   </div>;
 
   const isReminder = (item: typeof items[number]) => item.source === "reminder" || item.source === "personal" || Boolean(item.dueDate);
-  const shown = filter === "All" ? items : items.filter(item => isReminder(item) === (filter === "Reminders"));
+  const shown = filter === "All" ? items : filter === "Inbox" ? [] : items.filter(item => isReminder(item) === (filter === "Reminders"));
+  const briefCoverage = useMemo(() => {
+    if (!showBrief || privacy) return null;
+    const pos = netPosition(ledger, asOf);
+    return paymentCoverage(ledger, asOf, pos.cash);
+  }, [ledger, asOf, showBrief, privacy]);
   const renderItems = (entries: typeof items, expanded: boolean) => entries.length
-    ? <ul className="attention-items">{entries.map(item => <li key={item.id} className="atlas-brief-item">
-      <span className="atlas-stat-icon" data-tone={isReminder(item) ? "sky" : "violet"}><Icon name={isReminder(item) ? "bell" : "sparkle"} /></span>
-      <div><small>{item.source === "personal" ? "Personal reminder" : item.source === "specialist" ? "Specialist suggestion" : isReminder(item) ? "Reminder" : "Ledger check"}
-        {item.stale && " · Updated figures"}</small>
+    ? <ul className="attention-items"><AnimatePresence initial={false}>{entries.map((item, idx) => {
+      const reminder = isReminder(item);
+      const urgent = Boolean(item.dueDate && item.dueDate <= asOf);
+      return <motion.li key={item.id} className="atlas-brief-item" data-kind={reminder ? "reminder" : "check"} data-urgent={urgent}
+        layout={!reduced}
+        initial={reduced ? false : {opacity: 0, y: 6}}
+        animate={{opacity: 1, y: 0}}
+        exit={reduced ? undefined : {opacity: 0, y: -4}}
+        transition={reduced ? {duration: 0} : {duration: 0.2, delay: Math.min(idx * 0.035, 0.14), ease: [0.23, 1, 0.32, 1]}}>
+      <span className="atlas-stat-icon" data-tone={reminder ? "sky" : "violet"}><Icon name={reminder ? "bell" : "sparkle"} /></span>
+      <div><div className="atlas-brief-item-head"><small>{item.source === "personal" ? "Personal reminder" : item.source === "specialist" ? "Specialist" : reminder ? "Reminder" : "Ledger check"}
+        {item.stale && " · Updated"}</small>
+        {urgent && <span className="atlas-brief-pill" data-tone="warning">Due now</span>}</div>
       <strong>{item.title}</strong>
       <p>{item.source === "personal" ? (item.dueDate! <= asOf ? "Due · " : "Scheduled · ") + dateText(item.dueDate!) : item.detail}</p>
-      {expanded && <div className="atlas-brief-item-actions">
-        {item.source === "personal" ? <button type="button" disabled={busy} onClick={() => void save(s => completeReminder(s, item.id))}><Icon name="check" /><span>Mark complete</span></button> :
-          <><button type="button" onClick={() => {closeBrief();navigate(item.view, item.target);}}><span>Review</span><Icon name="right" /></button>
-          <button type="button" disabled={busy} onClick={() => void save(s => updateReview(s, item, "dismissed"))}><Icon name="close" /><span>Dismiss</span></button></>}
-        {item.source !== "personal" || item.dueDate! <= asOf ? <button type="button" disabled={busy}
-          onClick={() => void save(s => updateReview(s, item, "snoozed", dayShift(asOf, 1)))}><Icon name="clock" /><span>Snooze until tomorrow</span></button> : null}
-      </div>}</div>
-    </li>)}</ul>
+      <div className="atlas-brief-item-actions">
+        {item.source === "personal" ? <button type="button" disabled={busy} onClick={() => void save(s => completeReminder(s, item.id))}><Icon name="check" /><span>{expanded ? "Mark complete" : "Done"}</span></button> :
+          <><button type="button" onClick={() => {if (expanded) closeBrief();navigate(item.view, item.target);}}><span>Review</span><Icon name="right" /></button>
+          {expanded && <button type="button" disabled={busy} onClick={() => void save(s => updateReview(s, item, "dismissed"))}><Icon name="close" /><span>Dismiss</span></button>}</>}
+        {expanded && (item.source !== "personal" || item.dueDate! <= asOf) && <button type="button" disabled={busy}
+          onClick={() => void save(s => updateReview(s, item, "snoozed", dayShift(asOf, 1)))}><Icon name="clock" /><span>Snooze until tomorrow</span></button>}
+      </div></div>
+    </motion.li>;})}</AnimatePresence></ul>
     : <p className="atlas-brief-empty">{filter === "All" ? "You’re all caught up." : "Nothing to review here yet."}</p>;
 
-  const current = connected && confirmedRevision === localRevision && !conflict && !syncFailure;
-  return <>{cloudMount && createPortal(<section className="panel stack" aria-label="Cloud connection">
-    <div className="panel-head"><div><div className="atlas-cloud-head"><h2>Encrypted ledger sync</h2>
+  const current = status === "Synced";
+  return <>
+    {cloudConfigured && !privacy && <button type="button" className="atlas-sync-status"
+      data-warning={Boolean(conflict || syncFailure)} aria-label={"Ledger sync · " + status}
+      onClick={() => {
+        navigate("Data & settings", "security");
+        requestAnimationFrame(() => document.getElementById("ledger-sync")?.focus());
+      }}>
+      <Icon name={conflict || syncFailure ? "bell" : "globe"} />
+      <span role="status">{status}</span>
+    </button>}
+    {cloudMount && createPortal(<section className="panel stack" aria-label="Cloud connection">
+    <div className="panel-head"><div><div className="atlas-cloud-head"><GoogleMark /><h2>Google account & encrypted sync</h2>
       <StatusBadge tone={conflict || syncFailure ? "warning" : current ? "success" : "neutral"} dot>
-        {connected === null ? "Checking" : !connected ? "On this device" : conflict ? "Needs review" : working ? "Checking…" : syncFailure ? "Sync failed" : current ? "Synced" : "Pending"}
+        {status}
       </StatusBadge></div>
       <p className="muted">{connected && cloudUser?.email
-        ? <>Connected as <strong>{cloudUser.email}</strong> · Documents and chat stay on this device.</>
-        : "Google sync is available to the configured owner. It copies the encrypted ledger across devices."}</p>
+        ? <>Signed in with Google as <strong>{cloudUser.email}</strong> · Encrypted vault sync & cloud AI are enabled.</>
+        : "Sign in with your Google account to sync your encrypted ledger across devices and unlock cloud LLM answers."}</p>
     </div>
-      <div className="button-row">{cloudConfigured && (connected === null ? <span className="muted" role="status">Checking Google Cloud connection…</span> : connected ? <>
+      <div className="button-row">{cloudConfigured ? (connected === null ? <span className="muted" role="status">Checking Google sign-in…</span> : connected ? <>
         <button type="button" disabled={working || busy || privacy} onClick={() => {setReview(review === "settings" ? null : "settings");setApproved("");}}><Icon name="shield" /><span>Review data for AI analysis</span></button>
-        <button type="button" disabled={working} onClick={() => void run(async () => {await disconnectCloud();setConnected(false);setConflict(null);setReview(null);setApproved("");})}><Icon name="logout" /><span>Disconnect cloud</span></button>
-      </> : <button type="button" className="primary" disabled={working || busy} onClick={() => void run(async signal => {
-        await connectCloud(signal);signal.throwIfAborted();setConnected(true);setNotice("Connected. Checking your ledger…");
-      })}><Icon name="globe" /><span>Connect to Google Cloud</span></button>)}</div>
+        <button type="button" disabled={working} onClick={disconnect}><Icon name="logout" /><span>Sign out</span></button>
+      </> : <button type="button" className="primary atlas-google-signin" disabled={working || busy} onClick={connect}><GoogleMark /><span>Sign in with Google</span></button>)
+        : <button type="button" className="atlas-google-signin" disabled><GoogleMark /><span>Sign in with Google (Cloud unconfigured)</span></button>}</div>
     </div>
-    {!cloudConfigured && <p className="muted">Local checks are available. Cloud sync and AI require a configured Finance Atlas deployment.</p>}
-    {connected && syncFailure && !conflict && <button disabled={working || busy} onClick={() => void run(signal => sync(envelope,signal))}>Retry sync</button>}
+    {!cloudConfigured && <p className="muted">Local checks are active on this device. Google sign-in, encrypted cloud sync, and Cloud LLM require a Firebase-configured deployment (API key, project ID, and origin).</p>}
+    {connected && syncFailure && !conflict && <button disabled={working || busy} onClick={retry}>Retry sync</button>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert" className="error">{error}</p>}
     {conflict && <div className="editor-note">
       <h3>Review different vault versions</h3>
@@ -271,18 +177,30 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
     {review === "settings" && approval}
     {reports.length > 0 && <p className="muted">{reports.join(" · ")}</p>}
   </section>, cloudMount)}
-  {visible && !privacy && connected && (conflict || syncFailure) && <button type="button" className="atlas-sync-warning" onClick={() => navigate("Data & settings","security")}>{conflict ? "Review sync conflict" : "Ledger sync failed · Review"}</button>}
-  {visible && <section className="atlas-brief" aria-label="Needs your attention">
-    <header><span className="atlas-brief-mark"><Icon name="sparkle" /></span><div><h2>Atlas Brief</h2><p>{privacy ? "Private" : items.length ? items.length + " to review" : "Nothing to review"}</p></div>
+  {briefMount && createPortal(<section className="atlas-brief atlas-editions-surface" aria-label="Needs your attention">
+    <header><span className="atlas-brief-mark atlas-editions-foil"><AtlasEditionsLogo size="sm" /></span><div><h2>Atlas Brief</h2><p>{privacy ? "Private" : inboxTotal ? inboxTotal + " inbox item" + (inboxTotal === 1 ? "" : "s") : "Nothing to review"}</p></div>
+      <EditionsOrbCanvas variant="brief" reduced={reduced} className="atlas-brief-orb" />
       {!privacy && <button type="button" className="icon-button" aria-label="Open Atlas Brief" onClick={onOpen}><Icon name="expand" /></button>}</header>
     {privacy ? <p className="atlas-brief-empty">Brief hidden while amounts are private.</p> : <>
+      {briefCoverage && (briefCoverage.due > 0 || items.length > 0) && <div className="atlas-brief-summary">
+        <span><small>14d dues</small><b>{money(briefCoverage.due)}</b></span>
+        <span><small>Coverage</small><b>{briefCoverage.coverage !== null ? `${briefCoverage.coverage}%` : "Clear"}</b></span>
+        <span><small>Open items</small><b>{items.length}</b></span>
+      </div>}
       {renderItems(items.slice(0, 3), false)}
       <footer><button type="button" onClick={onOpen}>Open brief <Icon name="right" /></button>
         <button type="button" onClick={() => {setAdding(true);onOpen();}} aria-label="Add a reminder"><Icon name="plus" /> Reminder</button></footer>
     </>}
-  </section>}
-  {open && !privacy && createPortal(<Editor title="Atlas Brief" close={closeBrief} busy={busy} className="atlas-brief-editor">
+  </section>, briefMount)}
+  {open && !privacy && createPortal(<Editor title="Atlas Brief · Unified Inbox" close={closeBrief} busy={busy} className="atlas-brief-editor">
     <div className="atlas-brief-dialog">
+      <div className="atlas-editions-banner atlas-editions-brief-banner">
+        <div className="atlas-editions-banner-copy">
+          <div className="atlas-editions-kicker"><AtlasEditionsLogo size="sm" /><span>Unified Inbox · Live Triage</span></div>
+          <strong>{inboxTotal ? `${inboxTotal} active signals across dues, renewals, subscriptions & ledger health` : "All queues clear"}</strong>
+        </div>
+        <EditionsOrbCanvas variant="brief" reduced={reduced} />
+      </div>
       <div className="atlas-brief-tools">
         <SlidingTabs
           variant="neutral"
@@ -290,7 +208,12 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
           value={filter}
           reduced={reduced}
           onChange={setFilter}
-          items={[{id: "All", label: "All", icon: "layers"}, {id: "Reminders", label: "Reminders", icon: "bell"}, {id: "Suggestions", label: "Suggestions", icon: "sparkle"}]}
+          items={[
+            {id: "All", label: "All", icon: "layers", count: items.length},
+            {id: "Reminders", label: "Reminders", icon: "bell"},
+            {id: "Suggestions", label: "Suggestions", icon: "sparkle"},
+            {id: "Inbox", label: "Signals & Health", icon: "shield", count: unifiedFeed.recurring.length + unifiedFeed.priceRises.length + unifiedFeed.expiring.length + unifiedFeed.doctor.length}
+          ]}
         />
         <button type="button" onClick={() => setAdding(!adding)}><Icon name="plus" /> Reminder</button>
       </div>
@@ -304,16 +227,80 @@ export function AttentionPanel({ledger, month, asOf, busy, save, error: saveErro
         } catch (problem) {setReminderError(message(problem));}
       }}>
         <label>Remind me to<input name="reminderTitle" placeholder="Review rent renewal" maxLength={120} required /></label>
-        <label>On<input name="reminderDate" type="date" min={asOf} defaultValue={asOf} required /></label>
+        <DateField name="reminderDate" label="On" initial={asOf} min={asOf} />
         <button type="submit" className="primary" disabled={busy}>Save reminder</button>
       </form>}
       {(reminderError || saveError) && <p className="error" role="alert">{reminderError || saveError}</p>}
-      {renderItems(shown, true)}
+      {filter !== "Inbox" && renderItems(shown, true)}
+      {(filter === "All" || filter === "Inbox") && (unifiedFeed.recurring.length > 0 || unifiedFeed.priceRises.length > 0 || unifiedFeed.expiring.length > 0 || unifiedFeed.doctor.length > 0) && (
+        <div className="atlas-inbox-groups">
+          {unifiedFeed.recurring.length > 0 && <div className="atlas-inbox-section">
+            <h3>Make these recurring?</h3>
+            <ul className="attention-items">{unifiedFeed.recurring.map(cand => <li key={cand.id} className="atlas-brief-item">
+              <span className="atlas-stat-icon" data-tone="emerald"><Icon name="refresh" /></span>
+              <div>
+                <div className="atlas-brief-item-head"><small>Detected monthly pattern · {cand.count} debits</small></div>
+                <strong>{cand.merchant} · {money(cand.amount)}</strong>
+                <p>Next estimated around {dateText(cand.nextEstimatedDate)}</p>
+                <div className="atlas-brief-item-actions">
+                  <button type="button" className="primary" disabled={busy} onClick={() => void save(s => upsertService(s, {
+                    id: crypto.randomUUID(), name: cand.merchant, kind: "subscription", amount: cand.amount / 100, category: cand.category,
+                    accountId: cand.accountId, frequency: "monthly", dueDate: cand.nextEstimatedDate, recurrenceDay: Number(cand.nextEstimatedDate.slice(8)),
+                    active: true, autopay: true, remindDays: 3
+                  }, false, asOf))}>
+                    <Icon name="plus" /><span>Create recurring plan</span>
+                  </button>
+                </div>
+              </div>
+            </li>)}</ul>
+          </div>}
+          {unifiedFeed.priceRises.length > 0 && <div className="atlas-inbox-section">
+            <h3>Subscription & mandate alerts</h3>
+            <ul className="attention-items">{unifiedFeed.priceRises.map(sub => <li key={sub.id} className="atlas-brief-item">
+              <span className="atlas-stat-icon" data-tone="amber"><Icon name="bell" /></span>
+              <div>
+                <div className="atlas-brief-item-head"><small>{sub.priceDelta > 0 ? "Price rise detected" : "Mandate attention"}</small></div>
+                <strong>{sub.name}</strong>
+                <p>{sub.priceDelta > 0 ? `${money(sub.previousAmount!)} → ${money(sub.amount)}` : sub.mandateStatus === "expired" ? "UPI AutoPay mandate expired" : "Debit detected without linked bill"}</p>
+                <div className="atlas-brief-item-actions"><button type="button" onClick={() => {closeBrief();navigate("Bills & policies");}}><span>Review</span><Icon name="right" /></button></div>
+              </div>
+            </li>)}</ul>
+          </div>}
+          {unifiedFeed.expiring.length > 0 && <div className="atlas-inbox-section">
+            <h3>Expiring in next 60 days</h3>
+            <ul className="attention-items">{unifiedFeed.expiring.map(exp => <li key={exp.id} className="atlas-brief-item">
+              <span className="atlas-stat-icon" data-tone="rose"><Icon name="calendar" /></span>
+              <div>
+                <div className="atlas-brief-item-head"><small>{exp.daysLeft <= 0 ? "Due now" : `In ${exp.daysLeft} days`}</small></div>
+                <strong>{exp.title}</strong>
+                <p>{dateText(exp.date)}</p>
+                <div className="atlas-brief-item-actions"><button type="button" onClick={() => {closeBrief();navigate(exp.view);}}><span>Open</span><Icon name="right" /></button></div>
+              </div>
+            </li>)}</ul>
+          </div>}
+          {unifiedFeed.doctor.length > 0 && <div className="atlas-inbox-section">
+            <h3>Ledger health check</h3>
+            <ul className="attention-items">{unifiedFeed.doctor.slice(0, 6).map(issue => <li key={issue.id} className="atlas-brief-item">
+              <span className="atlas-stat-icon" data-tone="violet"><Icon name="shield" /></span>
+              <div>
+                <div className="atlas-brief-item-head"><small>{issue.severity === "warning" ? "Action needed" : "Advisory"}</small></div>
+                <strong>{issue.title}</strong>
+                <p>{issue.detail}</p>
+                <div className="atlas-brief-item-actions"><button type="button" onClick={() => {closeBrief();navigate(issue.view, issue.target);}}><span>Fix</span><Icon name="right" /></button></div>
+              </div>
+            </li>)}</ul>
+          </div>}
+        </div>
+      )}
       {cloudConfigured && <div className="atlas-brief-specialists">
         <div><strong>Spending & obligations specialists</strong><p>Review budget figures and upcoming payments with Gemini.</p></div>
         <button type="button" disabled={working || busy} onClick={() => {
           if (connected) {setReview(review === "brief" ? null : "brief");setApproved("");}
-          else {closeBrief();navigate("Data & settings", "AI & providers");}
+          else {
+            closeBrief();
+            navigate("Data & settings", "security");
+            requestAnimationFrame(() => document.getElementById("ledger-sync")?.focus());
+          }
         }}>{connected ? "Review figures" : "Connect specialists"}</button>
       </div>}
       {review === "brief" && approval}

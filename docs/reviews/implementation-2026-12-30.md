@@ -32,3 +32,24 @@ This is the implementation follow-up to the [architecture and UX audit](solution
 The private static build, TypeScript check, 77 application tests, 30 API tests and Chrome smoke suite passed. Chrome traversed 24 destinations, including desktop and phone layouts. Security checks included light and dark themes at 320, 390, 768 and 1440 CSS pixels. Six legacy comparison tests skipped because their external references were unavailable.
 
 This is a local implementation. Live owner sign-in, real cloud conflicts, deployed permissions and retention, physical biometrics, native packaging, the public demo release, screen-reader testing and usability trials still need separate validation. Dashboard and Reconciliation now show a shared queue that resumes saved statements in Documents. Payment editors preview the effect of a new debit on today's recorded balance. Investments shows the age of each quote. The two import screens retain separate review interfaces. Wider accessibility testing remains open.
+
+## Local follow-up after the production release
+
+The deployed revision is `a5544d9`. The changes below are in the local working tree. Promotion is on hold until the remaining acceptance checks are complete.
+
+| Audit stage | Implementation and local evidence | Open checks |
+|---|---|---|
+| 1. Financial accuracy and recovery | Dashboard, Insights, Assistant and Monthly report share known net worth and missing-data counts. The active salary cycle and configured reporting period have separate regression checks. Chrome restored both backup downloads in one clean profile and verified an account, receipt and statement. | Verify the same migration with packaged native builds and a physical device. |
+| 2. State and sync | A workspace-level controller tracks the acknowledged revision and displays sync status on every page of configured builds. The dashboard unmounts when inactive. Chrome interrupted a statement write and confirmed one posting after retry. Hiding a tab during a save and broadcasting a lock during rotation both left the vault locked. | Exercise signed-in sync, conflict resolution, offline retry and the three AI paths with a fictional staging vault. Confirm production permissions and retention separately. |
+| 3. Everyday workflows | Navigation checks unsaved settings and backup inputs. Theme changes use per-vault device storage. Masking applies immediately for the unlocked session. Documents, Monthly report and Assistant load separately. | Review the remaining page actions and test complex drafts, long lists and a 5,000-row import on a phone. |
+| 4. Accessibility and distribution | Keyboard focus, reduced motion and selected security contrast checks passed in Chrome. Private and demo builds have separate smoke checks. Release metadata identifies the product flavor and cloud capability. | Complete screen-reader and contrast checks across screens, measure performance on a mid-range phone, verify signed Android packages and run the packaged Windows pairing and recovery checks. |
+
+### Backend verification
+
+TypeScript passed. The application suite passed 87 tests with six legacy skips. All 34 API tests and 11 Python 3.12 worker tests passed. The worker tests use fixture models.
+
+- Budget calculations group entries by period and category. Regression tests cover rollovers, refunds, split card repayments and reversals across reporting periods. Duplicate alerts use the same matching rules as entry validation. Recurring suggestions exclude reversed payments.
+- Chat and AG-UI share validation and usage accounting. A local HTTP disconnect test confirmed that the worker received the cancellation and the API settled the reservation once. Timeouts retain the estimate when the provider cost is unknown. A replay returns HTTP 409. The worker rejects responses that cite facts outside the specialist's input.
+- A local Node benchmark validated 50,000 synthetic entries, reviewed and imported 5,000 CSV rows, checked history and built the analysis context. Two runs took 1.9–3.4 seconds for validation and import, 135–273 ms for history and 58–266 ms for analysis. These timings cover local calculations. The separate 50,000-entry browser test timed out.
+
+The staging workflow requires an isolated project, Hosting site and deployment identity. The [staging checklist](../../openspec/changes/harden-web-and-adk/tasks.md) records the outstanding integration checks. The local tests use synthetic data and do not require a real financial account.

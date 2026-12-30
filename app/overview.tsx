@@ -1,13 +1,19 @@
 "use client";
 
 import {AnimatePresence, motion, useReducedMotion} from "motion/react";
-import {useId, useMemo, useState, type ReactNode} from "react";
+import {useId, useMemo, useState, type CSSProperties, type ReactNode} from "react";
 import {balance, dayShift, displayPeriod, field, kinds, latestStatement, minor, money as formatMoney, monthLabel, monthShift, reportPeriod, row, rows, statementAmounts, totals, type EntryKind, type Ledger} from "../lib/ledger";
-import {budgetLimit, cardUsage, cashMetrics, categoryActual, netPosition, paymentCoverage, postedRows, sum} from "../lib/finance";
+import {budgetLimit, cardUsage, cashMetrics, categoryActual, netWorthMetrics, paymentCoverage, sum} from "../lib/finance";
+import {anomalyFeed, portfolioAnalytics, reconciliationAge, subscriptionInsights} from "../lib/intelligence";
+import {localAnswer} from "../lib/assistant";
+import {assistantFact} from "../lib/assistant";
+import {institutionFor} from "../lib/brands";
 import {portfolio} from "../lib/assets";
 import {widgetVisible, type View} from "../lib/navigation";
 import {AnimatedBar, StaggerTile} from "./motion-primitives";
 import {SlidingNumber, SlidingTabs, SpotlightSurface, StatusBadge} from "./components-21st";
+import {CardNetworkBadge, InstitutionMark} from "./accounts";
+import {AtlasEditionsLogo, EditionsOrbCanvas} from "./editions-scene";
 import {Icon, type IconName} from "./icons";
 import {dateText} from "./feature-ui";
 
@@ -89,7 +95,7 @@ function entryIcon(type: EntryKind): IconName {
 }
 
 export function Overview({ledger, month, asOf, privacy, navigate, attention, documentReview, onImport, onSetup, onRestore, firstRun}: {
-  ledger: Ledger; month: string; asOf: string; privacy: boolean; navigate: Navigate; attention: ReactNode; documentReview: ReactNode; onImport: () => void; onSetup: () => void; onRestore?: () => void; firstRun: boolean;
+  ledger: Ledger; month: string; asOf: string; privacy: boolean; navigate: Navigate; attention: (node: HTMLDivElement | null) => void; documentReview: ReactNode; onImport: () => void; onSetup: () => void; onRestore?: () => void; firstRun: boolean;
 }) {
   const money = privacy ? () => "Hidden" : formatMoney;
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
@@ -101,11 +107,8 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
   const [activeFlowIdx, setActiveFlowIdx] = useState(5);
   const rangeCount = Number(range);
   const period = displayPeriod(ledger, month, asOf);
-  const cash = cashMetrics(ledger, month, asOf, period);
-  const position = netPosition(ledger, asOf);
-  const investments = portfolio(ledger, asOf);
-  const worth = position.net + investments.marketValue;
-  const unpriced = investments.positions.filter(item => item.quantity > 0 && item.worth === null).length;
+  const cash = useMemo(() => cashMetrics(ledger, month, asOf, displayPeriod(ledger, month, asOf)), [ledger, month, asOf]);
+  const {position, investments, worth, complete} = useMemo(() => netWorthMetrics(ledger, asOf), [ledger, asOf]);
   const hasHistory = ledger.accounts.length > 0 || investments.positions.length > 0;
   const history = useMemo(() => privacy || !hasHistory ? [] : Array.from({length: rangeCount}, (_, index) => {
     const m = monthShift(asOf.slice(0, 7), index - rangeCount + 1);
@@ -116,9 +119,9 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
   const historyIndex = pointIndex ?? history.length - 1;
   const selectedPoint = history[historyIndex];
   const actualPeriod = reportPeriod(ledger, month);
-  const planned = sum(ledger.categories.expense.map(category => budgetLimit(ledger, month, category, asOf)));
-  const spent = totals(ledger, actualPeriod.start, actualPeriod.end, asOf).spending;
-  const activity = privacy ? [] : postedRows(ledger, period.start, period.end, asOf).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6);
+  const planned = useMemo(() => sum(ledger.categories.expense.map(category => budgetLimit(ledger, month, category, asOf))), [ledger, month, asOf]);
+  const spent = useMemo(() => totals(ledger, actualPeriod.start, actualPeriod.end, asOf).spending, [ledger, actualPeriod.start, actualPeriod.end, asOf]);
+  const activity = useMemo(() => privacy ? [] : cash.posted.toSorted((a, b) => b.date.localeCompare(a.date)).slice(0, 6), [privacy, cash.posted]);
   const schedule = useMemo(() => paymentCoverage(ledger, asOf, position.cash), [ledger, asOf, position.cash]);
   const [expandedSchedule, setExpandedSchedule] = useState(false);
   const upcoming = expandedSchedule ? schedule.payments : schedule.payments.slice(0, 4);
@@ -197,6 +200,28 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
   }, [ledger, asOf, investments.marketValue, privacy]);
   const maxAccountAmt = Math.max(1, ...accountBars.map(a => Math.abs(a.amount)));
   const runwayCoverage = schedule.coverage ?? 0;
+  const miniWeek = useMemo(() => privacy ? [] : Array.from({length: 7}, (_, i) => {
+    const d = dayShift(asOf, i);
+    const items = schedule.payments.filter(p => p.date === d);
+    return {date: d, label: new Intl.DateTimeFormat("en-IN", {weekday: "short", timeZone: "UTC"}).format(new Date(d + "T12:00:00Z")), day: Number(d.slice(8)), count: items.length, due: sum(items.map(x => x.amount))};
+  }), [schedule.payments, asOf, privacy]);
+  const subAlerts = useMemo(() => privacy ? [] : subscriptionInsights(ledger, asOf).filter(s => s.priceDelta > 0 || s.mandateStatus !== "none" && s.mandateStatus !== "active"), [ledger, asOf, privacy]);
+  const anomalies = useMemo(() => privacy ? [] : anomalyFeed(ledger, month, asOf).slice(0, 4), [ledger, month, asOf, privacy]);
+  const staleAccounts = useMemo(() => privacy ? [] : ledger.accounts.map(a => ({account: a, age: reconciliationAge(ledger, a, asOf)})).filter(x => x.age.tone !== "fresh"), [ledger, asOf, privacy]);
+  const staleInvestments = useMemo(() => privacy ? [] : portfolioAnalytics(ledger, asOf).positions.filter(p => p.staleDays > 30), [ledger, asOf, privacy]);
+  const savedQuestions = useMemo(() => {
+    const userSaved = rows(row(ledger.settings.dailyV6).savedQuestions).map(q => field(q, "text")).filter(Boolean);
+    return userSaved.length ? userSaved : ["What are my savings?", "Am I within my budget?", "What payments are coming up?"];
+  }, [ledger.settings.dailyV6]);
+  const [shortcutAnswer, setShortcutAnswer] = useState<{question: string; answer: string} | null>(null);
+  function answerShortcut(q: string) {
+    const ov = assistantFact(ledger, "Overview", "overview", month, asOf);
+    const bud = assistantFact(ledger, "Monthly budget", "budgets", month, asOf);
+    const cal = assistantFact(ledger, "Payment calendar", "calendar", month, asOf);
+    const facts = [ov, bud, cal].filter((f): f is NonNullable<typeof f> => Boolean(f));
+    const reply = localAnswer(q, facts);
+    setShortcutAnswer({question: q, answer: reply.answer});
+  }
   if (!privacy && firstRun) {
     return <div className="atlas-first-run">
       <section className="atlas-start">
@@ -208,7 +233,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
           {onRestore && <button onClick={onRestore}><Icon name="file" />Restore a backup</button>}
         </div>
       </section>
-      {attention}
+      <div className="atlas-brief-slot" ref={attention} />
       {documentReview}
     </div>;
   }
@@ -221,10 +246,11 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
           <div className="atlas-net-heading">
             <div>
               <div className="atlas-21-hero-kicker">
+                <AtlasEditionsLogo size="sm" />
                 <h2>Known net worth</h2>
               </div>
               <strong className="atlas-balance-total">{privacy ? "Hidden" : <SlidingNumber value={worth} format={formatMoney} reduced={reduced} />}</strong>
-              <p>As of {dateText(asOf)}{!privacy && (position.unknown > 0 || unpriced > 0) && " · Some balances or prices are missing"}</p>
+              <p>As of {dateText(asOf)}{!privacy && !complete && " · Some balances or prices are missing"}</p>
             </div>
             {!privacy && history.length > 0 && widgetVisible(ledger, "cashFlow") && (
               <SlidingTabs
@@ -447,6 +473,7 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
                         {accountBars.map(acc => {
                           const shareWidth = Math.max(6, Math.round((Math.abs(acc.amount) / maxAccountAmt) * 100));
                           const isCredit = acc.type === "credit";
+                          const matchedAccount = ledger.accounts.find(a => a.id === acc.id);
                           return (
                             <li key={acc.id}>
                               <button
@@ -454,7 +481,9 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
                                 className="atlas-stream-row atlas-21-cat-row"
                                 onClick={() => navigate(isCredit ? "Card statements" : acc.type === "investment" ? "Investments" : "Accounts", isCredit ? acc.id : undefined)}
                               >
-                                <span className="atlas-tx-avatar" data-kind={acc.type} aria-hidden="true"><Icon name={isCredit ? "card" : acc.type === "investment" ? "chart" : "bank"} /></span>
+                                {matchedAccount && institutionFor(matchedAccount)
+                                  ? <InstitutionMark account={matchedAccount} size="sm" />
+                                  : <span className="atlas-tx-avatar" data-kind={acc.type} aria-hidden="true"><Icon name={isCredit ? "card" : acc.type === "investment" ? "chart" : "bank"} /></span>}
                                 <div className="atlas-21-cat-meta">
                                   <div className="atlas-21-cat-top">
                                     <strong>{acc.name}</strong>
@@ -552,10 +581,143 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
           )}
         </div>
       )}
+      {!privacy && (widgetVisible(ledger, "calendarMini") || widgetVisible(ledger, "cardUtilisation") || widgetVisible(ledger, "subscriptionAlerts") || widgetVisible(ledger, "anomalyFeed") || widgetVisible(ledger, "staleData") || widgetVisible(ledger, "savedQuestions")) && (
+        <div className="atlas-widget-gallery">
+          {widgetVisible(ledger, "calendarMini") && miniWeek.length > 0 && (
+            <section className="atlas-21-well atlas-editions-surface" aria-label="Upcoming week mini-calendar">
+              <div className="atlas-21-well-head">
+                <span>7-day calendar</span>
+                <button type="button" className="atlas-inline-link" onClick={() => navigate("Payment calendar")}>Open calendar <Icon name="right" /></button>
+              </div>
+              <div className="atlas-mini-week">
+                {miniWeek.map(d => (
+                  <button key={d.date} type="button" className="atlas-mini-day" data-due={d.count > 0} data-today={d.date === asOf}
+                    onClick={() => navigate("Payment calendar")}>
+                    <small>{d.label}</small>
+                    <strong>{d.day}</strong>
+                    <span>{d.count > 0 ? money(d.due) : "Clear"}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          {widgetVisible(ledger, "cardUtilisation") && cards.length > 0 && (
+            <section className="atlas-21-well atlas-editions-surface" aria-label="Card utilisation gauges">
+              <div className="atlas-21-well-head">
+                <span>Card utilisation</span>
+                <button type="button" className="atlas-inline-link" onClick={() => navigate("Debt & credit")}>Details <Icon name="right" /></button>
+              </div>
+              <ul className="atlas-overview-list atlas-progress-list">
+                {cards.slice(0, 4).map(c => {
+                  const u = cardUsage(ledger, c, asOf);
+                  const pct = Math.round(u.utilization ?? 0);
+                  return (
+                    <li key={c.id}>
+                      <div className="atlas-21-goal-row">
+                        <strong>{c.name}</strong>
+                        <StatusBadge tone={pct > 50 ? "warning" : pct > 30 ? "info" : "success"}>{pct}%</StatusBadge>
+                      </div>
+                      <AnimatedBar value={u.used} max={Math.max(1, u.limit)} label={`${c.name} utilisation`} reduced={reduced} />
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+          {widgetVisible(ledger, "subscriptionAlerts") && (
+            <section className="atlas-21-well atlas-editions-surface" aria-label="Subscription and mandate radar">
+              <div className="atlas-21-well-head">
+                <span>Subscriptions & mandates</span>
+                <button type="button" className="atlas-inline-link" onClick={() => navigate("Bills & policies")}>Manage <Icon name="right" /></button>
+              </div>
+              {subAlerts.length > 0 ? (
+                <ul className="atlas-overview-list">
+                  {subAlerts.slice(0, 3).map(s => (
+                    <li key={s.id} className="atlas-widget-line">
+                      <strong>{s.name}</strong>
+                      <small>{s.priceDelta > 0 ? `Price rose ${money(s.previousAmount!)} → ${money(s.amount)}` : `Mandate ${s.mandateStatus}`}</small>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">No subscription price increases or expired mandates detected.</p>
+              )}
+            </section>
+          )}
+          {widgetVisible(ledger, "anomalyFeed") && (
+            <section className="atlas-21-well atlas-editions-surface" aria-label="Anomaly feed">
+              <div className="atlas-21-well-head">
+                <span>Anomaly & spike radar</span>
+                <button type="button" className="atlas-inline-link" onClick={() => navigate("Insights")}>Insights <Icon name="right" /></button>
+              </div>
+              {anomalies.length > 0 ? (
+                <ul className="atlas-overview-list">
+                  {anomalies.map(a => (
+                    <li key={a.id}>
+                      <button type="button" className="atlas-stream-row" onClick={() => navigate(a.view, a.target)}>
+                        <span className="atlas-tx-avatar" data-kind="expense"><Icon name="bell" /></span>
+                        <span><strong>{a.title}</strong><small>{a.detail}</small></span>
+                        <Icon name="right" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">No duplicate debits or category spending spikes right now.</p>
+              )}
+            </section>
+          )}
+          {widgetVisible(ledger, "staleData") && (
+            <section className="atlas-21-well atlas-editions-surface" aria-label="Stale balances and valuations">
+              <div className="atlas-21-well-head">
+                <span>Data freshness</span>
+                <button type="button" className="atlas-inline-link" onClick={() => navigate("Accounts")}>Confirm <Icon name="right" /></button>
+              </div>
+              {staleAccounts.length > 0 || staleInvestments.length > 0 ? (
+                <ul className="atlas-overview-list">
+                  {staleAccounts.slice(0, 3).map(({account, age}) => (
+                    <li key={account.id} className="atlas-widget-line">
+                      <strong>{account.name}</strong>
+                      <StatusBadge tone={age.tone === "stale" ? "warning" : "info"} dot>{age.label}</StatusBadge>
+                    </li>
+                  ))}
+                  {staleInvestments.slice(0, 2).map(p => (
+                    <li key={p.id} className="atlas-widget-line">
+                      <strong>{p.name} valuation</strong>
+                      <small>{p.staleDays >= 999 ? "No price yet" : `${p.staleDays}d old`}</small>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">All balances and valuations are fresh.</p>
+              )}
+            </section>
+          )}
+          {widgetVisible(ledger, "savedQuestions") && (
+            <section className="atlas-21-well atlas-editions-surface" aria-label="Ask Atlas shortcuts">
+              <div className="atlas-21-well-head">
+                <span className="atlas-inline-brand"><AtlasEditionsLogo size="sm" /><span>Ask Atlas shortcuts</span></span>
+                <button type="button" className="atlas-inline-link" onClick={() => navigate("Assistant")}>Assistant <Icon name="right" /></button>
+              </div>
+              <div className="atlas-quick-hints">
+                {savedQuestions.map(q => (
+                  <button key={q} type="button" onClick={() => answerShortcut(q)}>
+                    <Icon name="sparkle" /><span>{q}</span>
+                  </button>
+                ))}
+              </div>
+              {shortcutAnswer && <div className="atlas-shortcut-reply" role="status">
+                <small>{shortcutAnswer.question}</small>
+                <p>{shortcutAnswer.answer}</p>
+              </div>}
+            </section>
+          )}
+        </div>
+      )}
     </div>
 
     <div className="atlas-overview-side">
-      {attention}
+      <div className="atlas-brief-slot" ref={attention} />
       {!privacy && (
         <section className="atlas-21-card-tabs" aria-label="Workspace planner and statements">
           <div className="atlas-21-card-tabs-head">
@@ -596,13 +758,18 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
                 )}
                 {upcoming.length ? (
                   <ul className="atlas-overview-list">
-                    {upcoming.map(item => (
+                    {upcoming.map(item => {
+                      const linkedAccount = ledger.accounts.find(a => a.id === (item.cardId || item.accountId));
+                      const hasBankLogo = Boolean(linkedAccount && institutionFor(linkedAccount));
+                      return (
                       <li key={item.id}>
                         <button
                           className="atlas-stream-row"
                           onClick={() => item.installment ? navigate("EMIs & recoveries") : item.cardId ? navigate("Card statements", item.cardId) : navigate("Payment calendar")}
                         >
-                          <span className="atlas-tx-avatar" data-kind={item.cardId ? "cardPayment" : "schedule"} aria-hidden="true"><Icon name={item.cardId ? "card" : "calendar"} /></span>
+                          {hasBankLogo && linkedAccount
+                            ? <InstitutionMark account={linkedAccount} size="sm" />
+                            : <span className="atlas-tx-avatar" data-kind={item.cardId ? "cardPayment" : "schedule"} aria-hidden="true"><Icon name={item.cardId ? "card" : "calendar"} /></span>}
                           <span>
                             <strong>{item.name}</strong>
                             <small>{dateText(item.date)}{item.projected ? " · Estimated" : item.pending ? " · Pending" : ""}</small>
@@ -610,7 +777,8 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
                           <b>{money(item.amount)}</b>
                         </button>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 ) : (
                   <Empty icon="calendar" title="No cash due in the next 14 days">
@@ -648,10 +816,28 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
           </div>
         </section>
       )}
-      {!privacy && widgetVisible(ledger, "cardBills") && card && (
+      {!privacy && widgetVisible(ledger, "cardBills") && card && (() => {
+        const cardBank = institutionFor(card);
+        const cardEnding = field(card, "messageEnding");
+        const cardStyle = cardBank ? {
+          "--card-surface": cardBank.creditBg,
+          "--card-accent": cardBank.creditAccent,
+          "--card-ink": cardBank.creditInk
+        } as CSSProperties : undefined;
+        return (
         <Section title="My cards" action={() => navigate("Accounts")}>
-          <button className="atlas-mini-card" onClick={() => navigate("Card statements", card.id)}>
+          <button
+            className="atlas-mini-card"
+            data-bank={cardBank?.id ?? "generic"}
+            style={cardStyle}
+            onClick={() => navigate("Card statements", card.id)}
+          >
             <span>{card.name}<Icon name="card" /></span>
+            {(cardBank || cardEnding) && <div className="atlas-mini-card-brands">
+              {cardBank && <InstitutionMark account={card} size="sm" />}
+              {cardEnding && <small className="atlas-card-digits">•••• {cardEnding}</small>}
+              <CardNetworkBadge account={card} />
+            </div>}
             <strong>{money(balance(ledger, card, asOf))}</strong>
             <small>{statement ? money(statementAmounts(ledger, statement, asOf).due) + " statement due" : usage?.limit ? (usage.utilization ?? 0).toFixed(1) + "% of limit used" : "View statements"}</small>
           </button>
@@ -660,7 +846,8 @@ export function Overview({ledger, month, asOf, privacy, navigate, attention, doc
             <button className="icon-button" disabled={cards.length < 2} onClick={() => setCardIndex((cardIndex + 1) % cards.length)} aria-label="Next card"><Icon name="right" /></button>
           </div>
         </Section>
-      )}
+        );
+      })()}
     </div>
   </div>;
 }

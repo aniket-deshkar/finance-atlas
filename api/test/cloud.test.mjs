@@ -7,13 +7,18 @@ const owner = {authorization: "Bearer " + "a".repeat(24)};
 const other = {authorization: "Bearer " + "b".repeat(24)};
 
 async function fixture(t, analyze) {
+  const reserved = new Set();
   const snapshots = new Map(), pairings = new Map();
   let head = null, spent = 0;
   const app = await createApi({
     ownerUid: "owner", verifyToken: async token => ({uid: token.startsWith("a") ? "owner" : "other"}), rateLimitEnabled: false,
     storage: {read: async () => null},
     cloud: {
-      analyze, reserveAnalysis: async () => spent++ < 5,
+      analyze, reserveAnalysis: async runId => {
+        if (runId && reserved.has(runId)) return null;
+        if (runId) reserved.add(runId);
+        return spent++ < 5;
+      },
       pairing: {
         store: async (hash, challenge, expiry) => pairings.set(hash, [challenge, expiry]),
         consume: async (hash, verify) => {
@@ -116,7 +121,10 @@ test("AI rejects extra private fields, invented facts and unsupported classifica
     {specialist: "spending", status: "complete", items: [{ref: "spend-0", reason: "over_budget"}]},
     {specialist: "obligations", status: "unavailable", items: []}
   ]);
-  for (let i = 0; i < 4; i++) assert.equal((await post(input)).statusCode, 200);
+  const identified = {...input, runId:"2c8d72ab-a0e1-462c-870f-4192a186f4dd"};
+  assert.equal((await post(identified)).statusCode, 200);
+  assert.equal((await post(identified)).statusCode, 409);
+  for (let i = 0; i < 3; i++) assert.equal((await post(input)).statusCode, 200);
   assert.equal((await post(input)).statusCode, 429);
 });
 

@@ -12,6 +12,57 @@ const catalog = assistantCatalog({[model]:{location:"global", input:1.5,output:7
 const body = {id,model,reasoning:"low",question:"What did I save?",history:[],
   context:[{ref:"overview",start:"2026-11-01",end:"2026-11-30",values:{savings:2400000}}]};
 
+test("a timeout retains an unknown cost and a replay cannot invoke the provider twice", async t => {
+  const outcomes = [];
+  let reserved = false;
+  const api = await createApi({
+    ownerUid: "owner", verifyToken: async () => ({uid: "owner"}), storage: {}, rateLimitEnabled: false,
+    assistant: {
+      catalog,
+      usage: {
+        reserve: async () => {
+          if (reserved) return null;
+          reserved = true;
+          return "2026-12";
+        },
+        finish: async (_metadata, _month, result) => outcomes.push(result)
+      },
+      invoke: async (_input, signal) => {
+        assert.equal(signal.aborted, false);
+        throw new DOMException("Provider timeout", "TimeoutError");
+      }
+    }
+  });
+  t.after(() => api.close());
+  const send = () => api.inject({method:"POST", url:"/v1/ai/chat", headers:auth, payload:body});
+  assert.equal((await send()).statusCode, 504);
+  assert.equal((await send()).statusCode, 409);
+  assert.deepEqual(outcomes, [{status:"timeout", cost:null}]);
+});
+
+test("research preserves the estimate on transport timeouts and filters unverified sources", async t => {
+  const outcomes = [];
+  const api = await createApi({
+    ownerUid: "owner", verifyToken: async () => ({uid: "owner"}), storage: {}, rateLimitEnabled: false,
+    assistant: {
+      catalog,
+      usage: {reserve: async () => "2026-12", finish: async (_data, _month, outcome) => outcomes.push(outcome)},
+      publicSearch: {model, invoke: async (_input, signal) => {
+        assert.equal(signal.aborted, false);
+        throw Object.assign(Error("Request timed out"), {code: "ETIMEDOUT"});
+      }},
+      research: {model, invoke: async () => ({
+        answer: "Policy terms", sources: [{title: "Private", url: "http://127.0.0.1"}]
+      })}
+    }
+  });
+  t.after(() => api.close());
+  const post = (route, payload) => api.inject({method: "POST", url: "/v1/ai/" + route, headers: auth, payload});
+  assert.equal((await post("public-search", {id, topic: "budgeting"})).statusCode, 504);
+  assert.equal((await post("policy", {id, insurer: "Example", product: "Term plan", uin: ""})).statusCode, 502);
+  assert.deepEqual(outcomes, [{status: "timeout", cost: null}, {status: "failed", cost: null}]);
+});
+
 test("the model catalog requires an explicit processing location", () => {
   for (const configuration of [{input:1.5,output:7.5}, {location:null,input:1.5,output:7.5}]) {
     assert.equal(assistantCatalog({[model]:configuration}).find(entry => entry.id === model).enabled,false);
@@ -113,6 +164,8 @@ test("market refresh keeps available quotes when an upstream body exceeds its by
     payload:{instruments:[{id:"fund",kind:"Mutual fund",code:"123"},{id:"stock",kind:"Equity",code:"456"}]}});
   assert.equal(result.statusCode,200);
   assert.deepEqual(result.json().quotes.map(quote => quote.id),["fund"]);
+  assert.deepEqual(result.json().missing, [{id:"stock", reason:"unavailable"}]);
+  assert.ok(Number.isFinite(Date.parse(result.json().checkedAt)));
 });
 
 test("AMFI price parser ignores invalid rows and retains the published date", () => {

@@ -66,12 +66,14 @@ export function createCloud({db, ownerUid, bucket, mintToken, analyze}) {
         return true;
       })
     },
-    reserveAnalysis: () => db.runTransaction(async tx => {
+    reserveAnalysis: runId => db.runTransaction(async tx => {
       const day = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"}).format(new Date());
       const current = (await tx.get(root)).get("analysisUsage");
       const used = current?.day === day ? current.used : 0;
+      const ids = current?.day === day && Array.isArray(current.ids) ? current.ids : [];
+      if (runId && ids.includes(runId)) return null;
       if (used >= 5) return false;
-      tx.set(root, {analysisUsage: {day, used: used + 1}}, {merge: true});
+      tx.set(root, {analysisUsage: {day, used: used + 1, ids: runId ? [...ids, runId] : ids}}, {merge: true});
       return true;
     })
   };

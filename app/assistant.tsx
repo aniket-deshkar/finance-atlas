@@ -1,19 +1,20 @@
-import {useEffect, useEffectEvent, useRef, useState, type ReactNode} from "react";
+import {useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode} from "react";
 import {createPortal} from "react-dom";
-import {motion, useReducedMotion} from "motion/react";
+import {AnimatePresence, motion, useReducedMotion} from "motion/react";
 import {Button, Dialog, Portal, Textarea} from "@chakra-ui/react";
 import {assistantFact, formatFact, localAnswer, usd, type Fact, type Model, type Turn, type Usage, type WebSource} from "../lib/assistant";
 import {parseAssistantAction, type AssistantDraft} from "../lib/assistant-actions";
 import {attributedAnswer, publicTopic, publicTopicLabels, savingsAnswer} from "../lib/finance-answers";
-import {checkedJson, cloudConfigured, cloudFetch, json, watchCloudConnection} from "../lib/cloud";
-import {field, row} from "../lib/ledger";
+import {cashMetrics, netWorthMetrics, paymentCoverage} from "../lib/finance";
+import {checkedJson, cloudConfigured, cloudFetch, connectCloud, disconnectCloud, getCloudUser, json, watchCloudConnection, type CloudIdentity} from "../lib/cloud";
+import {displayPeriod, field, minor, money, row, rows} from "../lib/ledger";
 import {viewIcons, viewIds, views, viewTones, type View} from "../lib/navigation";
 import {commitDeviceUpdate, prepareDeviceUpdate, readDeviceState} from "../lib/vault";
 import {documentHints, type ExtractedDocument} from "../lib/documents";
-import {minor} from "../lib/ledger";
 import type {Staged} from "../lib/files";
 import {Editor, type FeatureProps} from "./feature-ui";
-import {Icon, type IconName} from "./icons";
+import {AtlasEditionsLogo, EditionsAssistantStageCanvas, EditionsOrbCanvas} from "./editions-scene";
+import {GoogleMark, Icon, type IconName} from "./icons";
 import {AnimatedBar} from "./motion-primitives";
 import {StatusBadge} from "./components-21st";
 import {runAgent} from "../lib/ag-ui";
@@ -36,6 +37,21 @@ function FormattedAnswer({text}: {text: string}) {
   const blocks = text.split(/\n{2,}/).filter(Boolean);
   return <div className="atlas-message-body">{blocks.map((block, index) => {
     const lines = block.split("\n").map(line => line.trimEnd()).filter(Boolean);
+    const hasMetric = lines.some(line => /·\s*[−-]?₹[\d,]+/.test(line));
+    if (hasMetric && lines.length >= 1 && lines.length <= 8) {
+      const rangeLine = lines.find(line => /^\d{4}-\d{2}-\d{2}\s+to\s+\d{4}-\d{2}-\d{2}$/.test(line));
+      const metricLines = lines.filter(line => line !== rangeLine);
+      return <div className="atlas-gen-card" key={index}>
+        {rangeLine && <div className="atlas-gen-card-head"><Icon name="calendar" /><span>{rangeLine}</span></div>}
+        <div className="atlas-gen-metrics">{metricLines.map((line, i) => {
+          const splitIdx = line.indexOf(" · ");
+          const hasPair = splitIdx > 0 && /₹[\d,]+/.test(line.slice(splitIdx));
+          return hasPair
+            ? <div className="atlas-gen-metric-row" key={i}><span className="atlas-gen-key">{line.slice(0, splitIdx)}<span className="sr-only"> · </span></span><strong className="atlas-gen-val">{renderInlineAmounts(line.slice(splitIdx + 3))}</strong></div>
+            : <p className="atlas-gen-note" key={i}>{renderInlineAmounts(line)}</p>;
+        })}</div>
+      </div>;
+    }
     if (lines.length > 1 && lines.every(line => /^[-•]\s+/.test(line))) {
       return <ul key={index}>{lines.map((line, i) => <li key={i}>{renderInlineAmounts(line.replace(/^[-•]\s+/, ""))}</li>)}</ul>;
     }
@@ -48,8 +64,20 @@ const starters: {label: string; text: string; view: View; icon: IconName}[] = [
   {label: "See upcoming bills", text: "What payments are coming up?", view: "Payment calendar", icon: "calendar"},
   {label: "Build an emergency fund", text: "How can I build an emergency fund?", view: "Goals", icon: "shield"},
 ];
-const defaultModel = (catalog: Catalog | null) => catalog?.models.some(model => model.id === "gemini-3.1-flash-lite" && model.enabled)
-  ? "gemini-3.1-flash-lite" : catalog?.models.some(model => model.id === "gemini-4-hydrogen" && model.enabled) ? "gemini-4-hydrogen" : "local";
+const quickFollowups: {label: string; prompt: string; view: View}[] = [
+  {label: "Net savings", prompt: "What are my savings?", view: "Overview"},
+  {label: "Budget check", prompt: "Am I within my budget?", view: "Monthly budget"},
+  {label: "Upcoming dues", prompt: "What payments are coming up?", view: "Payment calendar"},
+  {label: "Quick expense", prompt: "Spent ₹500 on groceries today", view: "Transactions"}
+];
+const preferredModelOrder = ["gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-4-carbon", "gpt-oss-120b-maas", "gpt-6-luna", "gpt-6.1-terra"];
+const defaultModel = (catalog: Catalog | null) => {
+  if (!catalog?.models?.length) return "local";
+  for (const id of preferredModelOrder) {
+    if (catalog.models.some(model => model.id === id && model.enabled)) return id;
+  }
+  return catalog.models.find(model => model.enabled)?.id ?? "local";
+};
 
 async function readCatalog(signal?: AbortSignal) {
   return checkedJson<Catalog>(await cloudFetch("/v1/ai/models", {signal}));
@@ -57,6 +85,10 @@ async function readCatalog(signal?: AbortSignal) {
 
 export function AssistantSettings({ledger}: FeatureProps) {
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
+  const [cloudUser, setCloudUser] = useState<CloudIdentity | null>(getCloudUser);
+  const [cloudConnected, setCloudConnected] = useState<boolean | null>(() => cloudConfigured ? (getCloudUser() ? true : null) : false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [usage, setUsage] = useState<{month: string; used: number; limit: number; runs: Usage[]} | null>(null);
   const [message, setMessage] = useState("");
@@ -76,37 +108,75 @@ export function AssistantSettings({ledger}: FeatureProps) {
   const load = useEffectEvent(refresh);
   useEffect(() => {
     let request: AbortController | undefined;
-    const unsubscribe = watchCloudConnection(connected => {
+    const unsubscribe = watchCloudConnection((connected, identity) => {
       request?.abort();
+      setCloudConnected(connected);
+      setCloudUser(identity);
+      setAuthError("");
       if (!connected) {setCatalog(null);setUsage(null);setMessage("");return;}
       request = new AbortController();
       void load(request.signal);
     });
     return () => {unsubscribe();request?.abort();};
   }, []);
-  return <div className="stack atlas-ai-settings"><section className="panel stack">
+  async function signIn() {
+    if (authBusy) return;
+    setAuthBusy(true);setAuthError("");
+    try {await connectCloud(AbortSignal.timeout(90_000));}
+    catch (error) {setAuthError(error instanceof Error ? error.message : "Google sign-in could not finish.");}
+    finally {setAuthBusy(false);}
+  }
+  async function signOut() {
+    if (authBusy) return;
+    setAuthBusy(true);setAuthError("");
+    try {await disconnectCloud();}
+    catch (error) {setAuthError(error instanceof Error ? error.message : "Could not sign out.");}
+    finally {setAuthBusy(false);}
+  }
+  const activeModels = catalog?.models.filter(model => model.enabled) ?? [];
+  return <div className="stack atlas-ai-settings"><section className="panel stack" aria-label="Google account for Assistant">
+    <div className="panel-head"><div><div className="atlas-cloud-head"><GoogleMark /><h2>Google account</h2>
+      <StatusBadge tone={cloudConnected ? "success" : cloudConfigured ? "info" : "neutral"} dot>
+        {cloudConnected ? "Signed in" : cloudConfigured ? "Sign in required" : "Unconfigured"}
+      </StatusBadge></div>
+      <p className="muted">{cloudConnected && cloudUser?.email
+        ? <>Signed in as <strong>{cloudUser.email}</strong>. Cloud Gemini & Model Garden requests use this owner account.</>
+        : cloudConfigured
+          ? "Sign in with Google to unlock live cloud LLM answers in Assistant and sync encrypted backups."
+          : "Google sign-in and Cloud AI require Firebase configuration in this build."}</p></div>
+      <div className="button-row">{cloudConfigured ? (cloudConnected === null
+        ? <span className="muted" role="status">Checking Google account…</span>
+        : cloudConnected
+          ? <button type="button" disabled={authBusy} onClick={() => void signOut()}><Icon name="logout" /><span>Sign out</span></button>
+          : <button type="button" className="primary atlas-google-signin" disabled={authBusy} onClick={() => void signIn()}><GoogleMark /><span>Sign in with Google</span></button>)
+        : <button type="button" className="atlas-google-signin" disabled><GoogleMark /><span>Sign in with Google (Cloud unconfigured)</span></button>}</div>
+    </div>
+    {authError && <p role="alert" className="error">{authError}</p>}
+  </section><section className="panel stack">
     <div className="panel-head"><div><h2>Conversation privacy</h2>
-      <p className="muted">{cloudConfigured ? "Chats start on this device. Choose Cloud in a conversation to share your question and selected figures. Recent chat and public search are opt-in." :
+      <p className="muted">{cloudConfigured ? "When signed in with Google, Assistant uses live cloud models with your selected context chips. Recent chat and public search remain opt-in." :
         "Answers use the pages you attach. Conversation history stays encrypted on this device. Use Clear chat in Assistant to remove it."}</p></div>
       <StatusBadge tone={catalog?.enabled === false ? "warning" : cloudConfigured ? "info" : "neutral"} dot>
-        {catalog?.enabled === false ? "Cloud AI paused" : cloudConfigured ? "Cloud configured" : "On-device only"}
+        {catalog?.enabled === false ? "Cloud AI paused" : activeModels.length ? `${activeModels.length} model${activeModels.length === 1 ? "" : "s"} active` : cloudConfigured ? "Cloud configured" : "On-device only"}
       </StatusBadge>
     </div>
-    {catalog?.enabled === false && <p role="status">Cloud AI is disabled on this deployment. On-device figures are available.</p>}
-    {cloudConfigured && <div className="button-row"><button onClick={() => void refresh()}><Icon name="refresh" /><span>Refresh AI usage</span></button></div>}
+    {catalog?.enabled === false && <p role="status">Cloud AI is disabled on this deployment. Check ATLAS_ENABLE_AI and ATLAS_AGENT_URL.</p>}
+    {cloudConnected && activeModels.length > 0 && <p className="muted">Active models: {activeModels.map(m => m.label).join(" · ")}</p>}
+    {cloudConfigured && <div className="button-row"><button type="button" onClick={() => void refresh()}><Icon name="refresh" /><span>Refresh AI usage</span></button></div>}
     {message && <p role="status">{message}</p>}
   </section>{cloudConfigured && <section className="panel stack"><h2>AI usage</h2>
     {usage ? <><div className="atlas-usage-meter"><div className="atlas-21-goal-row"><span>{usage.month}</span><strong>{usd(usage.used)} / {usd(usage.limit)}</strong></div>
       <AnimatedBar value={usage.used} max={Math.max(1, usage.limit)} label="Monthly AI budget usage" reduced={reduced} /></div>
+      <p className="muted">Monthly usage includes confirmed costs and estimates for runs with unknown costs. Failed runs release their estimate. The daily analysis limit counts attempts.</p>
       {usage.runs.length ? <div className="table-scroll"><table><thead><tr>{["Time", "Model", "Reasoning", "Run", "Tokens in / out", "Calls", "Searches", "Estimate", "Usage cost"].map(name => <th key={name}>{name}</th>)}</tr></thead>
       <tbody>{usage.runs.map(run => <tr key={run.id}><td>{run.at ? new Date(run.at).toLocaleString("en-IN") : "—"}</td><td>{run.model}</td>
         <td>{run.reasoning}</td><td>{run.kind} · {run.status}</td><td>{run.input ?? "—"} / {run.output ?? "—"}</td><td>{run.calls ?? "—"}</td>
-        <td>{run.search ?? "—"}</td><td data-sensitive>{usd(run.estimate)}</td><td data-sensitive>{run.cost === null ? "Unknown" : usd(run.cost)}</td></tr>)}</tbody></table></div>
-       : <p className="muted">No cloud prompts logged this month.</p>}</> : <p className="muted">Usage appears here after connecting to the cloud.</p>}
+        <td>{run.search ?? "—"}</td><td data-sensitive>{usd(run.estimate)}</td><td data-sensitive>{run.cost == null ? "Unknown" : usd(run.cost)}</td></tr>)}</tbody></table></div>
+       : <p className="muted">No cloud prompts logged this month.</p>}</> : <p className="muted">Usage appears here after signing in with Google.</p>}
   </section>}</div>;
 }
 
-export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, privacy, navigate, renderDocuments, onDraft, launcher}: FeatureProps & {
+export function Assistant({ledger, save, month, asOf, view, target, vaultKey, scope, privacy, navigate, renderDocuments, onDraft, launcher}: FeatureProps & {
   launcher: HTMLElement | null; view: View; target: string; vaultKey: CryptoKey; scope: string; privacy: boolean; navigate: (view: View, id?: string) => void;
   renderDocuments: (onReference: (document: AttachedDocument) => void) => ReactNode;
   onDraft: (draft: AssistantDraft) => boolean;
@@ -118,6 +188,10 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   const [turns, setTurns] = useState<Turn[]>([]);
   const [includeHistory, setIncludeHistory] = useState(false);
   const [useCloud, setUseCloud] = useState(false);
+  const [manualDevice, setManualDevice] = useState(false);
+  const [selectedModelId, setSelectedModelId] = useState("");
+  const [catalogError, setCatalogError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
   const [threadId, setThreadId] = useState("");
   const [memoryReady, setMemoryReady] = useState(false);
   const [memoryScope, setMemoryScope] = useState("");
@@ -136,9 +210,18 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
   const conversation = useRef<HTMLDivElement>(null);
   const [cloudStatus, setCloudStatus] = useState<"disconnected" | "loading" | "ready" | "error">("disconnected");
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
   const copyTimer = useRef<number | null>(null);
   const alive = useRef(true);
   const displayed = full || floating;
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 900px)");
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   useEffect(() => () => {if (copyTimer.current) window.clearTimeout(copyTimer.current);}, []);
   function copyReply(text: string, index: number) {
     if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
@@ -194,22 +277,38 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
       const request = ++generation;
       if (connected) {
         setCloudStatus("loading");
+        setCatalogError("");
         void readCatalog(read.signal).then(result => {
-          if (!read.signal.aborted && request === generation) {setCatalog(result);setCloudStatus("ready");}
-        }).catch(() => {
-          if (!read.signal.aborted && request === generation) {setCatalog(null);setCloudStatus("error");}
+          if (!read.signal.aborted && request === generation) {
+            setCatalog(result);
+            setCloudStatus("ready");
+            const hasEnabled = result.enabled !== false && result.models.some(item => item.enabled);
+            if (hasEnabled && !manualDevice) setUseCloud(true);
+          }
+        }).catch(error => {
+          if (!read.signal.aborted && request === generation) {
+            setCatalog(null);
+            setCloudStatus("error");
+            setCatalogError(error instanceof Error ? error.message : "Could not load cloud AI models.");
+          }
         });
-      } else {setCatalog(null);setCloudStatus("disconnected");setUseCloud(false);setIncludeHistory(false);setUsePublicSearch(false);}
+      } else {setCatalog(null);setCatalogError("");setCloudStatus("disconnected");setUseCloud(false);setIncludeHistory(false);setUsePublicSearch(false);}
     });
     return () => {unsubscribe();read.abort();};
-  }, [displayed]);
+  }, [displayed, manualDevice]);
+  useEffect(() => {
+    if (full && !sources.length && !linkedDocument && assistantFact(ledger, "Overview", "overview", month, asOf)) {
+      setSources([{view: "Overview"}]);
+    }
+  }, [full, sources.length, linkedDocument, ledger, month, asOf]);
   useEffect(() => {
     const log = conversation.current;
-    if (displayed && log) log.scrollTop = log.scrollHeight;
+    if (displayed && log) log.scrollTop = turns.length || loading ? log.scrollHeight : 0;
   }, [displayed, turns, loading]);
 
-  const modelId = defaultModel(catalog);
-  const cloudModel = catalog?.models.find(item => item.id === modelId && item.enabled);
+  const enabledModels = useMemo(() => catalog?.enabled === false ? [] : (catalog?.models.filter(item => item.enabled) ?? []), [catalog]);
+  const modelId = enabledModels.some(item => item.id === selectedModelId) ? selectedModelId : defaultModel(catalog);
+  const cloudModel = enabledModels.find(item => item.id === modelId);
   const model = useCloud ? cloudModel : undefined;
   const attachments: {fact:Fact; link:{ref:string; view:View; id?:string; label:string}}[] = sources.flatMap(item => {
     const ref = viewIds[item.view];
@@ -248,7 +347,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
       }
       const result: Result = onDevice !== undefined ? {answer: onDevice || (web ? "Public sources for " + publicTopicLabels[topic!] + "." :
         "Public research is unavailable for this request."), references: [], usage: web?.usage} :
-        model ? await runAgent(threadId,rawQuestion,context,history,wait,status => setMessage(status)) : localAnswer(rawQuestion, context);
+        model ? await runAgent(threadId, rawQuestion, context, history, wait, status => setMessage(status), {model: model.id, reasoning: model.fallback}) : localAnswer(rawQuestion, context);
       signal.signal.throwIfAborted();
       const next: Turn[] = [...turns,{role:"user",text:rawQuestion},
         {role:"assistant",text:result.answer,sources:attachments.filter(item => result.references.includes(item.fact.ref)).map(item => item.link),
@@ -274,52 +373,134 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
     } else setFloating(false);
   }
 
+  async function signInFromAssistant() {
+    if (authBusy) return;
+    setAuthBusy(true);setMessage("");
+    try {await connectCloud(AbortSignal.timeout(90_000));}
+    catch (error) {setMessage(error instanceof Error ? error.message : "Google sign-in could not finish.");}
+    finally {setAuthBusy(false);}
+  }
+
   const requestSend = () => {
     if (!canSend || controller.current) return;
     const action = parseAssistantAction(rawQuestion, ledger, asOf);
-    if (action) {
-      if (action.kind === "help") setMessage(action.message);
-      else if (action.kind === "transaction" && !ledger.accounts.length) setMessage("Add an account in Accounts before drafting a transaction.");
+    if (action && action.kind !== "help") {
+      if (action.kind === "transaction" && !ledger.accounts.length) setMessage("Add an account in Accounts before drafting a transaction.");
       else if (onDraft(action)) {setMessage("");setQuestion("");setFloating(false);}
       return;
     }
-    const onDevice = attributedAnswer(ledger, rawQuestion, asOf, previousQuestion) ?? savingsAnswer(ledger, rawQuestion, asOf, topic);
-    if (onDevice !== undefined || topic && usePublicSearch) void send(onDevice ?? "");
-    else {
-      if (model) {
-        const figures = context.map(fact => fact.ref + " · " + fact.start + " to " + fact.end + "\n" + formatFact(fact, false)).join("\n");
-        if (!window.confirm(["Send this question to the cloud?",rawQuestion,figures, ...history.map(turn => turn.text)].filter(Boolean).join("\n\n"))) return;
-      }
+    if (model) {
       void send();
+      return;
     }
+    if (cloudConfigured && !manualDevice) {
+      if (cloudStatus === "disconnected") setMessage("Sign in with Google above or in Settings to ask the cloud LLM.");
+      else if (cloudStatus === "loading") setMessage("Connecting to Cloud AI… Please try again in a moment.");
+      else if (cloudStatus === "error") setMessage(catalogError || "Cloud AI is unavailable right now.");
+      else if (catalog?.enabled === false) setMessage("Cloud AI is paused on this deployment (ATLAS_ENABLE_AI).");
+      else setMessage("No cloud LLM model is enabled on this deployment (ATLAS_CHAT_MODELS).");
+      return;
+    }
+    if (action?.kind === "help") {
+      setMessage(action.message);
+      return;
+    }
+    const onDevice = attributedAnswer(ledger, rawQuestion, asOf, previousQuestion) ?? savingsAnswer(ledger, rawQuestion, asOf, topic);
+    if (onDevice !== undefined || (topic && usePublicSearch)) void send(onDevice ?? "");
+    else void send();
   };
   const chooseStarter = (item: typeof starters[number]) => {
     attach({view:item.view});setQuestion(item.text);composer.current?.focus();
   };
 
   const empty = !turns.length && !loading;
-  const chat = <section className={"atlas-chat assistant-workspace " + (full ? "panel atlas-content-enter" : "")} data-mode={full ? "page" : "sheet"} data-empty={empty}>
-      <header className="atlas-chat-bar"><div className="atlas-chat-heading"><span className="assistant-mark"><Icon name="bot" /></span>
+  const pulse = useMemo(() => {
+    if (privacy || !ledger.accounts.length) return null;
+    const period = displayPeriod(ledger, month, asOf);
+    const cash = cashMetrics(ledger, month, asOf, period);
+    const {position, worth} = netWorthMetrics(ledger, asOf);
+    const coverage = paymentCoverage(ledger, asOf, position.cash);
+    return {worth, surplus: cash.projectedCashSurplus, due: coverage.due};
+  }, [ledger, month, asOf, privacy]);
+  const pinnedQuestions = useMemo(() => {
+    const saved = rows(row(ledger.settings.dailyV6).savedQuestions)
+      .map(q => ({id: field(q, "id"), text: field(q, "text")}))
+      .filter(q => q.id && q.text);
+    return saved;
+  }, [ledger.settings.dailyV6]);
+  function pinQuestion(text: string) {
+    const clean = text.trim();
+    if (!clean) return;
+    if (pinnedQuestions.some(q => q.text.toLowerCase() === clean.toLowerCase())) {
+      void save(s => ({
+        ...s,
+        settings: {...s.settings, dailyV6: {...row(s.settings.dailyV6), savedQuestions: rows(row(s.settings.dailyV6).savedQuestions).filter(q => field(q, "text").toLowerCase() !== clean.toLowerCase())}}
+      }));
+      return;
+    }
+    void save(s => ({
+      ...s,
+      settings: {...s.settings, dailyV6: {...row(s.settings.dailyV6), savedQuestions: [...rows(row(s.settings.dailyV6).savedQuestions).slice(-7), {id: crypto.randomUUID(), text: clean}]}}
+    }));
+  }
+  const chat = <section className={"atlas-chat assistant-workspace atlas-editions-surface " + (full ? "panel atlas-content-enter" : "")} data-mode={full ? "page" : "sheet"} data-empty={empty}>
+      <header className="atlas-chat-bar"><div className="atlas-chat-heading"><span className="assistant-mark atlas-editions-foil"><AtlasEditionsLogo size="sm" /></span>
         <div className="atlas-chat-title-group">
-          {full ? <strong>Assistant</strong> : <Dialog.Title>Assistant</Dialog.Title>}
+          {full ? <strong>Ask Atlas · Editions</strong> : <Dialog.Title>Ask Atlas</Dialog.Title>}
           <div className="atlas-chat-subline">
-            <span className="atlas-chat-status" data-ready={cloudStatus === "ready" && Boolean(model)}>{cloudStatus === "ready" && model ? "Cloud" : "On-device"}</span>
+            <span className="atlas-chat-status" data-ready={cloudStatus === "ready" && Boolean(model)}>{model ? `Cloud · ${model.label}` : "On-device"}</span>
             <span aria-hidden="true">·</span>
             <span className="atlas-memory-badge" title="Conversation history is encrypted in this vault.">{memoryReady ? `${turns.length} ${turns.length === 1 ? "message" : "messages"}` : "Opening memory…"}</span>
           </div>
         </div>
       </div><div className="atlas-chat-actions">
-        {!privacy && cloudModel && <button type="button" disabled={loading} aria-pressed={useCloud} onClick={() => {setUseCloud(!useCloud);setIncludeHistory(false);}}>{useCloud ? "Use device" : "Use cloud"}</button>}
+        {!privacy && rawQuestion.length > 3 && <button type="button" className="atlas-chat-tool" aria-label={pinnedQuestions.some(q => q.text.toLowerCase() === rawQuestion.toLowerCase()) ? "Unpin question" : "Pin question shortcut"} title="Pin Ask Atlas shortcut"
+          onClick={() => pinQuestion(rawQuestion)}><Icon name="pin" /></button>}
+        {!privacy && cloudModel && <button type="button" disabled={loading} aria-pressed={useCloud} onClick={() => {
+          const next = !useCloud;
+          setManualDevice(!next);
+          setUseCloud(next);
+          setIncludeHistory(false);
+        }}>{useCloud ? "Use device" : "Use cloud"}</button>}
         {!privacy && turns.length > 0 && <button type="button" className="atlas-chat-tool" aria-label="Clear chat" title="Clear chat" disabled={loading} onClick={() => setConfirmClear(true)}><Icon name="trash" /></button>}
         {!full && <button type="button" className="atlas-chat-tool" aria-label="Open full Assistant" title="Open full Assistant" onClick={() => {navigate("Assistant");setFloating(false);}}><Icon name="expand" /></button>}
         {!full && <Dialog.CloseTrigger asChild><button className="atlas-chat-tool" aria-label="Close Assistant" title="Close Assistant" type="button"><Icon name="close" /></button></Dialog.CloseTrigger>}
       </div></header>
+      {pulse && <div className="atlas-assistant-pulse-strip" aria-label="Live financial context">
+        <button type="button" onClick={() => {attach({view: "Overview"});setQuestion("How has my net worth changed?");composer.current?.focus();}}>
+          <small>Net worth</small><strong>{money(pulse.worth)}</strong>
+        </button>
+        <button type="button" onClick={() => {attach({view: "Overview"});setQuestion("What are my savings?");composer.current?.focus();}}>
+          <small>Surplus</small><strong>{money(pulse.surplus)}</strong>
+        </button>
+        <button type="button" onClick={() => {attach({view: "Payment calendar"});setQuestion("What payments are coming up?");composer.current?.focus();}}>
+          <small>Due 14d</small><strong>{money(pulse.due)}</strong>
+        </button>
+      </div>}
+      {!privacy && cloudConfigured && cloudStatus === "disconnected" && <div className="atlas-chat-cloud-banner" role="region" aria-label="Google sign-in for Assistant">
+        <span>Sign in with Google to unlock live cloud LLM answers.</span>
+        <button type="button" className="primary atlas-google-signin" disabled={authBusy} onClick={() => void signInFromAssistant()}><GoogleMark /><span>Sign in with Google</span></button>
+      </div>}
+      {!privacy && cloudConfigured && cloudStatus === "error" && <div className="atlas-chat-cloud-banner" role="alert">
+        <span className="error">{catalogError || "Cloud AI could not be reached."}</span>
+      </div>}
       {privacy ? <p className="atlas-chat-private">Show amounts to open your conversation and send questions.</p> : <>
       <div ref={conversation} className="atlas-chat-history" role="log" aria-label="Conversation">
-        {empty && <div className="atlas-chat-intro">
-          <div className="atlas-assistant-orbit" aria-hidden="true"><Icon name="bot" /></div>
-          <h2>{full ? "What’s your next money move?" : "Ask about your money"}</h2>
-          <p>{full ? "Draft a transaction, set a reminder, or ask about your finances." : "Choose a prompt or ask for a transaction or reminder."}</p>
+        {empty && <div className="atlas-ask-hero" data-mode={full ? "page" : "sheet"}>
+          <div className="atlas-ask-hero-visual" aria-hidden="true">
+            <EditionsAssistantStageCanvas reduced={reduced} thinking={loading} />
+            <span className="atlas-ask-hero-tag">{model ? "Live Cloud Engine" : "Local Vault Engine"}</span>
+          </div>
+          <div className="atlas-ask-hero-copy">
+            <span className="atlas-ask-hero-kicker"><Icon name="sparkle" /><span>Ask Atlas</span></span>
+            <h2>{full ? "What’s your next money move?" : "Ask about your money"}</h2>
+            <p>{full ? "Query live cashflow, draft entries in plain English, or review upcoming dues." : "Choose a prompt or type a transaction, reminder, or question."}</p>
+          </div>
+        </div>}
+        {empty && pinnedQuestions.length > 0 && <div className="atlas-quick-prompts atlas-pinned-shortcuts" aria-label="Pinned Ask Atlas shortcuts">
+          {pinnedQuestions.map(item => <button type="button" key={item.id} onClick={() => {setQuestion(item.text);composer.current?.focus();}}>
+            <Icon name="pin" /><span>{item.text}</span>
+          </button>)}
         </div>}
         {empty && !attachment && <div className="atlas-chat-starters" aria-label="Suggested questions">{starters.slice(0, full ? starters.length : 4).map((item, idx) => <motion.button
           type="button" key={item.label} aria-label={item.label} title={item.text} onClick={() => chooseStarter(item)}
@@ -340,7 +521,7 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
               initial={reduced ? false : {opacity: 0, y: 10, scale: 0.995}}
               animate={{opacity: 1, y: 0, scale: 1}}
               transition={reduced ? {duration: 0} : {duration: 0.28, ease: [0.22, 1, 0.36, 1]}}>
-              <div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="bot" /></div>
+              <div className="atlas-assistant-avatar atlas-editions-foil" aria-hidden="true"><AtlasEditionsLogo size="sm" /></div>
               <div className="atlas-message-content">
                 <div className="atlas-message-head"><small>Assistant</small><button type="button" className="atlas-copy-btn" aria-label={copiedIndex === i ? "Copied response" : "Copy response"} title="Copy response" onClick={() => copyReply(turn.text, i)}><Icon name={copiedIndex === i ? "check" : "copy"} /></button></div>
                 <FormattedAnswer text={turn.text} />
@@ -352,8 +533,17 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
               </div>
             </motion.article>)}
         {loading && <><article className="atlas-message" data-role="user"><small className="sr-only">You</small><div className="atlas-message-bubble"><p>{rawQuestion}</p></div></article>
-          <article className="atlas-message" data-role="assistant"><div className="atlas-assistant-avatar" aria-hidden="true"><Icon name="bot" /></div><div className="atlas-message-content"><div className="atlas-message-head"><small>Assistant</small></div><p className="atlas-thinking"><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Thinking through your figures…</p></div></article></>}
+          <article className="atlas-message" data-role="assistant"><div className="atlas-assistant-avatar atlas-editions-foil" aria-hidden="true"><EditionsOrbCanvas variant="brief" reduced={reduced} /></div><div className="atlas-message-content"><div className="atlas-message-head"><small>Assistant</small></div><p className="atlas-thinking"><span className="atlas-pulse" aria-hidden="true"><i /><i /><i /></span>Thinking through your figures…</p>
+          <button type="button" onClick={() => {
+            controller.current?.abort();
+            setMessage("Request cancelled.");
+          }}>Cancel response</button></div></article></>}
       </div>
+      {turns.length > 0 && !attachment && <div className="atlas-quick-prompts" aria-label="Quick follow-up prompts">
+        {quickFollowups.map(item => <button type="button" key={item.label} disabled={loading} onClick={() => {
+          attach({view: item.view});setQuestion(item.prompt);composer.current?.focus();
+        }}><Icon name="sparkle" /><span>{item.label}</span></button>)}
+      </div>}
       <form className="assistant-composer" onSubmit={event => {event.preventDefault();requestSend();}}>
         {attachments.length > 0 && <div className="atlas-chat-chips">{attachments.map(item => <button type="button" key={item.link.ref}
           data-tone={viewTones[item.link.view]}
@@ -361,26 +551,30 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
           title={item.fact.start + " to " + item.fact.end}
           onClick={() => {if (item.link.view === "Documents") setLinkedDocument(null);
             else setSources(values => values.filter(x => x.view !== item.link.view));}}><Icon name={viewIcons[item.link.view]} /><span>{item.link.label}</span><Icon name="close" /></button>)}</div>}
-        <label className="atlas-composer-field"><span className="sr-only">Your question</span><Textarea unstyled name="assistantQuestion" autoComplete="off" ref={composer} rows={1} maxLength={1600} value={question} disabled={loading}
-          onChange={event => setQuestion(event.target.value)} onKeyDown={event => {if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-          event.preventDefault();requestSend();
-        }}} placeholder="Ask about your finances…" /></label>
-        <div className="atlas-chat-composer-tools">
-          <div className="atlas-chat-attachments"><label className="atlas-context-picker"><span className="sr-only">Reference another tab</span>
-            <span className="atlas-context-pill" aria-hidden="true"><Icon name="layers" /><span>Add context</span><Icon name="down" className="atlas-context-caret" /></span>
+        <div className="atlas-composer-row">
+          <div className="atlas-chat-attachments"><label className="atlas-context-picker" title="Add context"><span className="sr-only">Reference another tab</span>
+            <span className="atlas-context-pill" aria-hidden="true"><Icon name="layers" /><span className="atlas-pill-text">Context</span><Icon name="down" className="atlas-context-caret" /></span>
             <select name="assistantReference" value="" disabled={loading} onChange={event => {if(event.target.value) attach({view:event.target.value as View});}}>
               <option value="">Add context</option>{sourceViews.map(item => <option value={item} key={item}>{label(item)}</option>)}
             </select></label>
-            {full && <button type="button" aria-expanded={attachment} disabled={loading} onClick={() => setAttachment(!attachment)}><Icon name="file" /><span>Document</span></button>}
-            {model && turns.length > 0 && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={includeHistory}><input type="checkbox" name="includeHistory" disabled={loading} checked={includeHistory}
-              onChange={event => setIncludeHistory(event.target.checked)} /><Icon name="clock" /><span>Recent chat</span></label>}
+            {full && <button type="button" aria-expanded={attachment} disabled={loading} title="Attach document" onClick={() => setAttachment(!attachment)}><Icon name="file" /><span className="atlas-pill-text">Document</span></button>}
           </div>
+          <label className="atlas-composer-field"><span className="sr-only">Your question</span><Textarea unstyled name="assistantQuestion" autoComplete="off" ref={composer} rows={1} maxLength={1600} value={question} disabled={loading}
+            onChange={event => setQuestion(event.target.value)} onKeyDown={event => {if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();requestSend();
+          }}} placeholder="Ask about your finances, or draft an entry…" /></label>
           <Button unstyled type="submit" className="primary assistant-send" aria-label="Send question" title="Send question" aria-describedby={model ? "assistant-cloud-note" : undefined} disabled={!canSend}><Icon name="send" /></Button>
         </div>
-        {topic && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={usePublicSearch}><input type="checkbox" checked={usePublicSearch} disabled={loading}
-          onChange={event => setUsePublicSearch(event.target.checked)} /><Icon name="globe" />
-          <span>Search public sources · {publicTopicLabels[topic]} {catalog?.publicSearch ? "" : "· unavailable offline"}</span></label>}
-        {model && <small className="muted" id="assistant-cloud-note">Cloud replies use your question, attached figures and selected recent chat.</small>}
+        {(topic || model) && <div className="atlas-composer-extras">
+          {model && enabledModels.length > 1 && <select name="assistantCloudModel" className="atlas-chat-model-select" aria-label="Choose cloud model" disabled={loading} value={model.id}
+            onChange={event => setSelectedModelId(event.target.value)}>{enabledModels.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select>}
+          {model && turns.length > 0 && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={includeHistory}><input type="checkbox" name="includeHistory" disabled={loading} checked={includeHistory}
+            onChange={event => setIncludeHistory(event.target.checked)} /><Icon name="clock" /><span>Recent chat</span></label>}
+          {topic && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={usePublicSearch}><input type="checkbox" checked={usePublicSearch} disabled={loading}
+            onChange={event => setUsePublicSearch(event.target.checked)} /><Icon name="globe" />
+            <span>Search public sources · {publicTopicLabels[topic]} {catalog?.publicSearch ? "" : "· unavailable offline"}</span></label>}
+          {model && <small className="muted" id="assistant-cloud-note">Cloud replies use {model.label} with your question, attached figures and selected recent chat.</small>}
+        </div>}
       </form>
       {full && attachment && renderDocuments(document => {
         const hints = documentHints(document);
@@ -405,10 +599,15 @@ export function Assistant({ledger, month, asOf, view, target, vaultKey, scope, p
     </section>;
   return <>
     {full ? chat : <>
-      {launcher && view !== "Data & settings" && createPortal(<Button unstyled ref={fab} className="icon-button atlas-assistant-launch" type="button"
+      {isMobile && launcher && view !== "Data & settings" && createPortal(<Button unstyled ref={fab} className="icon-button atlas-assistant-launch" type="button"
         aria-label="Open Assistant" title="Open Assistant" aria-haspopup="dialog" aria-expanded={floating} onClick={openFloating}>
-        <Icon name="bot" />
+        <Icon name="sparkle" />
       </Button>, launcher)}
+      {!isMobile && view !== "Data & settings" && <Button unstyled ref={fab} className="assistant-floating atlas-editions-fab" type="button"
+        aria-label="Open Assistant" title="Ask Atlas" aria-haspopup="dialog" aria-expanded={floating} onClick={openFloating}>
+        <AtlasEditionsLogo size="sm" />
+        <span>Ask Atlas</span>
+      </Button>}
       <Dialog.Root unstyled open={floating} onOpenChange={event => {
         setFloating(event.open);
         if (!event.open) requestAnimationFrame(() => fab.current?.focus());

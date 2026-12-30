@@ -1,0 +1,85 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--ease-out:cubic-bezier(0.23,1,0.32,1)}
+*{margin:0;box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:#EEF2EE;color:#0B1F3A}
+.wrap{display:grid;grid-template-columns:1.25fr 1fr;min-height:100vh}
+/* ------- left stage: Motion-Nation translated techniques ------- */
+.left{position:relative;overflow:hidden;background:linear-gradient(150deg,#081A33,#0B2E4F 55%,#0B3D2C);color:#fff;padding:0;perspective:1200px}
+.cam{position:absolute;inset:0;padding:48px 52px;animation:camDrift 1400ms var(--ease-out) both}
+@keyframes camDrift{from{transform:scale(1.06)}to{transform:scale(1)}}
+.rings{position:absolute;inset:-20%;background:repeating-radial-gradient(circle at 62% 58%,transparent 0 46px,rgba(255,255,255,.12) 46px 47px)}
+.logo{display:flex;gap:12px;align-items:center;font-weight:700;font-size:19px;position:relative;z-index:3}
+.mark{width:40px;height:40px;border-radius:12px;background:#0E7A5F;display:grid;place-items:center}
+h1{position:relative;z-index:3;font-size:64px;line-height:.98;letter-spacing:-2px;margin:44px 0 14px;max-width:520px}
+h1 em{font-family:Georgia,serif;font-style:italic;font-weight:400;color:#E3B341}
+.sub{position:relative;z-index:3;font-size:17px;line-height:1.5;color:#CFE3D8;max-width:430px}
+/* stage with globe + floating UI cards (3D Floating UI technique) */
+.stage{position:relative;height:400px;margin-top:26px;transform-style:preserve-3d;z-index:2}
+.globe{position:absolute;left:38%;top:8%;width:250px;height:250px;border-radius:50%;
+ background:radial-gradient(circle at 32% 28%,#F6C453 0%,#7FB3A3 34%,#14532D 72%,#081F4D 100%);
+ box-shadow:0 40px 90px rgba(0,0,0,.5),inset -18px -22px 50px rgba(0,0,0,.45)}
+.globe:before{content:"";position:absolute;inset:0;border-radius:50%;background:repeating-radial-gradient(circle at 50% 50%,transparent 0 24px,rgba(255,255,255,.18) 24px 25px)}
+/* orbiting icons (Rotating Icons technique): ring rotates, chips counter-rotate */
+.orbit{position:absolute;left:38%;top:8%;width:250px;height:250px;animation:spin 26s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.chip{position:absolute;width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.94);display:grid;place-items:center;font-size:19px;color:#0B4F3A;box-shadow:0 12px 26px rgba(0,0,0,.35)}
+.chip span{display:block;animation:spinR 26s linear infinite}
+@keyframes spinR{to{transform:rotate(-360deg)}}
+.c1{left:calc(50% - 22px);top:-22px}.c2{right:-22px;top:calc(50% - 22px)}.c3{left:calc(50% - 22px);bottom:-22px}.c4{left:-22px;top:calc(50% - 22px)}
+/* floating glass cards */
+.fcard{position:absolute;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);color:#0B1F3A;border-radius:16px;padding:16px 18px;box-shadow:0 24px 50px rgba(0,0,0,.38);width:230px;
+ animation:enter 650ms var(--ease-out) both,floaty 6s ease-in-out 700ms infinite alternate}
+@keyframes enter{from{opacity:0;transform:translateY(18px) scale(.95)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes floaty{from{transform:translateY(-5px) rotateX(4deg) rotateY(-6deg)}to{transform:translateY(7px) rotateX(2deg) rotateY(-3deg)}}
+.fa{left:2%;top:14%;animation-delay:120ms,820ms;transform:rotateY(-8deg) rotateX(3deg)}
+.fb{right:1%;top:44%;width:210px;animation-delay:240ms,940ms}
+.fc{left:9%;bottom:2%;width:205px;animation-delay:360ms,1060ms}
+.fcard small{font-size:10px;letter-spacing:.12em;color:#5A6B7C;font-weight:700}
+.fcard b{display:block;font-size:21px;margin:5px 0 2px;font-variant-numeric:tabular-nums}
+.fcard p{font-size:12px;color:#5A6B7C}
+.bar{height:7px;background:#EDF1EA;border-radius:99px;margin-top:9px}.bar i{display:block;height:100%;background:#0E7A5F;border-radius:99px}
+/* map pop-up pin (Location Pop Up technique) */
+.pin{position:absolute;left:56%;top:2%;text-align:center;animation:pop 550ms var(--ease-out) 500ms both;z-index:4}
+@keyframes pop{from{opacity:0;transform:translateY(-14px) scale(.92)}to{opacity:1;transform:translateY(0) scale(1)}}
+.pin .bubble{background:#F2B705;color:#101410;font-weight:800;font-size:12px;border-radius:10px;padding:7px 11px;box-shadow:0 10px 24px rgba(0,0,0,.35)}
+.pin .stem{width:2px;height:16px;background:#F2B705;margin:2px auto 0}
+.pin .dotpin{width:12px;height:12px;border-radius:50%;background:#F2B705;border:3px solid #fff;margin:0 auto;box-shadow:0 0 0 6px rgba(242,183,5,.3)}
+.foot{position:absolute;bottom:36px;left:52px;display:flex;gap:10px;align-items:center;color:#BFE3CF;font-size:13px;z-index:3}
+/* ------- right unlock card ------- */
+.right{display:grid;place-items:center;padding:48px}
+.card{background:#fff;border:1px solid #E3E7E0;border-radius:20px;padding:36px;width:460px;box-shadow:0 24px 60px rgba(11,31,58,.10);animation:enter 500ms var(--ease-out) 150ms both}
+.card h2{font-size:30px;letter-spacing:-.5px}.card p{color:#5A6B7C;margin:10px 0 24px;line-height:1.5;font-size:15px}
+label{font-size:13px;font-weight:600;display:block;margin:18px 0 8px}
+.field{border:1px solid #D8DED6;border-radius:10px;padding:14px;font-size:15px;color:#8A9A8B;background:#FBFCFB}
+.hint{font-size:13px;color:#5A6B7C;margin-top:8px}
+.btn{margin-top:26px;background:#0E7A5F;color:#fff;border-radius:10px;padding:16px;display:flex;justify-content:space-between;font-weight:600;font-size:15px;transition:transform 160ms var(--ease-out)}
+.btn:active{transform:scale(.97)}
+.alt{margin-top:14px;border:1px solid #D8DED6;border-radius:10px;padding:14px;text-align:center;font-weight:600;font-size:14px;transition:transform 160ms var(--ease-out)}
+.alt:active{transform:scale(.97)}
+.links{margin-top:20px;display:flex;justify-content:space-between;font-size:13px;color:#0E7A5F;font-weight:600}
+@media (prefers-reduced-motion: reduce){
+ .cam,.orbit,.chip span,.fcard{animation-name:fadeOnly}
+ @keyframes fadeOnly{from{opacity:0}to{opacity:1}}
+}
+</style></head><body><div class="wrap">
+<section class="left"><div class="cam"><div class="rings"></div>
+<div class="logo"><div class="mark"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/><path d="M15.5 8.5L12 12l-3.5 3.5 1-4z" fill="#E3B341" stroke="none"/></svg></div>Finance Atlas</div>
+<h1>See where your money <em>stands.</em></h1>
+<p class="sub">Your accounts, spending and plans in one private workspace — encrypted on this device, yours alone.</p>
+<div class="stage">
+<div class="globe"></div>
+<div class="orbit"><div class="chip c1"><span>₹</span></div><div class="chip c2"><span>▭</span></div><div class="chip c3"><span>◎</span></div><div class="chip c4"><span>◈</span></div></div>
+<div class="pin"><div class="bubble">Net worth · 30 Dec</div><div class="stem"></div><div class="dotpin"></div></div>
+<div class="fcard fa"><small>KNOWN NET WORTH</small><b>₹1,67,900</b><p>+512.8% in 6M · some prices missing</p>
+<svg width="100%" height="30" viewBox="0 0 190 30" preserveAspectRatio="none"><polyline points="4,24 70,18 130,11 186,4" fill="none" stroke="#0E7A5F" stroke-width="2.5"/></svg></div>
+<div class="fcard fb"><small>NEXT DUE · EMI #1</small><b>₹1,000 · 30 Dec</b><p>Coverage 100% · safe to spend ₹12,600</p><div class="bar"><i style="width:100%"></i></div></div>
+<div class="fcard fc"><small>GOAL · JAPAN TRIP</small><b>62% · ₹62,000</b><p>of ₹1,00,000 · Mar 2027</p><div class="bar"><i style="width:62%"></i></div></div>
+</div></div>
+<div class="foot">🛡 Encrypted on your device · AES-256 vault</div></section>
+<section class="right"><div class="card">
+<h2>Unlock your workspace</h2><p>Enter your vault passphrase to decrypt accounts and transactions on this device.</p>
+<label>Vault passphrase</label><div class="field">•••••••••••••• 👁</div><div class="hint">12 characters minimum</div>
+<label>Confirm passphrase</label><div class="field">••••••••••••••</div>
+<div class="btn"><span>Unlock workspace</span><span>→</span></div>
+<div class="alt">Use passkey&nbsp; · &nbsp;Continue with Google</div>
+<div class="links"><span>Forgot passphrase? Use recovery key</span><span>New here?</span></div>
+</div></section></div></body></html>

@@ -1,0 +1,60 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:#E9EFE9;color:#0B1F3A;display:flex;gap:44px;justify-content:center;padding:34px}
+.phone{width:390px;height:820px;background:#FAFAF7;border-radius:44px;border:10px solid #101410;overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 30px 70px rgba(16,20,16,.25)}
+.notch{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:110px;height:24px;background:#101410;border-radius:99px;z-index:2}
+.pad{padding:44px 20px 0}
+.crumb{font-size:12px;color:#5A6B7C;display:flex;justify-content:space-between}
+h1{font-size:27px;letter-spacing:-.6px;margin:6px 0 2px}
+.hero{background:linear-gradient(140deg,#06382B,#0B4F3A);color:#fff;border-radius:22px;padding:20px;margin-top:16px}
+.hero small{font-size:10px;letter-spacing:.14em;color:#BFE3CF;font-weight:700}
+.hero b{display:block;font-size:36px;margin:7px 0 3px;font-variant-numeric:tabular-nums}
+.hero p{font-size:12px;color:#BFE3CF}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.kpi{background:#fff;border:1px solid #E3E7E0;border-radius:16px;padding:14px}
+.kpi small{font-size:11px;color:#5A6B7C}.kpi b{display:block;font-size:19px;margin-top:5px;font-variant-numeric:tabular-nums}
+.card{background:#fff;border:1px solid #E3E7E0;border-radius:16px;padding:16px;margin-top:14px}
+.card h3{font-size:14px}.card p{font-size:12px;color:#5A6B7C;margin-top:4px;line-height:1.5}
+.bar{height:8px;background:#EDF1EA;border-radius:99px;margin:11px 0 6px}.bar i{display:block;height:100%;width:100%;background:#0E7A5F;border-radius:99px}
+.row{display:flex;justify-content:space-between;padding:11px 0;border-top:1px solid #EEF1EA;font-size:13px}
+.tabs{margin-top:auto;background:#fff;border-top:1px solid #E3E7E0;display:grid;grid-template-columns:repeat(5,1fr);padding:10px 4px 16px;text-align:center;font-size:10px;color:#5A6B7C;position:relative}
+.tabs .on{color:#0E7A5F;font-weight:700}
+.fab{position:absolute;top:-26px;left:50%;transform:translateX(-50%);width:54px;height:54px;border-radius:50%;background:#0E7A5F;color:#fff;display:grid;place-items:center;font-size:26px;box-shadow:0 10px 24px rgba(14,122,95,.4)}
+.ed{background:#FFF6E9}
+.ed .hero{background:#0E7A5F;border:1.5px solid #101410;box-shadow:4px 4px 0 #101410}
+.ed .kpi{border:1.5px solid #101410;box-shadow:3px 3px 0 #101410}
+.ed h1{font-size:32px}.ed h1 em{font-family:Georgia,serif;font-style:italic;color:#0E7A5F;font-weight:400}
+.ed .fab{background:#F2B705;color:#101410;border:1.5px solid #101410}
+.ed .tabs .on{color:#101410}
+.tx{display:flex;justify-content:space-between;padding:13px 2px;border-top:1px solid #EEF1EA;font-size:14px}
+.tx small{display:block;color:#5A6B7C;font-size:12px;margin-top:2px}
+.tx b.neg{color:#C0392B}.tx b.pos{color:#0E7A5F}
+.qadd{background:#101410;color:#F2B705;border-radius:16px;padding:16px;margin-top:14px;text-align:center;font-weight:800;font-size:15px}
+</style></head><body>
+<div class="phone"><div class="notch"></div><div class="pad">
+<div class="crumb"><span>Finance Atlas</span><span>🔔 · 👁 · ⚙</span></div>
+<h1>Dashboard</h1><div style="font-size:12px;color:#5A6B7C">December 2026 · salary cycle</div>
+<section class="hero"><small>KNOWN NET WORTH</small><b>₹1,67,900</b><p>As of 30 Dec · +512.8% in 6M · some prices missing</p></section>
+<div class="kpis"><div class="kpi"><small>Income</small><b>₹52,000</b></div><div class="kpi"><small>Spending</small><b>₹24,000</b></div>
+<div class="kpi"><small>Net savings</small><b>₹28,000</b></div><div class="kpi"><small>Due in 14 days</small><b>₹1,000</b></div></div>
+<div class="card"><h3>Atlas Brief · 2 to review</h3><p>EMI #1 due 30 Dec · confirm loan principal snapshot</p><div class="bar"><i></i></div><p>100% covered · safe to spend ₹12,600 before salary</p></div>
+<div class="card"><h3>Recent activity</h3>
+<div class="tx"><span><b>Salary credit</b><small>01 Dec · HDFC Savings</small></span><b class="pos">+₹52,000</b></div>
+<div class="tx"><span><b>Swiggy dinner</b><small>29 Dec · Food</small></span><b class="neg">−₹850</b></div>
+<div class="tx"><span><b>Card repayment</b><small>28 Dec · Regalia</small></span><b class="neg">−₹12,400</b></div></div>
+</div>
+<div class="tabs"><div class="fab">+</div><div class="on">▦<br>Home</div><div>⇄<br>Txns</div><div>▤<br>Calendar</div><div>🏦<br>Accounts</div><div>◎<br>Goals</div></div></div>
+
+<div class="phone ed"><div class="notch"></div><div class="pad">
+<div class="crumb"><span><b style="color:#101410">Finance Atlas</b></span><span>🔔 · 👁</span></div>
+<h1>Your money,<br><em>at a glance.</em></h1><div style="font-size:12px;color:#5A5F52">December 2026 · editorial</div>
+<section class="hero"><small style="color:#BFE3CF">KNOWN NET WORTH</small><b>₹1,67,900</b><p style="color:#BFE3CF">Cash &amp; bank · Investments ₹0 · Debt ₹0</p></section>
+<div class="kpis"><div class="kpi" style="background:#DFF2E4"><small>NET SAVINGS</small><b>₹28,000</b></div><div class="kpi" style="background:#FFF3C4"><small>SAFE TO SPEND</small><b>₹12,600</b></div></div>
+<div class="qadd">+ Quick add ₹500</div>
+<div class="card"><h3>Next up</h3>
+<div class="tx"><span><b>EMI #1</b><small>30 Dec · Synthetic bank loan</small></span><b>₹1,000</b></div>
+<div class="tx"><span><b>Regalia card due</b><small>05 Jan · min due ₹1,240</small></span><b>₹12,400</b></div>
+<div class="tx"><span><b>Salary expected</b><small>01 Jan · weekend-adjusted</small></span><b style="color:#0E7A5F">+₹52,000</b></div></div>
+<div class="card"><h3>Weekly highlight</h3><p>Glossary: <b>utilisation</b> — how much of your card limit is in use. Yours: 34% on Regalia. Dining is 77% of this month’s Food budget.</p></div>
+</div>
+<div class="tabs"><div class="fab">+</div><div class="on">▦<br>Home</div><div>⇄<br>Txns</div><div>▤<br>Calendar</div><div>🏦<br>Accounts</div><div>◎<br>Goals</div></div></div>
+</body></html>

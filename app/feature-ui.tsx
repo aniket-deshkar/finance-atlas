@@ -1,7 +1,7 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { balance, amountFromInput, field, hasReversal, money, rows, type Ledger, type Row } from "../lib/ledger";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { balance, amountFromInput, dayShift, field, hasReversal, money, monthLabel, monthShift, rows, today, validDate, type Ledger, type Row } from "../lib/ledger";
 import {
   linkExistingBill, obligations, paymentModes, recordBill, recordEmi, recordPendingCard, saveTransaction,
   type Obligation, type Save
@@ -27,9 +27,183 @@ export function Stats({items}: {items: [string, number | string, string?][]}) {
       {note && <small>{note}</small>}
     </article>)}</div>;
 }
+function isDateInRange(iso: string, min?: string, max?: string): boolean {
+  if (!validDate(iso)) return false;
+  if (min && validDate(min) && iso < min) return false;
+  if (max && validDate(max) && iso > max) return false;
+  return true;
+}
+
+function monthDaysGrid(month: string): string[] {
+  const [y, m] = month.split("-").map(Number);
+  if (!y || !m) return [];
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return Array.from({length: count}, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
+}
+
+export function DateField({
+  name, label, initial = "", required = true, min, max, onValueChange, className = "",
+}: {
+  name: string; label: string; initial?: string; required?: boolean; min?: string; max?: string;
+  onValueChange?: (value: string) => void; className?: string;
+}) {
+  const id = useId();
+  const hostRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const todayIso = today();
+  const yesterdayIso = dayShift(todayIso, -1);
+  const normalizedInitial = String(initial ?? "");
+  const [val, setVal] = useState(normalizedInitial);
+  const [open, setOpen] = useState(false);
+  const [viewMonth, setViewMonth] = useState(() => (validDate(normalizedInitial) ? normalizedInitial : todayIso).slice(0, 7));
+  const [manual, setManual] = useState(normalizedInitial);
+
+  useEffect(() => {
+    setVal(normalizedInitial);
+    setManual(normalizedInitial);
+    if (validDate(normalizedInitial)) setViewMonth(normalizedInitial.slice(0, 7));
+  }, [normalizedInitial]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (hostRef.current && !hostRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  function commit(next: string, closePopover = true) {
+    setVal(next);
+    setManual(next);
+    if (validDate(next)) setViewMonth(next.slice(0, 7));
+    onValueChange?.(next);
+    if (closePopover) setOpen(false);
+  }
+
+  const hasValid = validDate(val);
+  const display = hasValid ? dateText(val) : "Pick date";
+  const weekday = hasValid
+    ? new Intl.DateTimeFormat("en-IN", {weekday: "short", timeZone: "UTC"}).format(new Date(val + "T12:00:00Z"))
+    : "";
+  const cells = monthDaysGrid(viewMonth);
+  const leadPads = cells[0] ? new Date(cells[0] + "T12:00:00Z").getUTCDay() : 0;
+
+  return (
+    <div ref={hostRef} className={"atlas-date-field" + (className ? " " + className : "")} data-open={open}>
+      <label
+        className="atlas-date-label"
+        onClick={() => {
+          triggerRef.current?.focus();
+          if (!open && validDate(val)) setViewMonth(val.slice(0, 7));
+          setOpen(v => !v);
+        }}
+      >
+        {label}
+      </label>
+      <input
+        id={id}
+        className="sr-only atlas-date-input"
+        type="text"
+        tabIndex={-1}
+        aria-hidden="true"
+        name={name}
+        value={val}
+        required={required}
+        onChange={event => commit(event.target.value, false)}
+      />
+      <button
+        ref={triggerRef}
+        type="button"
+        className="atlas-date-trigger"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={`${label}: ${display}`}
+        onClick={() => {
+          if (!open && validDate(val)) setViewMonth(val.slice(0, 7));
+          setOpen(v => !v);
+        }}
+      >
+        <Icon name="calendar" className="atlas-date-icon" />
+        <span className="atlas-date-value" data-empty={!hasValid}>{display}</span>
+        {weekday && <span className="atlas-date-weekday">{weekday}</span>}
+        <Icon name="down" className="atlas-date-caret" />
+      </button>
+      {open && (
+        <div className="atlas-date-popover" role="dialog" aria-label={label + " calendar"}>
+          <div className="atlas-date-quick">
+            <button type="button" disabled={!isDateInRange(todayIso, min, max)} onClick={() => commit(todayIso)}>Today</button>
+            <button type="button" disabled={!isDateInRange(yesterdayIso, min, max)} onClick={() => commit(yesterdayIso)}>Yesterday</button>
+            {!required && <button type="button" onClick={() => commit("")}>Clear</button>}
+          </div>
+          <div className="atlas-date-nav">
+            <button type="button" aria-label="Previous month" onClick={() => setViewMonth(m => monthShift(m, -1))}><Icon name="left" /></button>
+            <strong>{monthLabel(viewMonth)}</strong>
+            <button type="button" aria-label="Next month" onClick={() => setViewMonth(m => monthShift(m, 1))}><Icon name="right" /></button>
+          </div>
+          <div className="atlas-date-weekdays" aria-hidden="true">
+            {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map(d => <span key={d}>{d}</span>)}
+          </div>
+          <div className="atlas-date-grid">
+            {Array.from({length: leadPads}, (_, i) => <span key={"pad-" + i} className="atlas-date-pad" />)}
+            {cells.map(iso => {
+              const disabled = (min && validDate(min) && iso < min) || (max && validDate(max) && iso > max);
+              return (
+                <button
+                  key={iso}
+                  type="button"
+                  className="atlas-date-cell"
+                  disabled={Boolean(disabled)}
+                  data-selected={iso === val}
+                  data-today={iso === todayIso}
+                  aria-pressed={iso === val}
+                  onClick={() => commit(iso)}
+                >
+                  {Number(iso.slice(8))}
+                </button>
+              );
+            })}
+          </div>
+          <div className="atlas-date-jump">
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={10}
+              aria-label="Enter date as YYYY-MM-DD"
+              placeholder="YYYY-MM-DD"
+              value={manual}
+              onChange={event => {
+                const next = event.target.value.trim();
+                setManual(next);
+                if (isDateInRange(next, min, max)) commit(next, false);
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Input({name, label, initial = "", type = "text", required = true, ...props}: {
   name: string; label: string; initial?: string | number; type?: string; required?: boolean; min?: string | number; max?: string | number; step?: string | number; maxLength?: number; readOnly?: boolean
 }) {
+  if (type === "date") {
+    return <DateField name={name} label={label} initial={String(initial ?? "")} required={required}
+      min={typeof props.min === "string" ? props.min : undefined}
+      max={typeof props.max === "string" ? props.max : undefined} />;
+  }
   const id = useId();
   return <label htmlFor={id}>{label}<input id={id} name={name} type={type} defaultValue={initial} required={required} {...props} /></label>;
 }

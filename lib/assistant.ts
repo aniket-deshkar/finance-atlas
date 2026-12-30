@@ -1,5 +1,5 @@
-import {cashMetrics, netPosition, obligations, salaryFunding} from "./finance.ts";
-import {balance, displayPeriod, field, minor, money, type Ledger} from "./ledger.ts";
+import {cashMetrics, netWorthMetrics, obligations, salaryFunding} from "./finance.ts";
+import {balance, displayPeriod, field, minor, money, reportPeriod, type Ledger} from "./ledger.ts";
 import {portfolio, taxFigures, financialYear, vehicleCosts, workspaceRows, yearRange} from "./assets.ts";
 import type {View} from "./navigation";
 
@@ -14,7 +14,10 @@ export type Turn = {role: "user" | "assistant"; text: string; sources?: {ref: st
 export const usd = (micros: number) => "$" + (micros / 1_000_000).toFixed(5);
 
 export function assistantFact(ledger: Ledger, view: View, ref: string, month: string, asOf: string, selection = ""): Fact | null {
-  const {start, end} = displayPeriod(ledger, month, asOf);
+  const period = view === "Overview" || view === "Payment calendar"
+    ? displayPeriod(ledger, month, asOf)
+    : reportPeriod(ledger, month);
+  const {start, end} = period;
   let values: Record<string, number>;
   const target = ledger.accounts.find(account => account.id === selection);
   if (view === "Accounts" && target) {
@@ -42,15 +45,15 @@ export function assistantFact(ledger: Ledger, view: View, ref: string, month: st
       ...(facts.estimate ? {estimatedTaxOld: facts.estimate.old, estimatedTaxNew: facts.estimate.modern} : {})};
     return {ref, ...yearRange(year), values};
   } else if (["Overview", "Transactions", "Monthly budget", "Insights", "Monthly report", "Daily hub", "12-month plan", "Goals", "Debt & credit"].includes(view)) {
-    const cash = cashMetrics(ledger, month, asOf, {start, end, basis: ""});
+    const cash = cashMetrics(ledger, month, asOf, period);
     values = {income: cash.income, spending: cash.spending, savings: cash.savings, cashOutflow: cash.outflow,
       expectedOutflow: cash.expectedOutflow};
     if (view === "Overview" || view === "Insights") {
-      const position = netPosition(ledger, asOf), investments = portfolio(ledger, asOf);
-      values.netWorth = position.net + investments.marketValue;
+      const {position, worth, unpriced} = netWorthMetrics(ledger, asOf);
+      values.netWorth = worth;
       values.knownDebt = position.debt;
       values.missingDebtCount = position.unknown;
-      values.unpricedHoldingCount = investments.positions.filter(item => item.quantity > 0 && item.worth === null).length;
+      values.unpricedHoldingCount = unpriced;
     }
   } else return null;
   return {ref, start, end, ...(Object.hasOwn(values, "netWorth") ? {asOf} : {}), values};

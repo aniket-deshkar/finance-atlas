@@ -1,0 +1,34 @@
+{
+  "name": "Finance Atlas",
+  "short_name": "Atlas",
+  "description": "Zero-knowledge encrypted personal finance workspace for accounts, bills, budgets, tax and investments.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#061116",
+  "theme_color": "#0b6078",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "48x48 32x32 16x16",
+      "type": "image/x-icon"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Daily hub",
+      "short_name": "Today",
+      "url": "/#/daily-hub"
+    },
+    {
+      "name": "Payment calendar",
+      "short_name": "Calendar",
+      "url": "/#/payment-calendar"
+    },
+    {
+      "name": "Assistant",
+      "short_name": "Ask Atlas",
+      "url": "/#/assistant"
+    }
+  ]
+}

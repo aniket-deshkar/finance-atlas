@@ -52,7 +52,7 @@ async function dhan(fetcher, code, token, signal) {
     body:JSON.stringify({securityId:code,exchangeSegment:"NSE_EQ",instrument:"EQUITY",
       fromDate:early.toISOString().slice(0,10),toDate:day.toISOString().slice(0,10),expiryCode:0,oi:false})
   });
-  if (!response.ok) return null;
+  if (!response.ok) throw Error("Quote service unavailable.");
   const data = JSON.parse(await readText(response, 150_000)), price = paise(data.close?.at(-1)), timestamp = data.timestamp?.at(-1);
   if (!price || !Number.isFinite(timestamp) || timestamp < 0 || timestamp > day.getTime() / 1000) return null;
   const date = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata", year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(timestamp * 1000));
@@ -66,18 +66,34 @@ export function registerMarket(app, owner, {fetcher = fetch, dhanToken} = {}) {
       return reply.code(400).send({error:"Choose up to 25 valid AMFI scheme codes or Dhan instrument IDs."});
     const funds = items.filter(item => item.kind === "Mutual fund");
     const signal = AbortSignal.timeout(22_000);
-    const data = funds.length ? await nav(fetcher,signal).catch(() => new Map()) : new Map();
-    const quotes = funds.flatMap(item => data.has(item.code) ? [{id:item.id,...data.get(item.code)}] : []);
-    if (dhanToken) {
-      const equity = items.filter(item => item.kind !== "Mutual fund");
-      for (let i = 0; i < equity.length && !signal.aborted; i += 4) {
-        const batch = await Promise.all(equity.slice(i,i + 4).map(async item => {
-          const quote = await dhan(fetcher,item.code,dhanToken,signal).catch(() => null);
-          return quote && {id:item.id,...quote};
-        }));
-        quotes.push(...batch.filter(Boolean));
+    const quotes = [], missing = [];
+    let data;
+    if (funds.length) {
+      try {data = await nav(fetcher, signal);}
+      catch {data = null;}
+    }
+    for (const item of funds) {
+      const quote = data?.get(item.code);
+      if (quote) quotes.push({id:item.id, ...quote});
+      else missing.push({id:item.id, reason:data ? "not_found" : "unavailable"});
+    }
+    const equity = items.filter(item => item.kind !== "Mutual fund");
+    for (let i = 0; i < equity.length; i += 4) {
+      const batch = await Promise.all(equity.slice(i,i + 4).map(async item => {
+        if (!dhanToken) return {id:item.id, reason:"not_configured"};
+        if (signal.aborted) return {id:item.id, reason:"unavailable"};
+        try {
+          const quote = await dhan(fetcher, item.code, dhanToken, signal);
+          return quote ? {id:item.id, ...quote} : {id:item.id, reason:"not_found"};
+        } catch {
+          return {id:item.id, reason:"unavailable"};
+        }
+      }));
+      for (const item of batch) {
+        if (item.reason) missing.push(item);
+        else quotes.push(item);
       }
     }
-    return {quotes};
+    return {quotes, missing, checkedAt:new Date().toISOString()};
   });
 }

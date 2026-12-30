@@ -1,4 +1,4 @@
-import {budgetLimit, categoryActual, debtRows, obligations, salaryFunding, settingsV6, type Obligation} from "./finance.ts";
+import {budgetLimits, categoryTotals, debtRows, obligations, salaryFunding, settingsV6, type Obligation} from "./finance.ts";
 import {dayShift, field, money, reportPeriod, rows, validDate, type Ledger} from "./ledger.ts";
 import type {View} from "./navigation.ts";
 import {vehicleReminders} from "./assets.ts";
@@ -22,8 +22,10 @@ function paymentFact(entry: Obligation, asOf: string) {
 
 export function analysisContext(s: Ledger, month: string, asOf: string) {
   const {start, end} = reportPeriod(s, month);
+  const actual = categoryTotals(s, month, asOf).expense;
+  const limits = budgetLimits(s, month, asOf);
   const spending = s.categories.expense.map(category => ({
-    category, actual: categoryActual(s, month, "expense", category, asOf), budget: budgetLimit(s, month, category, asOf)
+    category, actual: actual.get(category) ?? 0, budget: limits.get(category) ?? 0
   })).filter(item => item.budget > 0)
     .sort((a, b) => (b.actual - b.budget) - (a.actual - a.budget)).slice(0, 12);
   const upcoming = obligations(s, dayShift(asOf, -30), dayShift(asOf, 14), asOf)

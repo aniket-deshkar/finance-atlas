@@ -1,8 +1,9 @@
 import {
   addEntry, addMinor, balance, dayShift, displayPeriod, duplicateEntry, field, hasReversal, importLedger, latestStatement,
-  minor, monthShift, onDay, reportPeriod, row, rows, statementAmounts, totals, validDate,
+  minor, monthShift, onDay, reportPeriod, reversedIds, row, rows, statementAmounts, totals, validDate,
   type Account, type Entry, type Ledger, type Row
 } from "./ledger.ts";
+import {portfolio} from "./assets.ts";
 
 export type Loan = Row & {
   id: string; title: string; kind: "bank" | "credit"; emi: number; financed: number; installments: number;
@@ -76,7 +77,7 @@ export function datesFor(plan: Row, begin: string, end: string, legacy = false):
 }
 
 function scheduleIndex(s: Ledger, asOf: string) {
-  const reversed = new Set(rows(s.settings.paymentReversals).filter(r => field(r, "date") <= asOf).map(r => r.transactionId));
+  const reversed = reversedIds(s, asOf);
   const transactions = new Map(s.transactions.filter(t => t.loanId && !reversed.has(t.id)).map(t => [t.loanId + "|" + t.installment, t]));
   const statements = new Set(rows(s.settings.cardStatements).filter(st => field(st, "statementDate") <= asOf).map(st => st.id));
   const links = new Map(activeLinks(s).filter(link => statements.has(link.statementId)).map(link => [link.loanId + "|" + link.installment, link]));
@@ -207,16 +208,20 @@ export function obligations(s: Ledger, begin: string, end: string, asOf: string)
 export function postedRows(s: Ledger, start: string, end: string, asOf: string): (Entry & {signed: number})[] {
   const through = end < asOf ? end : asOf;
   const result: (Entry & {signed: number})[] = s.transactions.filter(t => t.date >= start && t.date <= through).map(t => ({...t, signed: minor(t.amount)}));
-  for (const reversal of rows(s.settings.paymentReversals)) {
-    const original = s.transactions.find(t => t.id === reversal.transactionId);
+  const reversals = rows(s.settings.paymentReversals);
+  const originals = reversals.length ? new Map(s.transactions.map(t => [t.id, t])) : undefined;
+  for (const reversal of reversals) {
+    const original = originals?.get(field(reversal, "transactionId"));
     const date = field(reversal, "date");
     if (original && date >= start && date <= through) result.push({...original, id: field(reversal, "id"), date,
       amount: Number(reversal.amount), signed: -minor(reversal.amount), reversal: true, note: "Reversal · " + original.note});
   }
-  const reversed = new Set(rows(s.settings.paymentReversals).filter(r => field(r, "date") <= asOf).map(r => r.transactionId));
+  const links = activeLinks(s);
+  if (!links.length) return result;
+  const reversed = new Set(reversals.filter(r => field(r, "date") <= asOf).map(r => r.transactionId));
   const activeInstallments = new Set(s.transactions.filter(t => t.loanId && t.date <= asOf && !reversed.has(t.id)).map(t => t.loanId + "|" + t.installment));
   const planIndex = new Map(loans(s).map(l => [l.id, l])), statementIndex = new Map(rows(s.settings.cardStatements).map(st => [st.id, st]));
-  for (const link of activeLinks(s)) {
+  for (const link of links) {
     const date = field(link, "chargeDate"), loan = planIndex.get(String(link.loanId));
     const st = statementIndex.get(link.statementId);
     if (!loan || !st || field(st, "statementDate") > asOf || date < start || date > through ||
@@ -256,16 +261,25 @@ export function paymentCoverage(s: Ledger, asOf: string, cash: number) {
   const available = Math.max(0, cash);
   const coverage = due === 0 ? null : available >= due ? 100 : Math.min(99, Math.floor(available * 100 / due));
   const charges = events.filter(item => item.impact === "card");
-  return {end, payments, charges, due, available, coverage, shortfall: Math.max(0, due - available)};
+  return {start: asOf, end, asOf, payments, charges, due, available, coverage, shortfall: Math.max(0, due - available)};
+}
+
+export function periodActivity(s: Ledger, period: ReturnType<typeof reportPeriod>, asOf: string) {
+  return {
+    ...period,
+    asOf,
+    posted: postedRows(s, period.start, period.end, asOf),
+    expected: obligations(s, period.start, period.end, asOf)
+  };
 }
 
 export function cashMetrics(s: Ledger, month: string, asOf: string, period = reportPeriod(s, month)) {
-  const posted = postedRows(s, period.start, period.end, asOf);
+  const activity = periodActivity(s, period, asOf);
+  const {posted, expected} = activity;
   const actual = totals(s, period.start, period.end, asOf);
   const cash = posted.filter(t => account(s, t.accountId)?.type !== "credit");
   const inflow = sum(cash.filter(t => t.type === "income" || t.type === "refund").map(t => t.signed));
   const outflow = sum(cash.filter(t => t.type === "expense" || t.type === "cardPayment").map(t => t.signed));
-  const expected = obligations(s, period.start, period.end, asOf);
   const expectedOutflow = sum(expected.filter(item => item.impact === "out").map(item => item.amount));
   let expectedIncome = sum(expected.filter(item => item.impact === "in" && account(s, item.accountId)?.type !== "credit").map(item => item.amount));
   for (const offset of [-1, 0, 1]) {
@@ -274,47 +288,84 @@ export function cashMetrics(s: Ledger, month: string, asOf: string, period = rep
         !s.transactions.some(t => t.type === "income" && t.salaryMonth === label && t.date > asOf))
       expectedIncome = addMinor(expectedIncome, minor(row(s.settings.salary).amount));
   }
-  const emiRows = posted.filter(t => t.loanId && personal(loans(s).find(l => l.id === t.loanId) ?? {}));
-  const bankEmiPaid = sum(emiRows.filter(t => loans(s).find(l => l.id === t.loanId)?.kind === "bank").map(t => t.signed));
-  const cardEmiPosted = sum(emiRows.filter(t => loans(s).find(l => l.id === t.loanId)?.kind === "credit").map(t => t.signed));
+  const loanIndex = new Map(loans(s).map(loan => [loan.id, loan]));
+  const emiRows = posted.filter(t => t.loanId && personal(loanIndex.get(field(t, "loanId")) ?? {}));
+  const bankEmiPaid = sum(emiRows.filter(t => loanIndex.get(field(t, "loanId"))?.kind === "bank").map(t => t.signed));
+  const cardEmiPosted = sum(emiRows.filter(t => loanIndex.get(field(t, "loanId"))?.kind === "credit").map(t => t.signed));
+  const portions = new Map<unknown, number>();
+  for (const link of activeLinks(s)) {
+    if (personal(loanIndex.get(field(link, "loanId")) ?? {}))
+      portions.set(link.statementId, addMinor(portions.get(link.statementId) ?? 0, minor(link.amount)));
+  }
   let cardEmiPaid = 0;
-  for (const st of rows(s.settings.cardStatements)) {
-    const portion = sum(activeLinks(s).filter(link => link.statementId === st.id && personal(loans(s).find(l => l.id === link.loanId) ?? {})).map(link => minor(link.amount)));
-    if (!portion) continue;
-    for (const t of posted.filter(t => t.type === "cardPayment")) {
-      const id = t.reversal ? rows(s.settings.paymentReversals).find(r => r.id === t.id)?.transactionId : t.id;
-      const explicit = rows(s.settings.cardStatementPayments).find(p => p.transactionId === id);
-      const applied = explicit ? explicit.statementId === st.id ? minor(explicit.amount) : 0 :
-        sum(rows(s.settings.cardPaymentAllocations).filter(p => p.transactionId === id && p.statementId === st.id).map(p => minor(p.amount))) ||
-        (t.cardStatementId === st.id ? minor(t.amount) : 0);
-      cardEmiPaid += Math.round(applied * portion / minor(st.billAmount)) * (t.signed < 0 ? -1 : 1);
+  if (portions.size) {
+    const statements = new Map(rows(s.settings.cardStatements).map(st => [st.id, st]));
+    const originals = new Map(rows(s.settings.paymentReversals).map(r => [r.id, r.transactionId]));
+    const payments = new Map(rows(s.settings.cardStatementPayments).map(p => [p.transactionId, p]));
+    const allocations = new Map<unknown, Map<unknown, number>>();
+    for (const allocation of rows(s.settings.cardPaymentAllocations)) {
+      const amounts = allocations.get(allocation.transactionId) ?? new Map();
+      amounts.set(allocation.statementId, addMinor(amounts.get(allocation.statementId) ?? 0, minor(allocation.amount)));
+      allocations.set(allocation.transactionId, amounts);
+    }
+    for (const t of posted) {
+      if (t.type !== "cardPayment") continue;
+      const id = t.reversal ? originals.get(t.id) : t.id;
+      const explicit = payments.get(id);
+      const applied = explicit ? new Map([[explicit.statementId, minor(explicit.amount)]]) : new Map(allocations.get(id));
+      if (!explicit && t.cardStatementId && !applied.has(t.cardStatementId)) applied.set(t.cardStatementId, minor(t.amount));
+      for (const [statementId, amount] of applied) {
+        const st = statements.get(statementId), portion = portions.get(statementId);
+        if (st && portion) cardEmiPaid += Math.round(amount * portion / minor(st.billAmount)) * (t.signed < 0 ? -1 : 1);
+      }
     }
   }
   const expectedEmis = expected.filter(item => item.installment && personal(item.installment.loan));
-  return {...period, ...actual, posted, inflow, outflow, expectedOutflow, expectedIncome, expected, bankEmiPaid, cardEmiPosted, cardEmiPaid,
+  return {...activity, ...actual, inflow, outflow, expectedOutflow, expectedIncome, bankEmiPaid, cardEmiPosted, cardEmiPaid,
     bankEmiExpected: sum(expectedEmis.filter(item => item.installment?.loan.kind === "bank").map(item => item.amount)),
     cardEmiExpected: sum(expectedEmis.filter(item => item.installment?.loan.kind === "credit").map(item => item.amount)),
     projectedCashSurplus: sum([inflow, expectedIncome, -outflow, -expectedOutflow])};
 }
 
-export function categoryActual(s: Ledger, month: string, kind: string, category: string, asOf: string) {
+export function categoryTotals(s: Ledger, month: string, asOf: string) {
   const period = reportPeriod(s, month);
-  return sum(postedRows(s, period.start, period.end, asOf).filter(t => t.category === category &&
-    (kind === "income" ? t.type === "income" : t.type === "expense" || t.type === "refund"))
-    .map(t => t.type === "refund" ? -t.signed : t.signed));
+  const income = new Map<string, number>(), expense = new Map<string, number>();
+  for (const entry of postedRows(s, period.start, period.end, asOf)) {
+    if (entry.type !== "income" && entry.type !== "expense" && entry.type !== "refund") continue;
+    const totals = entry.type === "income" ? income : expense;
+    const category = entry.category ?? "";
+    const delta = entry.type === "refund" ? -entry.signed : entry.signed;
+    totals.set(category, addMinor(totals.get(category) ?? 0, delta));
+  }
+  return {income, expense};
+}
+
+export function categoryActual(s: Ledger, month: string, kind: string, category: string, asOf: string) {
+  const totals = categoryTotals(s, month, asOf);
+  return (kind === "income" ? totals.income : totals.expense).get(category) ?? 0;
+}
+
+export function budgetLimits(s: Ledger, month: string, asOf: string, categories = s.categories.expense) {
+  const limits = new Map<string, number>();
+  const current = row(row(s.budgets[month]).expense);
+  for (const category of categories) limits.set(category, minor(Number(current[category] ?? 0), 20_000_000_000));
+  const preferences = settingsV6(s);
+  if (!preferences.rollover) return limits;
+  const months = Math.min(60, Math.max(1, Number(preferences.rolloverMonths) || 12));
+  for (let i = months; i > 0; i--) {
+    const label = monthShift(month, -i);
+    const plan = row(row(s.budgets[label]).expense);
+    const actual = categoryTotals(s, label, asOf).expense;
+    for (const category of categories) {
+      const unused = minor(Number(plan[category] ?? 0), 20_000_000_000) - (actual.get(category) ?? 0);
+      limits.set(category, addMinor(limits.get(category) ?? 0, unused));
+    }
+  }
+  return limits;
 }
 
 export function budgetLimit(s: Ledger, month: string, category: string, asOf: string) {
-  const current = Number(row(row(s.budgets[month]).expense)[category] ?? 0);
-  let carry = 0;
-  if (settingsV6(s).rollover) {
-    const months = Math.min(60, Math.max(1, Number(settingsV6(s).rolloverMonths) || 12));
-    for (let i = months; i > 0; i--) {
-      const label = monthShift(month, -i);
-      carry += minor(Number(row(row(s.budgets[label]).expense)[category] ?? 0), 20_000_000_000) - categoryActual(s, label, "expense", category, asOf);
-    }
-  }
-  return addMinor(minor(current, 20_000_000_000), carry);
+  return budgetLimits(s, month, asOf, [category]).get(category) ?? 0;
 }
 
 export function receivables(s: Ledger, asOf: string) {
@@ -373,6 +424,17 @@ export function netPosition(s: Ledger, asOf: string) {
   const debts = debtRows(s, asOf), debt = sum(debts.filter(d => d.known).map(d => Number(d.balance)));
   const other = minor(Number(settingsV6(s).otherAssets) || 0);
   return {cash, debt, other, cardCredits, assets: cash + other + cardCredits, net: cash + other + cardCredits - debt, unknown: debts.filter(d => !d.known).length};
+}
+
+export function netWorthMetrics(s: Ledger, asOf: string) {
+  const position = netPosition(s, asOf);
+  const investments = portfolio(s, asOf);
+  const unpriced = investments.positions.filter(item => item.quantity > 0 && item.worth === null).length;
+  return {
+    asOf, position, investments, unpriced,
+    complete: position.unknown === 0 && unpriced === 0,
+    worth: position.net + investments.marketValue
+  };
 }
 
 export function salaryFunding(s: Ledger, month: string, asOf: string) {
@@ -545,13 +607,15 @@ function attachBill(s: Ledger, transaction: Entry, bill: Bill): Ledger {
 }
 
 export function matchRecordedBills(s: Ledger, asOf: string): Ledger {
+  if (!rows(s.settings.servicePlans).length && !rows(s.settings.billRules).length) return s;
   let next = s;
+  const reversed = reversedIds(s, asOf);
   const candidates = new Map<string, {entry: Entry; bills: Bill[]}>();
   const counts = new Map<string, number>();
   const dayBills = new Map<string, Bill[]>();
   const linkedPayments = new Set(rows(s.settings.servicePayments).map(p => p.transactionId));
   for (const entry of s.transactions) {
-    if (entry.type !== "expense" || entry.date > asOf || entry.loanId || entry.billId || entry.serviceId || linkedPayments.has(entry.id) || hasReversal(s, entry.id, asOf)) continue;
+    if (entry.type !== "expense" || entry.date > asOf || entry.loanId || entry.billId || entry.serviceId || linkedPayments.has(entry.id) || reversed.has(entry.id)) continue;
     if (!dayBills.has(entry.date)) dayBills.set(entry.date, billRows(s, dayShift(entry.date, -7), dayShift(entry.date, 7), asOf));
     const bills = dayBills.get(entry.date)!.filter(bill => {
       const name = normalize(field(bill.plan, "name"));
@@ -744,6 +808,60 @@ export function removeUnusedAccount(s: Ledger, id: string): Ledger {
   return {...s, accounts: s.accounts.filter(a => a.id !== id)};
 }
 
+export function accountUsageSummary(s: Ledger, id: string) {
+  const a = account(s, id);
+  const transactions = s.transactions.filter(t => t.accountId === id || t.toId === id).length;
+  const statements = rows(s.settings.cardStatements).filter(st => st.cardId === id).length;
+  const plans = rows(s.settings.servicePlans).filter(p => p.accountId === id).length + rows(s.settings.billRules).filter(p => p.accountId === id).length;
+  const loansCount = loans(s).filter(l => l.bankId === id || l.cardId === id).length;
+  const adjustments = a ? rows(a.balanceAdjustments).length : 0;
+  const hasOpening = Boolean(a && a.opening !== 0);
+  const isClean = !hasOpening && adjustments === 0 && transactions === 0 && statements === 0 && plans === 0 && loansCount === 0;
+  return { transactions, statements, plans, loans: loansCount, adjustments, hasOpening, isClean };
+}
+
+export function deleteAccount(s: Ledger, id: string): Ledger {
+  const target = account(s, id);
+  requireValue(target, "Account not found.");
+  const removedStatements = new Set(rows(s.settings.cardStatements).filter(st => st.cardId === id).map(st => String(st.id)));
+  const removedPlans = new Set([
+    ...rows(s.settings.servicePlans).filter(p => p.accountId === id).map(p => String(p.id)),
+    ...rows(s.settings.billRules).filter(p => p.accountId === id).map(p => String(p.id))
+  ]);
+  const salaryCfg = row(s.settings.salary);
+  const salaryAlloc = row(s.settings.salaryAllocation);
+  const cardAccounts = {...row(salaryAlloc.cardAccounts)};
+  delete cardAccounts[id];
+  const v6 = settingsV6(s);
+  return {
+    ...s,
+    accounts: s.accounts.filter(a => a.id !== id),
+    transactions: s.transactions.filter(t => t.accountId !== id && t.toId !== id),
+    loans: s.loans.map(l => {
+      const bankHit = l.bankId === id, cardHit = l.cardId === id;
+      if (!bankHit && !cardHit) return l;
+      return {...l, ...(bankHit ? {bankId: ""} : {}), ...(cardHit ? {cardId: ""} : {})};
+    }),
+    settings: {
+      ...s.settings,
+      cardStatements: rows(s.settings.cardStatements).filter(st => st.cardId !== id),
+      cardStatementPayments: rows(s.settings.cardStatementPayments).filter(p => p.accountId !== id && !removedStatements.has(String(p.statementId))),
+      cardPaymentAllocations: rows(s.settings.cardPaymentAllocations).filter(p => !removedStatements.has(String(p.statementId))),
+      statementEmiLinks: rows(s.settings.statementEmiLinks).filter(link => !removedStatements.has(String(link.statementId))),
+      servicePlans: rows(s.settings.servicePlans).filter(p => p.accountId !== id),
+      billRules: rows(s.settings.billRules).filter(p => p.accountId !== id),
+      servicePayments: rows(s.settings.servicePayments).filter(p => p.accountId !== id && !removedPlans.has(String(p.serviceId))),
+      debts: rows(s.settings.debts).filter(d => d.accountId !== id),
+      salary: salaryCfg.accountId === id ? {...salaryCfg, accountId: ""} : s.settings.salary,
+      salaryAllocation: {...salaryAlloc, cardAccounts},
+      dailyV6: {
+        ...v6,
+        merchantTemplates: rows(v6.merchantTemplates).filter(t => t.accountId !== id)
+      }
+    }
+  };
+}
+
 export function removeUnsettledStatement(s: Ledger, id: string): Ledger {
   const st = rows(s.settings.cardStatements).find(st => st.id === id);
   requireValue(st && !rows(s.settings.cardStatementPayments).some(p => p.statementId === id) &&
@@ -867,10 +985,14 @@ export function validateFinance(input: Ledger, asOf: string): Ledger {
       requireValue(s.categories[kind].includes(category) && minor(amount, maximum) >= 0, "Review budget categories and amounts.");
     }
   }
+  const transactions = new Map(s.transactions.map(entry => [entry.id, entry]));
+  const loanIndex = new Map(loans(s).map(loan => [loan.id, loan]));
+  const statements = new Map(rows(s.settings.cardStatements).map(st => [st.id, st]));
+  const plans = new Set(rows(s.settings.servicePlans).map(plan => plan.id));
   const reversed = new Set<unknown>();
   for (const r of rows(s.settings.paymentReversals)) {
     identify(r);
-    const t = s.transactions.find(t => t.id === r.transactionId);
+    const t = transactions.get(field(r, "transactionId"));
     requireValue(t && !reversed.has(r.transactionId) && validDate(field(r, "date")) && field(r, "date") >= t.date &&
       field(r, "date") <= asOf && minor(r.amount) === minor(t.amount), "Invalid or duplicate reversal.");
     reversed.add(r.transactionId);
@@ -878,45 +1000,52 @@ export function validateFinance(input: Ledger, asOf: string): Ledger {
   const scheduledEmis = new Set<string>();
   for (const t of s.transactions) {
     if (t.loanId) {
-      const l = loans(s).find(l => l.id === t.loanId), key = t.loanId + "|" + t.installment;
+      const l = loanIndex.get(field(t, "loanId")), key = t.loanId + "|" + t.installment;
       requireValue(l && t.type === "expense" && Number.isInteger(t.installment) && Number(t.installment) > l.previouslyPaid &&
         Number(t.installment) <= l.installments && (l.kind !== "credit" || t.accountId === l.cardId), "An EMI payment has invalid plan links.");
-      if (!hasReversal(s, t.id, asOf)) { requireValue(!scheduledEmis.has(key), "Duplicate EMI installment."); scheduledEmis.add(key); }
+      if (!reversed.has(t.id)) { requireValue(!scheduledEmis.has(key), "Duplicate EMI installment."); scheduledEmis.add(key); }
     }
-    if (t.receivableLoanId) requireValue(t.type === "refund" && t.category === "Money Given" && account(s, t.accountId)?.type !== "credit" &&
-      loans(s).some(l => l.id === t.receivableLoanId && !personal(l)), "A recovery must link to money lent and credit bank or cash.");
+    if (t.receivableLoanId) {
+      const loan = loanIndex.get(field(t, "receivableLoanId"));
+      requireValue(t.type === "refund" && t.category === "Money Given" && account(s, t.accountId)?.type !== "credit" &&
+        loan && !personal(loan), "A recovery must link to money lent and credit bank or cash.");
+    }
   }
   const paidBills = new Set<string>(), paymentTransactions = new Set<unknown>();
   for (const key of ["cardStatementPayments", "servicePayments"]) for (const p of rows(s.settings[key])) {
     identify(p);
     requireValue(positive(p.amount) && account(s, p.accountId) && validDate(field(p, "initiatedDate")), "Review payment history.");
     requireValue(key !== "cardStatementPayments" || (account(s, p.accountId)?.type !== "credit" &&
-      rows(s.settings.cardStatements).some(st => st.id === p.statementId)), "A pending repayment needs its statement and bank account.");
+      statements.has(p.statementId)), "A pending repayment needs its statement and bank account.");
     if (key === "servicePayments") {
-      requireValue(rows(s.settings.servicePlans).some(plan => plan.id === p.serviceId) && validDate(field(p, "dueDate")), "A bill payment needs its plan and due date.");
-      if (!hasReversal(s, field(p, "transactionId"), asOf)) {
+      requireValue(plans.has(p.serviceId) && validDate(field(p, "dueDate")), "A bill payment needs its plan and due date.");
+      if (!reversed.has(p.transactionId)) {
         const occurrence = p.serviceId + "|" + p.dueDate;
         requireValue(!paidBills.has(occurrence), "Duplicate bill payment occurrence.");paidBills.add(occurrence);
       }
     }
     if (!p.completedDate) { requireValue(!p.transactionId, "Pending payments cannot have a posted transaction."); continue; }
-    const t = s.transactions.find(t => t.id === p.transactionId);
+    const t = transactions.get(field(p, "transactionId"));
     requireValue(t && t.accountId === p.accountId && t.date === p.completedDate && minor(t.amount) === minor(p.amount) &&
       field(p, "completedDate") >= field(p, "initiatedDate"), "Payment history and its ledger entry do not agree.");
     requireValue(!paymentTransactions.has(p.transactionId), "One ledger movement cannot settle two payment history records.");
     paymentTransactions.add(p.transactionId);
     if (key === "cardStatementPayments") requireValue(t!.type === "cardPayment" &&
-      rows(s.settings.cardStatements).some(st => st.id === p.statementId && st.cardId === t!.toId), "A repayment has a missing card statement.");
-    else requireValue(t!.type === "expense" && rows(s.settings.servicePlans).some(plan => plan.id === p.serviceId), "A bill payment has a missing plan.");
+      statements.get(p.statementId)?.cardId === t!.toId, "A repayment has a missing card statement.");
+    else requireValue(t!.type === "expense" && plans.has(p.serviceId), "A bill payment has a missing plan.");
   }
   const linked = new Set<string>(), linkIds = new Set(activeLinks(s).map(link => link.id));
+  const linkTotals = new Map<unknown, number>();
+  const allLinks = new Set<unknown>();
   for (const link of rows(s.settings.statementEmiLinks)) {
     identify(link);
-    const l = loans(s).find(l => l.id === link.loanId), st = rows(s.settings.cardStatements).find(st => st.id === link.statementId);
+    allLinks.add(link.id);
+    const l = loanIndex.get(field(link, "loanId")), st = statements.get(link.statementId);
     requireValue(l && st && l.kind === "credit" && st.cardId === l.cardId && Number.isInteger(link.installment) && Number(link.installment) > l.previouslyPaid &&
       Number(link.installment) <= l.installments && positive(link.amount) && validDate(field(link, "chargeDate")) &&
       field(link, "chargeDate") <= field(st, "statementDate"), "Invalid statement EMI breakdown.");
     if (linkIds.has(link.id)) {
+      linkTotals.set(link.statementId, addMinor(linkTotals.get(link.statementId) ?? 0, minor(link.amount)));
       const key = link.loanId + "|" + link.installment;
       requireValue(!linked.has(key), "Duplicate statement EMI breakdown.");
       linked.add(key);
@@ -925,7 +1054,7 @@ export function validateFinance(input: Ledger, asOf: string): Ledger {
   const voided = new Set<unknown>();
   for (const correction of rows(s.settings.statementEmiLinkVoids)) {
     identify(correction);
-    requireValue(rows(s.settings.statementEmiLinks).some(link => link.id === correction.linkId) && !voided.has(correction.linkId) &&
+    requireValue(allLinks.has(correction.linkId) && !voided.has(correction.linkId) &&
       validDate(field(correction, "date")) && field(correction, "date") <= asOf && field(correction, "reason").trim() &&
       field(correction, "reason").length <= 300, "Review a statement EMI correction.");
     voided.add(correction.linkId);
@@ -933,7 +1062,7 @@ export function validateFinance(input: Ledger, asOf: string): Ledger {
   const allocations = new Map<string, number>();
   for (const allocation of rows(s.settings.cardPaymentAllocations)) {
     identify(allocation);
-    const t = s.transactions.find(t => t.id === allocation.transactionId), st = rows(s.settings.cardStatements).find(st => st.id === allocation.statementId);
+    const t = transactions.get(field(allocation, "transactionId")), st = statements.get(allocation.statementId);
     requireValue(t && st && t.type === "cardPayment" && t.toId === st.cardId && positive(allocation.amount), "Review a card repayment allocation.");
     const applied = addMinor(allocations.get(t!.id) ?? 0, minor(allocation.amount));
     requireValue(applied <= minor(t!.amount), "Allocations exceed the original repayment.");
@@ -943,7 +1072,7 @@ export function validateFinance(input: Ledger, asOf: string): Ledger {
     identify(st);
     requireValue(account(s, st.cardId)?.type === "credit" && validDate(field(st, "statementDate")) && validDate(field(st, "dueDate")) &&
       field(st, "dueDate") >= field(st, "statementDate") && positive(st.billAmount), "Review a card statement.");
-    requireValue(sum(activeLinks(s).filter(link => link.statementId === st.id).map(link => minor(link.amount))) <= minor(st.billAmount), "EMI breakdown exceeds the statement total.");
+    requireValue((linkTotals.get(st.id) ?? 0) <= minor(st.billAmount), "EMI breakdown exceeds the statement total.");
   }
   const cfg = row(s.settings.reportingPeriod);
   if (cfg.mode !== undefined) requireValue(["calendar", "salary"].includes(field(cfg, "mode")) && Number.isInteger(cfg.day) && Number(cfg.day) >= 1 && Number(cfg.day) <= 31, "Review reporting calendar.");
@@ -982,14 +1111,18 @@ export function validateFinance(input: Ledger, asOf: string): Ledger {
 }
 
 export function enforceHistory(previous: Ledger, next: Ledger, asOf: string) {
-  for (const key of ["cardStatementPayments", "servicePayments", "paymentReversals", "cardPaymentAllocations", "statementEmiLinks", "statementEmiLinkVoids"])
+  for (const key of ["cardStatementPayments", "servicePayments", "paymentReversals", "cardPaymentAllocations", "statementEmiLinks", "statementEmiLinkVoids"]) {
+    const records = new Map(rows(next.settings[key]).map(record => [record.id, record]));
     for (const old of rows(previous.settings[key])) {
       if ((key === "cardStatementPayments" || key === "servicePayments") && !old.completedDate) continue;
-      const candidate = rows(next.settings[key]).find(p => p.id === old.id);
+      const candidate = records.get(old.id);
       requireValue(candidate && JSON.stringify(candidate) === JSON.stringify(old), "Settled payment and audit history is immutable. Use a reversal or correction.");
     }
-  for (const t of previous.transactions.filter(t => t.date <= asOf)) {
-    const candidate = next.transactions.find(x => x.id === t.id);
+  }
+  const nextById = new Map(next.transactions.map(entry => [entry.id, entry]));
+  for (const t of previous.transactions) {
+    if (t.date > asOf) continue;
+    const candidate = nextById.get(t.id);
     requireValue(candidate && ["amount", "date", "type", "accountId", "toId", "loanId", "installment", "billId", "billMonth", "serviceId", "serviceDue", "receivableLoanId"]
       .every(key => t[key] === undefined || candidate[key] === t[key]), "Recorded ledger values are locked. Add a reversal and a corrected entry.");
   }

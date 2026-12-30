@@ -1,0 +1,51 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:#FAFAF7;color:#0B1F3A}
+.app{display:grid;grid-template-columns:232px 230px 1fr;min-height:100vh}
+nav{background:#fff;border-right:1px solid #E3E7E0;padding:22px 14px;font-size:14px}
+.logo{display:flex;gap:10px;align-items:center;font-weight:700;font-size:17px;padding:2px 10px 20px}
+.mark{width:32px;height:32px;border-radius:9px;background:#0E7A5F;display:grid;place-items:center}
+.item{padding:9px 12px;border-radius:9px;color:#31445C;margin:2px 0}.item.on{background:#DCEDE3;font-weight:600}
+.sub{border-right:1px solid #E3E7E0;background:#FBFCFB;padding:22px 14px;font-size:14px}
+.sub .item{padding:10px 12px}.sub .item.on{background:#0B1F3A;color:#fff}
+main{padding:26px 34px}h1{font-size:30px;letter-spacing:-.5px}.sub2{color:#5A6B7C;font-size:14px;margin:5px 0 18px}
+.sect{background:#fff;border:1px solid #E3E7E0;border-radius:18px;padding:22px;margin-bottom:18px}
+.sect h2{font-size:16px;margin-bottom:4px}.sect .hint{font-size:13px;color:#5A6B7C;line-height:1.5;margin-bottom:8px}
+.srow{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:15px 0;border-top:1px solid #EEF1EA}
+.srow b{font-size:14px;display:block}.srow p{font-size:13px;color:#5A6B7C;margin-top:3px;line-height:1.45;max-width:560px}
+.seg{display:flex;border:1px solid #D8DED6;border-radius:10px;overflow:hidden;flex:none}
+.seg span{padding:9px 14px;font-size:13px;font-weight:600;background:#fff}
+.seg .on{background:#0E7A5F;color:#fff}
+.tog{width:48px;height:27px;border-radius:99px;background:#D8DED6;position:relative;flex:none}
+.tog:after{content:"";position:absolute;top:3px;left:3px;width:21px;height:21px;border-radius:50%;background:#fff}
+.tog.on{background:#0E7A5F}.tog.on:after{left:24px}
+.btn{display:inline-block;border-radius:9px;padding:10px 16px;font-weight:700;font-size:13px;margin-right:8px}
+.p{background:#0E7A5F;color:#fff}.o{border:1px solid #D8DED6;background:#fff}
+.meter{height:9px;background:#EDF1EA;border-radius:99px;flex:1}.meter i{display:block;height:100%;background:#0E7A5F;border-radius:99px}
+.danger{border:1.5px solid #E8B4A8}.danger h2{color:#8A2A12}
+.badge{font-size:11px;font-weight:700;border-radius:99px;padding:3px 9px}
+.ok{background:#DCEDE3;color:#0B4F3A}.warn{background:#FFF3D6;color:#7A5200}
+</style></head><body><div class="app">
+<nav><div class="logo"><div class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5L12 12l-3.5 3.5 1-4z" fill="#E3B341" stroke="none"/></svg></div>Finance Atlas</div>
+<div class="item">▦ Dashboard</div><div class="item">⇄ Transactions</div><div class="item">▤ Payment calendar</div><div class="item">🏦 Accounts</div><div class="item">◎ Goals</div>
+<div class="item">▭ Card statements</div><div class="item">▤ Bills &amp; policies</div><div class="item">📅 EMIs &amp; recoveries</div>
+<div class="item on" style="margin-top:20px">⚙ Data &amp; settings</div><div class="item">💬 Assistant</div><div class="item">🔒 Lock workspace</div></nav>
+<aside class="sub"><div class="item">Preferences</div><div class="item on">Security &amp; data</div><div class="item">Reminders</div><div class="item">Assistant &amp; privacy</div>
+<div style="margin-top:26px;padding:14px;background:#EFF7F1;border-radius:14px;font-size:13px;line-height:1.55"><b>Sync</b><br>Google sign-in · Encrypted snapshots<br><span class="badge ok">Cloud DB auto-sync on</span></div></aside>
+<main><h1>Security &amp; data</h1><div class="sub2">Your vault passphrase never leaves this device. Cloud stores ciphertext only.</div>
+<section class="sect"><h2>Access</h2><div class="hint">Passkey and recovery key unlock the same vault — re-enrol after changing your passphrase.</div>
+<div class="srow"><span><b>Passphrase</b><p>Change passphrase · 600,000-iteration PBKDF2 · last changed 12 Nov 2026</p></span><span><span class="btn o">Change</span></span></div>
+<div class="srow"><span><b>Passkeys (WebAuthn)</b><p>Windows Hello on this device · another passkey for phone</p></span><span><span class="badge ok">2 enrolled</span> <span class="btn o">Manage</span></span></div>
+<div class="srow"><span><b>Recovery key</b><p>Stored offline · works with local vault data only, cannot open portable backups</p></span><span><span class="btn o">Re-create</span></span></div>
+<div class="srow"><span><b>Auto-lock</b><p>Inactivity 15 minutes · resume on return (refresh) off</p></span><span><span class="tog on"></span></span></div></section>
+<section class="sect"><h2>Backups &amp; restore</h2><div class="hint">Encrypted ledger + device library (documents &amp; chat) are separate files — keep both with their passphrase, outside the browser.</div>
+<div class="srow"><span><b>Save encrypted ledger</b><p>Last external backup <b>3 days ago</b> · 25 local recovery snapshots kept</p></span><span><span class="btn p">Save now</span></span></div>
+<div class="srow"><span><b>Verify a backup</b><p>Decrypt a copy in-memory and compare counts before you ever need it</p></span><span><span class="btn o">Verify file</span></span></div>
+<div class="srow"><span><b>Restore a backup</b><p>Preview first · local recovery snapshot taken before replacement</p></span><span><span class="btn o">Restore…</span></span></div>
+<div class="srow"><span style="flex:1"><b>Vault size</b><p>Ledger 2.1 MB of 30 MB · Receipts 6.4 MB of 15 MB · 41 of 100 files</p><div style="display:flex;gap:12px;align-items:center;margin-top:10px"><div class="meter"><i style="width:43%"></i></div><span style="font-size:12px;color:#5A6B7C">43% receipts</span></div></span></div></section>
+<section class="sect"><h2>Cloud sync</h2>
+<div class="srow"><span><b>Google sign-in</b><p>Owner account only · snapshot revisions are content-addressed &amp; replay-safe</p></span><span><span class="badge ok">Connected</span></span></div>
+<div class="srow"><span><b>Sync on every save</b><p>Debounced upload after edits · conflicts preview, never silently overwrite</p></span><span><span class="tog on"></span></span></div>
+<div class="srow"><span><b>AI budget</b><p>Monthly cap $5.00 · analyses limited to 5/day · usage expected vs confirmed shown separately</p></span><span><span class="btn o">View usage</span></span></div></section>
+<section class="sect danger"><h2>Danger zone</h2>
+<div class="srow"><span><b>Erase local vault</b><p>Removes this device’s vault and recovery snapshots. Cloud copies and downloaded backups are unaffected.</p></span><span><span class="btn o" style="color:#C0392B;border-color:#E8B4A8">Erase…</span></span></div></section>
+</main></div></body></html>

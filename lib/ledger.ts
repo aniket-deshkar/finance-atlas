@@ -188,14 +188,20 @@ export function hasReversal(ledger: Ledger, id: string, asOf: string): boolean {
   return rows(ledger.settings.paymentReversals).some(item => item.transactionId === id && field(item, "date") <= asOf);
 }
 
+export function reversedIds(ledger: Ledger, asOf: string) {
+  return new Set(rows(ledger.settings.paymentReversals).filter(item => field(item, "date") <= asOf).map(item => item.transactionId));
+}
+
 function emiCharges(ledger: Ledger, through: string, actualDate: string) {
+  const links = rows(ledger.settings.statementEmiLinks);
+  if (!links.length) return [];
   const voided = new Set(rows(ledger.settings.statementEmiLinkVoids).map(item => item.linkId));
   const statements = new Map(rows(ledger.settings.cardStatements).map(item => [item.id, item]));
   const loans = new Map(ledger.loans.map(loan => [loan.id, loan]));
-  const reversed = new Set(rows(ledger.settings.paymentReversals).filter(item => field(item, "date") <= through).map(item => item.transactionId));
+  const reversed = reversedIds(ledger, through);
   const active = new Set(ledger.transactions.filter(entry => entry.loanId && entry.date <= through && !reversed.has(entry.id))
     .map(entry => JSON.stringify([entry.loanId, entry.installment])));
-  return rows(ledger.settings.statementEmiLinks).filter(link => {
+  return links.filter(link => {
     const statement = statements.get(link.statementId);
     const date = field(link, "chargeDate");
     return !voided.has(link.id) && validDate(date) && date <= through &&
@@ -214,8 +220,9 @@ export function totals(ledger: Ledger, start: string, end: string, asOf: string)
   }
   for (const entry of ledger.transactions)
     if (entry.date >= start && entry.date <= through) accumulate(entry.type, minor(entry.amount));
-  const originals = new Map(ledger.transactions.map(entry => [entry.id, entry]));
-  for (const reversal of rows(ledger.settings.paymentReversals)) {
+  const reversals = rows(ledger.settings.paymentReversals);
+  const originals = reversals.length ? new Map(ledger.transactions.map(entry => [entry.id, entry])) : new Map<string, Entry>();
+  for (const reversal of reversals) {
     const date = field(reversal, "date");
     const original = originals.get(field(reversal, "transactionId"));
     if (original && date >= start && date <= through) accumulate(original.type, -minor(reversal.amount));
@@ -298,8 +305,9 @@ export function balance(ledger: Ledger, account: Account, asOf: string) {
   for (const entry of ledger.transactions)
     if (entry.date <= asOf && (anchor ? afterAnchor(entry.date, entry) : entry.date >= account.openingDate))
       result = addMinor(result, movement(entry, account));
-  const originals = new Map(ledger.transactions.map(entry => [entry.id, entry]));
-  for (const reversal of rows(ledger.settings.paymentReversals)) {
+  const reversals = rows(ledger.settings.paymentReversals);
+  const originals = reversals.length ? new Map(ledger.transactions.map(entry => [entry.id, entry])) : new Map<string, Entry>();
+  for (const reversal of reversals) {
     const date = field(reversal, "date");
     const original = originals.get(field(reversal, "transactionId"));
     if (original && date <= asOf && afterAnchor(date, original)) result = addMinor(result, -movement(original, account));
@@ -347,11 +355,17 @@ export function addEntry(ledger: Ledger, entry: Entry, asOf: string): Ledger {
   } };
 }
 
+export function duplicateEntryKey(entry: Entry) {
+  return JSON.stringify([entry.date, entry.type, entry.amount, entry.accountId, entry.toId ?? "",
+    entry.category ?? "", (entry.note ?? "").trim(), entry.loanId, entry.installment, entry.billId, entry.billMonth,
+    entry.serviceId, entry.serviceDue, entry.receivableLoanId, entry.cardStatementId]);
+}
+
 export function duplicateEntry(ledger: Ledger, entry: Entry, asOf: string) {
-  return ledger.transactions.some(item => !hasReversal(ledger, item.id, asOf) && item.date === entry.date && item.type === entry.type && item.amount === entry.amount &&
-    item.accountId === entry.accountId && (item.toId ?? "") === (entry.toId ?? "") &&
-    (item.category ?? "") === (entry.category ?? "") && (item.note ?? "").trim() === (entry.note ?? "").trim() &&
-    ["loanId", "installment", "billId", "billMonth", "serviceId", "serviceDue", "receivableLoanId", "cardStatementId"].every(key => item[key] === entry[key]));
+  const key = duplicateEntryKey(entry);
+  const reversed = reversedIds(ledger, asOf);
+  return ledger.transactions.some(item => item.date === entry.date && item.amount === entry.amount &&
+    !reversed.has(item.id) && duplicateEntryKey(item) === key);
 }
 
 export function addStatement(ledger: Ledger, statement: Row, asOf: string): Ledger {

@@ -1,0 +1,48 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+*{margin:0;box-sizing:border-box}body{font-family:Inter,system-ui,sans-serif;background:#FAFAF7;color:#0B1F3A}
+.app{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
+nav{background:#fff;border-right:1px solid #E3E7E0;padding:22px 14px;font-size:14px}
+.logo{display:flex;gap:10px;align-items:center;font-weight:700;font-size:17px;padding:2px 10px 20px}
+.mark{width:32px;height:32px;border-radius:9px;background:#0E7A5F;display:grid;place-items:center}
+.item{padding:9px 12px;border-radius:9px;color:#31445C;margin:2px 0}.item.on{background:#DCEDE3;font-weight:600}
+.grp{margin:18px 12px 6px;font-size:11px;letter-spacing:.12em;color:#8A9A8B;font-weight:700}
+main{padding:26px 34px}h1{font-size:30px;letter-spacing:-.5px}.sub{color:#5A6B7C;font-size:14px;margin:5px 0 18px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:22px}
+.acct{background:#fff;border:1px solid #E3E7E0;border-radius:18px;padding:20px}
+.acct small{color:#5A6B7C;font-size:12px;letter-spacing:.08em;font-weight:700}
+.acct b{display:block;font-size:27px;margin:9px 0 4px;font-variant-numeric:tabular-nums}
+.acct p{font-size:13px;color:#5A6B7C;line-height:1.5}
+.badge{display:inline-block;font-size:11px;font-weight:700;border-radius:99px;padding:3px 9px;margin-top:10px}
+.ok{background:#DCEDE3;color:#0B4F3A}.warn{background:#FFF3D6;color:#7A5200}.stale{background:#FDE8E0;color:#8A2A12}
+.card2{background:linear-gradient(135deg,#0B1F3A,#1D4ED8);color:#fff;border-radius:18px;padding:20px}
+.card2 b{font-size:24px;font-variant-numeric:tabular-nums;display:block;margin:8px 0 3px}
+.bar{height:8px;background:rgba(255,255,255,.25);border-radius:99px;margin:12px 0 6px}.bar i{display:block;height:100%;width:34%;background:#E3B341;border-radius:99px}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #E3E7E0;border-radius:16px;overflow:hidden;font-size:14px}
+th{text-align:left;font-size:11px;letter-spacing:.1em;color:#5A6B7C;padding:14px 16px;background:#FBFCFB}
+td{padding:14px 16px;border-top:1px solid #EEF1EA}td.r{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.btn{display:inline-block;background:#0E7A5F;color:#fff;border-radius:9px;padding:9px 15px;font-weight:700;font-size:13px}
+.btn2{display:inline-block;border:1px solid #D8DED6;border-radius:9px;padding:9px 14px;font-weight:600;font-size:13px;background:#fff;margin-right:8px}
+h2{font-size:19px;margin:6px 0 14px}
+</style></head><body><div class="app">
+<nav><div class="logo"><div class="mark"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5L12 12l-3.5 3.5 1-4z" fill="#E3B341" stroke="none"/></svg></div>Finance Atlas</div>
+<div class="item">▦ Dashboard</div><div class="item">⇄ Transactions</div><div class="item">▤ Payment calendar</div><div class="item on">🏦 Accounts</div><div class="item">◎ Goals</div>
+<div class="grp">NET WORTH</div><div class="item">▭ Card statements</div><div class="item">▦ Investments</div><div class="item">◉ Debt &amp; credit</div>
+<div class="grp">PLANNING</div><div class="item">◎ Monthly budget</div><div class="item">◈ 12-month plan</div>
+<div class="item" style="margin-top:20px">✦ Atlas Brief</div><div class="item">💬 Assistant</div><div class="item">⚙ Data &amp; settings</div></nav>
+<main><div style="display:flex;justify-content:space-between;align-items:start"><div><h1>Accounts &amp; cards</h1><div class="sub">Calculated balances · confirm against your bank to keep net worth honest</div></div>
+<span><span class="btn2">Import statement</span><span class="btn">+ New account</span></span></div>
+<div class="grid">
+<div class="acct"><small>HDFC SAVINGS ··4821</small><b>₹1,42,300.00</b><p>Bank account · confirmed 29 Dec<br>Calculated ₹1,42,300 · difference ₹0</p><span class="badge ok">✓ Reconciled · 1 day ago</span></div>
+<div class="acct"><small>ICICI SAVINGS ··9034</small><b>₹25,600.00</b><p>Bank account · confirmed 2 Dec<br>Calculated ₹25,900 · difference ₹300</p><span class="badge warn">⚠ Confirm balance · 28 days</span></div>
+<div class="acct"><small>CASH</small><b>₹0.00</b><p>Wallet · no confirmation yet</p><span class="badge stale">Add a dated confirmation</span></div>
+<div class="card2"><small style="letter-spacing:.12em;font-size:11px;color:#B9D2F7;font-weight:700">HDFC REGALIA ··7719</small><b>₹12,400 due</b><div>Statement 15 Dec · due 05 Jan · limit ₹2,00,000</div><div class="bar"><i></i></div><div style="font-size:13px;color:#B9D2F7">34% used · min due ₹1,240</div></div>
+<div class="acct"><small>AMAZON PAY ICICI ··2210</small><b>₹3,850 due</b><p>Statement 22 Dec · due 12 Jan<br>Min due ₹385 · auto-pay off</p><span class="badge warn">Due in 13 days</span></div>
+<div class="acct"><small>TOTAL LIQUID</small><b>₹1,67,900.00</b><p>Cash &amp; bank across 2 accounts<br>Card dues tracked separately — never double-counted</p><span class="badge ok">Net position known · 2 of 3</span></div>
+</div>
+<h2>Card statements — December cycle</h2>
+<table><tr><th>CARD</th><th>STATEMENT DATE</th><th>DUE DATE</th><th style="text-align:right">STATEMENT TOTAL</th><th style="text-align:right">PAID</th><th></th></tr>
+<tr><td><b>HDFC Regalia ··7719</b></td><td>15 Dec 2026</td><td>05 Jan 2027</td><td class="r">₹12,400.00</td><td class="r">₹0.00</td><td><span class="btn">Pay / link repayment</span></td></tr>
+<tr><td><b>Amazon Pay ICICI ··2210</b></td><td>22 Dec 2026</td><td>12 Jan 2027</td><td class="r">₹3,850.00</td><td class="r">₹3,850.00</td><td><span class="badge ok">Settled ✓</span></td></tr>
+<tr><td><b>SBI Cashback ··6650</b></td><td>28 Nov 2026</td><td>18 Dec 2026</td><td class="r">₹7,220.00</td><td class="r">₹7,220.00</td><td><span class="badge ok">Settled ✓</span></td></tr></table>
+<p style="font-size:13px;color:#5A6B7C;margin-top:14px;line-height:1.6">Corrections use reversal records — settled statement history is never rewritten. Card purchases and repayments are separate events, so a repayment never counts as a second expense.</p>
+</main></div></body></html>

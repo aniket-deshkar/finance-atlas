@@ -5,16 +5,21 @@ import { Switch } from "@chakra-ui/react";
 import { useReducedMotion } from "motion/react";
 import { SlidingTabs, StatusBadge } from "./components-21st";
 import { addEntry, balance, field, hasReversal, minor, money, monthLabel, monthShift, row, rows, type Account, type Entry, type Ledger, type Row } from "../lib/ledger";
-import { cardCycle, cardUsage, cashMetrics, categoryActual, debtRows, matchRecordedBills, netPosition, reconcileBalance,
+import { cardCycle, cardUsage, cashMetrics, categoryActual, debtRows, matchRecordedBills, netWorthMetrics, reconcileBalance,
   repeatingPayments, settingsV6, simulateDebt, sum } from "../lib/finance";
-import { attachReceipt, base64, csvEncode, decodeStatementFile, detectStatementAccount, download, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, receiptArchive, reviewStatement, statementColumns, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
-import { accountName, amount, Check, dateText, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
+import {debtOptimizerCompare, ledgerDoctorReport, merchantClusters, mergeMerchantAlias, sharedBalances} from "../lib/intelligence";
+import {canonicalMerchantName} from "../lib/quick-add";
+import {buildCalendarIcs, defaultUpiVpa} from "../lib/ics";
+import { attachReceipt, base64, decodeStatementFile, detectStatementAccount, download, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, receiptArchive, reviewStatement, statementColumns, statementMatchIndex, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
+import { accountName, amount, Check, dateText, DateField, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
 import { createRecoverySlot, forgetSession, generateStrongPassphrase, hasRecoverySlot, removeRecoverySlot, type Envelope } from "../lib/vault";
 import { enrollPasskey, getEnrolledPasskey, passkeySupported, removePasskey, type PasskeySlot } from "../lib/passkey";
-import { documentDigest, prepareDocument } from "./documents";
+import { documentDigest, prepareDocument } from "./document-index";
 import { readPdf, rowKey, statementCsvFromText } from "../lib/documents";
-import { layouts, navGroups, viewIcons, viewIds, views, viewTones, widgets, type IconTone } from "../lib/navigation";
-import { auditWorkbook } from "../lib/reports";
+import {
+  defaultSidebarSection, defaultSubtabGroup, groupDisplayName, layouts, navGroups, orderedViews, sidebarPlacement,
+  viewIcons, viewIds, views, viewTones, widgets, type IconTone, type NavGroupId, type View
+} from "../lib/navigation";
 import {FileIntake, PdfUnlock} from "./file-intake";
 import {collectionTag, rememberedCollections, suggestedCollection, transactionTags} from "../lib/finance-answers";
 import { Icon } from "./icons";
@@ -22,8 +27,11 @@ import { Icon } from "./icons";
 export function DebtView(props: FeatureProps) {
   const {ledger, asOf, save, busy} = props;
   const [editing, setEditing] = useState<Row | null>(null);
+  const [refiApr, setRefiApr] = useState("9.5");
+  const [refiFee, setRefiFee] = useState("1500");
   const debts = debtRows(ledger, asOf), cards = ledger.accounts.filter(a => a.type === "credit"), extra = minor(Number(ledger.settings.debtExtra) || 0);
   const snowball = simulateDebt(debts, extra, "snowball"), avalanche = simulateDebt(debts, extra, "avalanche");
+  const v2 = debtOptimizerCompare(ledger, asOf, Number(refiApr) || 9.5, Math.round((Number(refiFee) || 0) * 100), extra || 200_000);
   return <div className="stack"><Stats items={[["Known outstanding debt", sum(debts.filter(d => d.known).map(d => Number(d.balance)))],
     ["Principal balances missing", String(debts.filter(d => !d.known).length)], ["Reserved card EMI principal", sum(cards.map(a => cardUsage(ledger, a, asOf).reserved))]]} />
     <Panel title="Credit cards & utilization"><Table headers={["Card", "Outstanding", "EMI limit reserved", "Estimated total used", "Available", "Utilization"]}>
@@ -47,6 +55,26 @@ export function DebtView(props: FeatureProps) {
           <p>Estimated interest {money(result.interest)}</p><small>{result.order.map(o => o.name + " · month " + o.month).join(" → ")}</small></article>;
       })}</div>
     </Panel>
+    <Panel title="Debt optimiser v2 · Refinance & 12-month utilisation" subtitle="Compare minimum payments vs extra payoff, refinance balance-transfer savings, and card utilisation">
+      <div className="filter-row">
+        <label>Refinance / Balance-transfer APR %<input type="number" step="0.1" value={refiApr} onChange={e => setRefiApr(e.target.value)} /></label>
+        <label>Processing / transfer fee ₹<input type="number" value={refiFee} onChange={e => setRefiFee(e.target.value)} /></label>
+      </div>
+      <div className="plan-grid">
+        <article className="plan-card"><h3>Minimums vs +{money(extra || 200_000)}/mo</h3>
+          <strong>{v2.interestSavedWithExtra > 0 ? `${money(v2.interestSavedWithExtra)} interest saved` : "Add APRs above to simulate"}</strong>
+          <p className="muted">Minimums: {v2.minimumOnly.months || "—"} mo · Accelerated: {v2.withExtra.months || "—"} mo</p>
+        </article>
+        <article className="plan-card"><h3>Refinance / Balance transfer at {refiApr}%</h3>
+          <strong>{v2.refinanceNetSavings > 0 ? `${money(v2.refinanceNetSavings)} net savings` : "No interest gain after fees"}</strong>
+          <p className="muted">Payoff in {v2.refinanced.months || "—"} months</p>
+        </article>
+      </div>
+      {v2.cards.length > 0 && <Table headers={["Card", "Current util", "3m est.", "6m est.", "12m est."]}>
+        {v2.cards.map(c => <tr key={c.id}><td>{c.name}</td><td>{c.currentUtil.toFixed(1)}%</td>
+          <td>{c.forecast[3]?.utilization ?? 0}%</td><td>{c.forecast[6]?.utilization ?? 0}%</td><td>{c.forecast[11]?.utilization ?? 0}%</td></tr>)}
+      </Table>}
+    </Panel>
     <Panel title="Card billing windows"><Table headers={["Card", "Purchase today", "Next statement", "Payment due"]}>
       {cards.map(card => {const cycle = cardCycle(ledger, card, asOf);return <tr key={card.id}><td>{card.name}</td><td>{Math.round((Date.parse(cycle.due) - Date.parse(asOf)) / 86400000)} days to due date</td>
         <td>{cycle.statement}</td><td>{cycle.due}</td></tr>;})}</Table></Panel>
@@ -68,8 +96,13 @@ export function DebtView(props: FeatureProps) {
   </div>;
 }
 
-export function InsightsView({ledger, month, asOf}: FeatureProps) {
-  const metrics = cashMetrics(ledger, month, asOf), position = netPosition(ledger, asOf), repeat = repeatingPayments(ledger, asOf);
+export function InsightsView({ledger, month, asOf, save, busy}: FeatureProps) {
+  const metrics = cashMetrics(ledger, month, asOf), repeat = repeatingPayments(ledger, asOf);
+  const {position, worth, investments, complete} = netWorthMetrics(ledger, asOf);
+  const shared = sharedBalances(ledger, asOf);
+  const clusters = merchantClusters(ledger, asOf);
+  const [mergeCanonical, setMergeCanonical] = useState("");
+  const [mergeAlias, setMergeAlias] = useState("");
   const tags = new Map<string, {amount: number; count: number}>(), merchants = new Map<string, number>();
   for (const entry of metrics.posted) {
     const signed = entry.type === "income" || entry.type === "refund" ? -entry.signed : entry.type === "expense" ? entry.signed : 0;
@@ -78,13 +111,48 @@ export function InsightsView({ledger, month, asOf}: FeatureProps) {
       item.amount += signed;item.count++;tags.set(tag.toLowerCase(), item);
     }
     if (entry.type === "expense" || entry.type === "refund") {
-      const merchant = (entry.note ?? "").split(/[·|#]/)[0].trim() || entry.category || "Other";
+      const merchant = canonicalMerchantName(entry.note ?? "", ledger) || (entry.note ?? "").split(/[·|#]/)[0].trim() || entry.category || "Other";
       merchants.set(merchant, (merchants.get(merchant) ?? 0) + (entry.type === "refund" ? -entry.signed : entry.signed));
     }
   }
-  return <div className="stack"><Stats items={[["Net position", position.net, position.unknown ? position.unknown + " loan principal balance(s) missing" : "Known assets less debt"],
+  return <div className="stack"><Stats items={[["Known net worth", worth, complete ? "As of " + asOf : "Some balances or prices are missing"],
     ["Savings rate", metrics.income ? (metrics.savings / metrics.income * 100).toFixed(1) + "%" : "No income"], ["Repeating payments / month", sum(repeat.map(r => r.monthly))], ["Annual recurring estimate", sum(repeat.map(r => r.monthly)) * 12]]} />
-    <div className="plan-grid"><Panel title="What you own and owe"><dl className="compact-details"><dt>Bank & cash</dt><dd>{money(position.cash)}</dd><dt>Card credit balances</dt><dd>{money(position.cardCredits)}</dd><dt>Additional assets</dt><dd>{money(position.other)}</dd><dt>Known debts</dt><dd>{money(position.debt)}</dd>
+    {shared.length > 0 && <Panel title="Settle-up · Shared expenses & Money Given" subtitle="Net balances by person and #collection across your ledger">
+      <Table headers={["Person / Group", "Charged", "Repaid", "Net balance", ""]}>
+        {shared.map(item => <tr key={item.key}><td><strong>{item.label}</strong><small>{item.entries} entries</small></td>
+          <td>{money(item.charges)}</td><td>{money(item.repaid)}</td>
+          <td><StatusBadge tone={item.netOwed > 0 ? "warning" : item.netOwed < 0 ? "info" : "success"} dot>
+            {item.netOwed > 0 ? `Owes you ${money(item.netOwed)}` : item.netOwed < 0 ? `You owe ${money(Math.abs(item.netOwed))}` : "Settled"}
+          </StatusBadge></td>
+          <td>{item.netOwed > 0 && ledger.accounts.some(a => a.type !== "credit") && <button type="button" disabled={busy} onClick={() => {
+            const bank = ledger.accounts.find(a => a.type !== "credit")!;
+            if (!window.confirm(`Record ${money(item.netOwed)} settlement from ${item.label} into ${bank.name}?`)) return;
+            void save(s => addEntry(s, {
+              id: crypto.randomUUID(), type: "refund", date: asOf, amount: item.netOwed / 100, accountId: bank.id,
+              category: s.categories.expense[0] || "Other Expenses",
+              ...(item.kind === "person" ? {person: item.label} : {collection: item.label.replace(/^#/, "")}),
+              note: `Settlement · ${item.label}`
+            }, asOf));
+          }}>Mark settled</button>}</td></tr>)}
+      </Table>
+    </Panel>}
+    <Panel title="Merchant normalization & cleanup" subtitle="Merge fragmented merchant names (e.g. SWIGGY* & swiggy.in) cleanly">
+      <form className="filter-row" onSubmit={e => {
+        e.preventDefault();
+        if (!mergeCanonical.trim() || !mergeAlias.trim()) return;
+        void save(s => mergeMerchantAlias(s, mergeCanonical, [mergeAlias])).then(ok => {if (ok) {setMergeAlias("");setMergeCanonical("");}});
+      }}>
+        <label>Raw merchant to rename
+          <select value={mergeAlias} onChange={e => {setMergeAlias(e.target.value); if (!mergeCanonical) setMergeCanonical(e.target.value);}}>
+            <option value="">Choose raw merchant…</option>
+            {clusters.map(c => <option key={c.raw} value={c.raw}>{c.raw} ({c.count}× · {money(c.total)})</option>)}
+          </select>
+        </label>
+        <label>Canonical merchant name<input value={mergeCanonical} onChange={e => setMergeCanonical(e.target.value)} placeholder="e.g. Swiggy" maxLength={80} /></label>
+        <button type="submit" className="primary" disabled={busy || !mergeAlias || !mergeCanonical.trim()}>Merge &amp; save rule</button>
+      </form>
+    </Panel>
+    <div className="plan-grid"><Panel title="What you own and owe"><dl className="compact-details"><dt>Bank & cash</dt><dd>{money(position.cash)}</dd><dt>Card credit balances</dt><dd>{money(position.cardCredits)}</dd><dt>Additional assets</dt><dd>{money(position.other)}</dd><dt>Investments</dt><dd>{money(investments.marketValue)}</dd><dt>Known debts</dt><dd>{money(position.debt)}</dd>
       <dt>Goal allocations</dt><dd>{money(sum(rows(ledger.goals).filter(g => g.active !== false).map(g => minor(g.saved))))}</dd></dl></Panel>
       <Panel title="Spend by category"><Table headers={["Category", "Actual", "Budget"]}>{ledger.categories.expense.map(category => ({category, actual: categoryActual(ledger, month, "expense", category, asOf)})).filter(item => item.actual !== 0)
         .sort((a, b) => b.actual - a.actual).map(item => <tr key={item.category}><td>{item.category}</td><td>{money(item.actual)}</td><td>{money(minor(Number(row(row(ledger.budgets[month]).expense)[item.category]) || 0, 20_000_000_000))}</td></tr>)}</Table></Panel></div>
@@ -190,6 +258,8 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
     if (!file || !columns || needsPolarity && !amountPolarity) return;
     buildPreview(file.text, columns, dateOrder);
   }
+  const matchAccount = staged[0]?.statementAccountId;
+  const matchesByAmount = useMemo(() => matchAccount ? statementMatchIndex(ledger, matchAccount) : undefined, [ledger, matchAccount]);
   const smartSuggestions = useMemo(() =>
     staged.map(item => inferStatementRowSuggestion(item, ledger)),
     [staged, ledger]);
@@ -234,6 +304,26 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
     {file && columns && <div className="atlas-mapping">
       <div><strong>{file.name}</strong><p className="muted">{staged.length ? "Columns detected and mapped. Review matched or flagged rows below." :
         account ? "Check the column mapping to preview transactions." : "Choose the bank account or card for this statement."}</p></div>
+      <div className="filter-row">
+        {rows(cfg.csvPresets).length > 0 && <label>Saved bank / broker CSV preset
+          <select value="" onChange={e => {
+            const preset = rows(cfg.csvPresets).find(p => p.id === e.target.value);
+            if (!preset) return;
+            setColumns({...columns, ...row(preset.columns)} as StatementColumns);
+            setDateOrder((field(preset, "dateOrder") as "day-first" | "month-first") || dateOrder);
+            setNotice(`Applied preset “${field(preset, "name")}”. Click Preview transactions to rebuild.`);
+          }}>
+            <option value="">Choose saved preset…</option>
+            {rows(cfg.csvPresets).map(p => <option key={field(p, "id")} value={field(p, "id")}>{field(p, "name")}</option>)}
+          </select>
+        </label>}
+        <button type="button" disabled={busy || !columns} onClick={() => {
+          const presetName = window.prompt("Name this CSV column preset (e.g. HDFC Savings, Zerodha Coin):");
+          if (!presetName?.trim()) return;
+          void save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s),
+            csvPresets: [...rows(settingsV6(s).csvPresets).filter(p => field(p, "name") !== presetName.trim()), {id: crypto.randomUUID(), name: presetName.trim(), columns, dateOrder}]}}}));
+        }}>Save mapping preset</button>
+      </div>
       <details open={!staged.length && Boolean(account)}>
         <summary><span>Column mapping and date format</span><Icon name="down" className="atlas-summary-caret" /></summary>
         <fieldset className="statement-mapping" disabled={busy || working}>
@@ -320,7 +410,7 @@ export function ReconcileView(props: FeatureProps & {scope: string; vaultKey: Cr
           onChange={e => setStaged(old => old.map((r, j) => i === j ? {...r, entry: {...r.entry, category: e.target.value}} : r))}>
           {(item.entry.type === "income" ? ledger.categories.income : ledger.categories.expense).map(c => <option key={c}>{c}</option>)}</select>}</td><td>{money(minor(item.entry.amount))}</td>
         <td><select aria-label={"Row " + (i + 1) + " match"} value={item.match} onChange={e => setStaged(old => old.map((r, j) => i === j ? {...r, match: e.target.value, selected: false} : r))}>
-          <option value="">Create new entry if included</option>{statementMatches(ledger, item).map(t =>
+          <option value="">Create new entry if included</option>{statementMatches(ledger, item, matchesByAmount).map(t =>
             <option value={t.id} key={t.id}>{t.note || t.type} · {transactionLabels[t.type]} · {t.date}</option>)}</select>{item.possible && !item.match && <small>Review before including this row.</small>}</td></tr>;
       })}</Table>
       {filteredIndices.length > 40 && <div className="button-row"><button disabled={!page} onClick={() => setPage(page - 1)}>Previous rows</button>
@@ -368,8 +458,7 @@ export function BalanceFields({ledger, account, asOf}: {ledger: Ledger; account:
   const delta = /^-?\d{1,13}(?:\.\d{1,2})?$/.test(confirmed.trim()) && Math.abs(Number(confirmed)) <= 10_000_000_000
     ? minor(Number(confirmed)) - recorded : null;
   return <>
-    <label>Balance date<input type="date" name="date" required min={account.openingDate} max={asOf} value={date}
-      onChange={event => setDate(event.target.value)} /></label>
+    <DateField name="date" label="Balance date" initial={date} min={account.openingDate} max={asOf} onValueChange={setDate} />
     <label>{account.type === "credit" ? "Confirmed outstanding ₹" : "Confirmed balance ₹"}
       <input inputMode="decimal" name="balance" required value={confirmed} onChange={event => setConfirmed(event.target.value)} />
     </label>
@@ -464,7 +553,9 @@ export function ReceiptsView({ledger, save, busy}: FeatureProps) {
 const catTones: IconTone[] = ["emerald", "sky", "violet", "amber", "rose", "cyan", "pink", "indigo"];
 
 export function SettingsExtras(props: FeatureProps & {
-  section: "preferences" | "security" | "reminders" | "tools" | "exports"; envelope: Envelope;
+  section: "preferences" | "security" | "reminders" | "tools"; envelope: Envelope;
+  theme?: string;
+  changeTheme?: (theme: string) => void;
   rekeyPassphrase?: (current: string, next: string, recovery: boolean) => Promise<void>;
 }) {
   const {ledger, asOf, month, save, busy, envelope, rekeyPassphrase, section} = props;
@@ -474,7 +565,6 @@ export function SettingsExtras(props: FeatureProps & {
   const order = [...savedOrder.filter(id => Object.values(viewIds).includes(id)), ...Object.values(viewIds).filter(id => !savedOrder.includes(id))];
   const [category, setCategory] = useState(false), [template, setTemplate] = useState(false);
   const [notificationMessage, setNotificationMessage] = useState("");
-  const [exportMessage, setExportMessage] = useState("");
   const [passkeySlot, setPasskeySlot] = useState<PasskeySlot | null>(null);
   const [recoveryCreatedAt, setRecoveryCreatedAt] = useState<string | null>(null);
   const [securityModal, setSecurityModal] = useState<"passkey" | "recovery" | "rekey" | null>(null);
@@ -545,7 +635,7 @@ export function SettingsExtras(props: FeatureProps & {
           <button type="button" onClick={() => download("Finance_Atlas_Recovery_Key_" + asOf + ".txt",
             "Finance Atlas Recovery Key\nCreated: " + new Date().toISOString() + "\nKey: " + generatedRecoveryKey + "\n\nKeep this file offline and private.\n")}>
             <Icon name="download" /><span>Download .txt kit</span></button>
-          <button type="button" onClick={() => setGeneratedRecoveryKey("")}>Done</button>
+          <button type="button" onClick={() => {setGeneratedRecoveryKey("");setSecurityNotice("");}}>Done</button>
         </div>
       </div>}
       <div className="atlas-security-grid">
@@ -598,13 +688,27 @@ export function SettingsExtras(props: FeatureProps & {
           </div>
         </div>}
       </div>
+    </Panel>
+    <Panel title="Ledger doctor & portable accountant pack" subtitle="Scan consistency checks and export an encrypted-ready summary bundle">
+      {(() => {
+        const issues = ledgerDoctorReport(ledger, asOf);
+        return issues.length > 0 ? <ul className="attention-items">{issues.map(issue => <li key={issue.id} className="atlas-brief-item">
+          <span className="atlas-stat-icon" data-tone={issue.severity === "warning" ? "amber" : "sky"}><Icon name="shield" /></span>
+          <div><strong>{issue.title}</strong><p>{issue.detail}</p></div>
+        </li>)}</ul> : <p className="muted">No consistency or data-rot issues found.</p>;
+      })()}
+      <div className="button-row section-gap">
+        <button type="button" onClick={() => download(`Finance_Atlas_Accountant_Pack_${asOf}.json`, JSON.stringify({
+          exportedAt: asOf, revision: ledger.revision ?? 0, accounts: ledger.accounts.map(a => ({name: a.name, type: a.type, balance: balance(ledger, a, asOf) / 100})),
+          transactionsCount: ledger.transactions.length, auditTrail: rows(cfg.auditTrail).slice(-50)
+        }, null, 2))}><Icon name="download" /><span>Download accountant summary pack</span></button>
+      </div>
     </Panel></>}
     {section === "preferences" && <Panel title="Appearance">
       <div className="atlas-mode" role="group" aria-label="Workspace theme">
         {(["system","light","dark"] as const).map(theme =>
           <button type="button" key={theme} aria-label={"Use " + theme + " theme"}
-            aria-pressed={(field(row(ledger.settings.appearance),"theme") || "light") === theme} disabled={busy}
-            onClick={() => void save(s => ({...s, settings:{...s.settings, appearance:{...row(s.settings.appearance), theme}}}))}>
+            aria-pressed={props.theme === theme} onClick={() => props.changeTheme?.(theme)}>
             <Icon name={theme === "dark" ? "moon" : theme === "light" ? "sun" : "sliders"} />
             {theme[0].toUpperCase() + theme.slice(1)}
           </button>)}
@@ -629,13 +733,26 @@ export function SettingsExtras(props: FeatureProps & {
           <Input name="rolloverMonths" label="Rollover lookback months" type="number" min={1} max={60} initial={Number(cfg.rolloverMonths) || 12} /></div>
           <Check name="rollover" label="Carry unused budget between periods" initial={cfg.rollover === true} /></details>
           <button className="primary"><Icon name="check" /><span>Save preferences</span></button></fieldset></form>
+      <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.budgetMode === "variable"} disabled={busy}
+        onCheckedChange={({checked}) => void save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), budgetMode: checked ? "variable" : "fixed"}}}))}>
+        <Switch.HiddenInput /><div><Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="emerald"><Icon name="activity" /></span><span>Variable-income mode</span></span></Switch.Label><small className="muted">Budget against 6-month median income and calculate smoothing reserve targets for bonus/freelance months.</small></div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
     </Panel>}
-    {section === "reminders" && <Panel title="Notification preferences">
+    {section === "reminders" && <Panel title="Notification, UPI & .ics calendar preferences">
       <Switch.Root unstyled className="atlas-setting-switch" checked={cfg.reminders !== false} disabled={busy}
         onCheckedChange={({checked}) => void save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), reminders: checked}}}))}>
         <Switch.HiddenInput /><div><Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="amber"><Icon name="bell" /></span><span>In-app due reminders</span></span></Switch.Label><small className="muted">Show upcoming payments in Atlas Brief.</small></div>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
+      <form className="filter-row section-gap" onSubmit={e => {
+        e.preventDefault();
+        const vpa = value(new FormData(e.currentTarget), "defaultUpiVpa");
+        void save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), defaultUpiVpa: vpa}}}));
+      }}>
+        <Input name="defaultUpiVpa" label="Default UPI ID for bill Pay intents" initial={defaultUpiVpa(ledger)} required={false} maxLength={80} />
+        <button type="submit" disabled={busy}>Save UPI ID</button>
+      </form>
       <div className="button-row section-gap"><button className="primary" disabled={busy} onClick={async () => {
         try {
           if (typeof Notification === "undefined") throw new Error("This browser supports in-app reminders. System notifications are unavailable here.");
@@ -645,6 +762,8 @@ export function SettingsExtras(props: FeatureProps & {
           setNotificationMessage("System reminders are enabled while the workspace is open and unlocked.");
         } catch (error) {setNotificationMessage(error instanceof Error ? error.message : "Notifications could not be enabled.");}
       }}><Icon name="bell" /><span>Enable system reminders</span></button>
+        <button type="button" onClick={() => download(`Finance_Atlas_Calendar_${asOf}.ics`, buildCalendarIcs(ledger, asOf, {hideAmounts: false}))}><Icon name="download" /><span>Export .ics (with ₹)</span></button>
+        <button type="button" onClick={() => download(`Finance_Atlas_Calendar_Private_${asOf}.ics`, buildCalendarIcs(ledger, asOf, {hideAmounts: true}))}><Icon name="shield" /><span>Export .ics (private)</span></button>
         <button disabled={busy || !cfg.notifications} onClick={() => save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), notifications: false}}}))}><Icon name="eyeOff" /><span>Pause system reminders</span></button></div>
       {notificationMessage && <p className="muted">{notificationMessage}</p>}
     </Panel>}
@@ -671,47 +790,89 @@ export function SettingsExtras(props: FeatureProps & {
           <Check key={widget.id} name={"widget-" + widget.id} label={widget.name} initial={!((ui.hiddenWidgets as string[] | undefined) ?? []).includes(widget.id)} />)}</div></details>
         <button className="primary" type="submit"><Icon name="check" /><span>Save navigation preferences</span></button>
       </fieldset></form>
-      <details className="settings-disclosure"><summary><span className="atlas-settings-icon" data-tone="violet"><Icon name="sliders" /></span><span>Rearrange navigation</span><Icon name="down" className="atlas-disclosure-caret" /></summary><div className="navigation-order">{navGroups.map(group => {
-        const ids = new Set(group.views.map(view => viewIds[view]));
-        const groupOrder = order.filter(id => ids.has(id));
-        return <section key={group.label}><h3>{group.label}</h3>{groupOrder.map((id,index) => {
-          const itemView = views.find(view => viewIds[view] === id);
-          const label = itemView || id;
-          const move = (delta: number) => save(s => {
-            const next = [...order], origin = next.indexOf(id), target = next.indexOf(groupOrder[index + delta]);
-            if (target < 0) return s;
-            [next[origin], next[target]] = [next[target], next[origin]];
-            return {...s,settings:{...s.settings,uiCustomization:{...row(s.settings.uiCustomization),tabOrder:next}}};
-          });
-          return <div className="button-row" key={id}>
-            {itemView && <span className="atlas-settings-icon" data-tone={viewTones[itemView]}><Icon name={viewIcons[itemView]} /></span>}
-            <span>{label}</span>
-            <button disabled={busy || index === 0} onClick={() => move(-1)} aria-label={"Move " + label + " up"}><Icon name="up" /></button>
-            <button disabled={busy || index + 1 === groupOrder.length} onClick={() => move(1)} aria-label={"Move " + label + " down"}><Icon name="down" /></button></div>;
-        })}</section>;
-      })}</div></details>
+      <details className="settings-disclosure"><summary><span className="atlas-settings-icon" data-tone="violet"><Icon name="sliders" /></span><span>Organize sidebar, groups &amp; subtabs</span><Icon name="down" className="atlas-disclosure-caret" /></summary>
+        <div className="stack atlas-nav-organizer">
+          <div className="atlas-nav-group-names">
+            {navGroups.map(group => <label key={group.id}><span>{group.label} label</span>
+              <input defaultValue={groupDisplayName(ledger, group.id)} maxLength={40} onBlur={e => {
+                const nextName = e.currentTarget.value.trim();
+                void save(s => ({
+                  ...s, settings: {...s.settings, uiCustomization: {...row(s.settings.uiCustomization),
+                    groupNames: {...row(row(s.settings.uiCustomization).groupNames), [group.id]: nextName || group.label}}}
+                }));
+              }} /></label>)}
+          </div>
+          <div className="atlas-organizer-rows">
+            {order.filter(id => id !== "overview" && id !== "settings" && id !== "assistant").map((id, idx, list) => {
+              const itemView = views.find(v => viewIds[v] === id) as View | undefined;
+              if (!itemView) return null;
+              const customSidebar = field(row(ui.sidebarSections), id);
+              const sidebarVal = customSidebar || defaultSidebarSection(itemView);
+              const customSubtab = field(row(ui.subtabGroups), id);
+              const subtabVal = customSubtab || defaultSubtabGroup(itemView);
+              const moveItem = (delta: number) => {
+                const swapId = list[idx + delta];
+                if (!swapId) return;
+                void save(s => {
+                  const nextOrder = [...order];
+                  const a = nextOrder.indexOf(id), b = nextOrder.indexOf(swapId);
+                  if (a < 0 || b < 0) return s;
+                  [nextOrder[a], nextOrder[b]] = [nextOrder[b], nextOrder[a]];
+                  return {...s, settings: {...s.settings, uiCustomization: {...row(s.settings.uiCustomization), tabOrder: nextOrder}}};
+                });
+              };
+              return <div className="atlas-organizer-row" key={id}>
+                <div className="atlas-organizer-name">
+                  <span className="atlas-settings-icon" data-tone={viewTones[itemView]}><Icon name={viewIcons[itemView]} /></span>
+                  <strong>{itemView}</strong>
+                </div>
+                <select aria-label={`${itemView} sidebar section`} disabled={busy} value={sidebarVal} onChange={e => {
+                  const nextSection = e.target.value;
+                  void save(s => {
+                    const prevHidden = (row(s.settings.uiCustomization).hiddenTabs as string[] | undefined) ?? [];
+                    const nextHidden = nextSection === "hidden" ? [...new Set([...prevHidden, id])] : prevHidden.filter(x => x !== id);
+                    return {
+                      ...s, settings: {...s.settings, uiCustomization: {...row(s.settings.uiCustomization),
+                        hiddenTabs: nextHidden,
+                        sidebarSections: {...row(row(s.settings.uiCustomization).sidebarSections), [id]: nextSection}}}
+                    };
+                  });
+                }}>
+                  <option value="primary">Top-level pinned</option>
+                  {navGroups.map(g => <option key={g.id} value={g.id}>Group: {groupDisplayName(ledger, g.id)}</option>)}
+                  <option value="hidden">Hidden</option>
+                </select>
+                <select aria-label={`${itemView} subtabs`} disabled={busy} value={subtabVal} onChange={e => {
+                  const nextSub = e.target.value;
+                  void save(s => ({
+                    ...s, settings: {...s.settings, uiCustomization: {...row(s.settings.uiCustomization),
+                      subtabGroups: {...row(row(s.settings.uiCustomization).subtabGroups), [id]: nextSub}}}
+                  }));
+                }}>
+                  <option value="standalone">Standalone (1 tab)</option>
+                  {navGroups.map(g => <option key={g.id} value={g.id}>Subtabs: {groupDisplayName(ledger, g.id)}</option>)}
+                </select>
+                <div className="button-row">
+                  <button type="button" disabled={busy || idx === 0} onClick={() => moveItem(-1)} aria-label={`Move ${itemView} up`}><Icon name="up" /></button>
+                  <button type="button" disabled={busy || idx + 1 === list.length} onClick={() => moveItem(1)} aria-label={`Move ${itemView} down`}><Icon name="down" /></button>
+                </div>
+              </div>;
+            })}
+          </div>
+          <div className="button-row">
+            <button type="button" disabled={busy} onClick={() => void save(s => {
+              const cur = {...row(s.settings.uiCustomization)};
+              delete cur.sidebarSections;
+              delete cur.subtabGroups;
+              delete cur.groupNames;
+              delete cur.tabOrder;
+              delete cur.hiddenTabs;
+              return {...s, settings: {...s.settings, uiCustomization: cur}};
+            })}><Icon name="refresh" /><span>Reset navigation defaults</span></button>
+          </div>
+        </div>
+      </details>
     </details>}
-    {section === "exports" && <Panel title="Exports & statements" subtitle="These downloads are unencrypted. Store them somewhere private.">
-      <div className="atlas-export-cards">
-        <button type="button" className="atlas-export-card" onClick={() => {
-          try {download("Finance_Atlas_Audit_" + month + ".xlsx", auditWorkbook(ledger, month, asOf));setExportMessage("The workbook was generated locally.");}
-          catch (error) {setExportMessage(error instanceof Error ? error.message : "Could not generate the workbook.");}
-        }}><span className="atlas-settings-icon" data-tone="emerald"><Icon name="chart" /></span><div><strong>Export audit workbook XLSX</strong><small>Multi-sheet ledger workbook</small></div></button>
-        <button type="button" className="atlas-export-card" onClick={() => {
-          const m = cashMetrics(ledger, month, asOf);
-          download("Finance_Atlas_Report_" + month + ".csv", new Blob([csvEncode([["Period", m.start, m.end], ["Income", m.income / 100], ["Spending", m.spending / 100], ["Net savings", m.savings / 100],
-            ["Actual cash outflow", m.outflow / 100], ["Expected cash outflow", m.expectedOutflow / 100], ["Category", "Planned", "Actual"],
-            ...ledger.categories.expense.map(c => [c, row(row(ledger.budgets[month]).expense)[c] ?? 0, categoryActual(ledger, month, "expense", c, asOf) / 100])])], {type: "text/csv"}));
-        }}><span className="atlas-settings-icon" data-tone="sky"><Icon name="file" /></span><div><strong>Download monthly report</strong><small>Period breakdown CSV</small></div></button>
-        <button type="button" className="atlas-export-card" onClick={() => download("Finance_Atlas_Transactions.csv", new Blob([csvEncode([["ID", "Date", "Type", "Amount", "Account", "Destination", "Category", "Notes"],
-          ...ledger.transactions.map(t => [t.id, t.date, t.type, t.amount, accountName(ledger, t.accountId), accountName(ledger, t.toId), t.category, t.note])])], {type: "text/csv"}))}>
-          <span className="atlas-settings-icon" data-tone="amber"><Icon name="download" /></span><div><strong>Export transactions CSV</strong><small>All periods, including scheduled entries</small></div></button>
-        <button type="button" className="atlas-export-card" onClick={() => download("Finance_Atlas_Audit.csv", new Blob([csvEncode([["When", "Change", "Revision"], ...rows(cfg.auditTrail).map(item => [item.at, item.changes, item.to])])], {type: "text/csv"}))}>
-          <span className="atlas-settings-icon" data-tone="pink"><Icon name="shield" /></span><div><strong>Export audit log</strong><small>Revision history CSV</small></div></button>
-      </div>
-      {exportMessage && <p className="muted">{exportMessage}</p>}
-      <Table headers={["When", "Change"]}>{rows(cfg.auditTrail).slice(-15).reverse().map((item, i) => <tr key={field(item, "id") || i}><td>{field(item, "at")}</td><td>{field(item, "changes")}</td></tr>)}</Table>
-    </Panel>}
     {category && <Editor title="Add or merge category" {...props} close={() => setCategory(false)} onSave={data => save(s => {
       const kind = value(data, "kind") as "expense" | "income", name = value(data, "name"), old = value(data, "old");
       if (!name || name.length > 80 || ["__proto__", "constructor", "prototype"].includes(name.toLowerCase())) throw new Error("Enter a valid category name.");
@@ -813,26 +974,4 @@ export function SettingsExtras(props: FeatureProps & {
       <Input name="confirmPassphrase" label="Confirm new passphrase" type="password" maxLength={128} />
     </Editor>}
   </>;
-}
-
-export function ReportView({ledger, month, asOf}: FeatureProps) {
-  const metrics = cashMetrics(ledger, month, asOf), position = netPosition(ledger, asOf);
-  return <div className="stack"><Panel title={"Finance Atlas · " + monthLabel(month)} subtitle={metrics.start + " to " + metrics.end}
-    action={<button onClick={() => window.print()}><Icon name="print" /><span>Print monthly report</span></button>}>
-    <Stats items={[["Income", metrics.income], ["Spending", metrics.spending], ["Net savings", metrics.savings], ["Net position", position.net]]} />
-    <dl className="compact-details"><dt>Actual inflow</dt><dd>{money(metrics.inflow)}</dd><dt>Actual cash outflow</dt><dd>{money(metrics.outflow)}</dd>
-      <dt>Expected outflow</dt><dd>{money(metrics.expectedOutflow)}</dd><dt>Projected cash surplus</dt><dd>{money(metrics.projectedCashSurplus)}</dd>
-      <dt>Bank EMIs paid</dt><dd>{money(metrics.bankEmiPaid)}</dd><dt>Card EMIs posted</dt><dd>{money(metrics.cardEmiPosted)}</dd>
-      <dt>Missing loan principal balances</dt><dd>{position.unknown}</dd></dl>
-    </Panel><Panel title="Spending by category"><Table headers={["Category", "Planned", "Actual", "Difference"]}>
-      {ledger.categories.expense.map(category => {
-        const planned = minor(Number(row(row(ledger.budgets[month]).expense)[category]) || 0, 20_000_000_000), actual = categoryActual(ledger, month, "expense", category, asOf);
-        const diff = planned - actual;
-        return <tr key={category}><td>{category}</td><td className="number">{money(planned)}</td><td className="number">{money(actual)}</td><td className={"number" + (diff > 0 ? " atlas-amt-pos" : diff < 0 ? " over-budget" : "")}>{money(diff)}</td></tr>;
-      })}</Table></Panel>
-    <Panel title="Largest expenses"><Table headers={["Date", "Description", "Category", "Amount"]}>{metrics.posted.filter(t => t.type === "expense" && t.signed > 0)
-      .sort((a, b) => b.signed - a.signed).slice(0, 10).map(t => <tr key={t.id}><td>{t.date}</td><td>{t.note}</td><td>{t.category}</td><td className="number">{money(t.signed)}</td></tr>)}</Table></Panel>
-    <Panel title="Upcoming cash payments"><Table headers={["Due", "Payment", "Amount"]}>{metrics.expected.filter(e => e.impact === "out").map(item =>
-      <tr key={item.id}><td>{item.date}</td><td>{item.name}</td><td className="number">{money(item.amount)}</td></tr>)}</Table></Panel>
-  </div>;
 }

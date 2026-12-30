@@ -35,6 +35,12 @@ test("a monthly savings scenario uses recorded history and a goal but public sea
   assert.match(lumpSum, /90,000\.00 left to fund/);
   assert.doesNotMatch(lumpSum, /1,20,000\.00 per month builds/);
   assert.match(savingsAnswer(ledger, "Where can I save ₹15,000?", asOf), /Your proposed goal has ₹15,000\.00 left to fund/);
+  const monthsNeeded = savingsAnswer(ledger, "How many months do I need to save 10L", asOf);
+  assert.match(monthsNeeded, /10,00,000\.00 left to fund/);
+  assert.match(monthsNeeded, /allow 67 monthly contributions/);
+  assert.doesNotMatch(monthsNeeded, /₹10\.00 left to fund/);
+  assert.doesNotMatch(monthsNeeded, /Existing bank accounts you can review/);
+  assert.match(savingsAnswer(ledger, "I can save 10L per month", asOf), /10,00,000\.00 per month builds/);
   assert.equal(publicTopic("How much did I give my brother this month?"), undefined);
 });
 

@@ -27,6 +27,7 @@ export function BackupPanel({envelope, vaultKey, busy, asOf, replace, focusResto
   const [working, setWorking] = useState(false);
   const [library, setLibrary] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const restoreForm = useRef<HTMLFormElement>(null);
   useEffect(() => () => { request.current?.abort(); }, []);
   const disabled = busy || working;
 
@@ -63,19 +64,24 @@ export function BackupPanel({envelope, vaultKey, busy, asOf, replace, focusResto
       <summary>Restore a backup <Icon name="down" /></summary>
       <label>Backup type
         <select disabled={disabled} value={library ? "library" : "ledger"} onChange={e => {
+          if (restoreForm.current?.dataset.dirty && !window.confirm("Discard the selected backup and passphrase?")) return;
           setLibrary(e.target.value === "library");setPreview(null);setProblem("");setStatus("");
         }}>
           <option value="ledger">Ledger and receipts</option>
           <option value="library">Documents and chat</option>
         </select>
       </label>
-      <form key={String(library)} onChange={() => setPreview(null)} onSubmit={event => {
+      <form ref={restoreForm} key={String(library)} data-draft="backup" onChange={event => {
+        event.currentTarget.dataset.dirty = "true";
+        setPreview(null);
+      }} onSubmit={event => {
         event.preventDefault();
         const form = event.currentTarget;
         const data = new FormData(form);
         const file = data.get("backup");
         const passphrase = String(data.get("backupPassword") ?? "");
         form.reset();
+        delete form.dataset.dirty;
         setPreview(null);
         void run(async signal => {
           if (!(file instanceof File) || !file.size || file.size > deviceBackupLimit) throw Error("Choose a backup up to 42 MB.");

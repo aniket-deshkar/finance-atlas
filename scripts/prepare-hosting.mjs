@@ -35,7 +35,12 @@ for (const source of ["/", "/connect", "/connect/**", "/release.json"]) config.h
   source, headers: [{key:"Cache-Control", value:source === "/release.json" ? "no-store" : "no-cache"}]
 });
 await writeFile(new URL("release.json", out), JSON.stringify({
-  release:pkg.version, revision:revision ?? null, builtAt:new Date().toISOString()
+  release:pkg.version, revision:revision ?? null, builtAt:new Date().toISOString(),
+  flavor: process.env.NEXT_PUBLIC_ATLAS_DEMO === "true" ? "demo" : "private",
+  cloud: process.env.NEXT_PUBLIC_ATLAS_DEMO !== "true" && Boolean(
+    process.env.NEXT_PUBLIC_ATLAS_FIREBASE_API_KEY && process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT &&
+    /^https:\/\/[a-z0-9-]+\.web\.app$/.test(process.env.NEXT_PUBLIC_ATLAS_ORIGIN ?? "")
+  )
 }) + "\n");
 await writeFile(new URL("firebase.release.json", root), JSON.stringify(config, null, 2) + "\n");
 console.log("Prepared Firebase release with " + hashSet.size + " inline script hashes.");

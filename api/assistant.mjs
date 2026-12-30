@@ -1,5 +1,6 @@
 import {validIsoDate} from "./cloud-routes.mjs";
 import {isIP} from "node:net";
+import {withWorkerSignal, workerFailure} from "./worker-request.mjs";
 import {registerAgUi} from "./ag-ui.mjs";
 
 const availableModels = [
@@ -114,25 +115,39 @@ export function createUsage(db, uid, monthlyLimit) {
 }
 
 export function registerAssistant(app, owner, {catalog, usage, invoke, research, publicSearch}) {
-  registerAgUi(app, owner, catalog);
+  registerAgUi(app, owner, catalog, runChat);
   const searchModel = catalog.find(model => model.id === publicSearch?.model && model.enabled && model.provider === "Vertex AI");
   app.get("/v1/ai/models", {onRequest: owner}, async () => ({enabled: true, models: catalog, maxOutput: maximum, research: Boolean(research), publicSearch: Boolean(searchModel)}));
   app.get("/v1/ai/usage", {onRequest: owner}, async () => usage.read());
   app.post("/v1/ai/chat", {onRequest: owner, bodyLimit: 18_000}, async (request, reply) => {
-    const body = request.body;
-    const complex = typeof body?.question === "string" && /\b(?:compare|plan|forecast|strategy|explain|recommend|analysis|analy[sz]e)\b/i.test(body.question);
-    const preferred = complex ? ["gemini-4-hydrogen", "gemini-3.1-flash-lite"] : ["gemini-3.1-flash-lite", "gemini-4-hydrogen"];
-    const selected = preferred.map(id => catalog.find(model => model.id === id && model.enabled)).find(Boolean);
+    const result = await withWorkerSignal(reply, signal => runChat(request.body, signal));
+    return reply.code(result.status).send(result.body);
+  });
+
+  async function runChat(body, signal) {
+    const fail = (status, error) => ({status, body: {error}});
+    if (signal.aborted) return fail(499, "Request cancelled.");
     const validated = validateChat(body, catalog);
-    const input = selected && validated && {...validated, model:selected, reasoning:selected.fallback};
-    if (!input) return reply.code(400).send({error: "Check the selected model, reasoning level and context."});
+    const adaptivePair = new Set(["gemini-3.1-flash-lite", "gemini-4-hydrogen"]);
+    let selected = validated?.model;
+    if (selected && adaptivePair.has(selected.id)) {
+      const complex = typeof body?.question === "string" && /\b(?:compare|plan|forecast|strategy|explain|recommend|analysis|analy[sz]e)\b/i.test(body.question);
+      const preferred = complex ? ["gemini-4-hydrogen", "gemini-3.1-flash-lite"] : ["gemini-3.1-flash-lite", "gemini-4-hydrogen"];
+      const adaptive = preferred.map(id => catalog.find(model => model.id === id && model.enabled)).find(Boolean);
+      if (adaptive) selected = adaptive;
+    }
+    const reasoning = selected?.levels.includes(validated?.reasoning) ? validated.reasoning : selected?.fallback;
+    const input = selected && validated && {...validated, model: selected, reasoning};
+    if (!input) return fail(400, "Check the selected model, reasoning level and context.");
     const metadata = {id: input.id, model: input.model.id, reasoning: input.reasoning, estimate: estimateRun(input), kind: "chat"};
     const month = await usage.reserve(metadata);
-    if (month === null) return reply.code(409).send({error: "This request was already submitted."});
-    if (!month) return reply.code(429).send({error: "The AI budget limit has been reached."});
+    if (month === null) return fail(409, "This request was already submitted.");
+    if (!month) return fail(429, "The AI budget limit has been reached.");
     let outcome = {status: "failed", cost: null};
     try {
-      const result = await invoke({...input, model: input.model.id, location: input.model.location, maxOutput: maximum});
+      signal.throwIfAborted();
+      const result = await invoke({...input, model: input.model.id, location: input.model.location, maxOutput: maximum}, signal);
+      signal.throwIfAborted();
       const refs = new Set(input.context.map(item => item.ref));
       if (!result || typeof result.answer !== "string" || !result.answer.trim() || result.answer.length > 25_000 ||
           !Array.isArray(result.references) || !result.references.every(value => refs.has(value))) throw Error("Invalid model result");
@@ -140,11 +155,20 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
       if (tokens && [tokens.input, tokens.output, tokens.calls].every(value => Number.isSafeInteger(value) && value >= 0))
         outcome = {status: "complete", cost: usdMicros(tokens.input, tokens.output, input.model), input: tokens.input, output: tokens.output, calls: tokens.calls, search: 0};
       else outcome = {status: "complete", cost: null};
-      return {answer: result.answer, references: result.references, usage: {...metadata, ...outcome}};
-    } catch {
-      return reply.code(502).send({error: "The cloud assistant could not answer. Try again later or use an on-device question."});
+      return {status: 200, body: {answer: result.answer, references: result.references, usage: {...metadata, ...outcome}}};
+    } catch (error) {
+      const failure = workerFailure(error, signal);
+      if (failure !== "failed") {
+        outcome = {status: failure, cost: null};
+        return fail(signal.aborted ? 499 : 504, signal.aborted ? "Request cancelled." : "The cloud assistant timed out.");
+      }
+      const status = error?.response?.status ?? error?.status;
+      const detail = typeof error?.response?.data?.detail === "string" && /^Model unavailable \([A-Z_]+\)\.$/.test(error.response.data.detail)
+        ? error.response.data.detail : "";
+      const suffix = detail ? ` (${detail})` : Number.isInteger(status) ? ` (Worker HTTP ${status})` : "";
+      return fail(502, `The cloud assistant could not answer${suffix}.`);
     } finally {await usage.finish(metadata, month, outcome);}
-  });
+  }
 
   if (searchModel) app.post("/v1/ai/public-search", {onRequest: owner, bodyLimit: 512}, async (request, reply) => {
     const body = request.body;
@@ -152,25 +176,7 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
       return reply.code(400).send({error: "Choose a supported public research topic."});
     const metadata = {id: body.id, model: searchModel.id, reasoning: searchModel.fallback,
       estimate: usdMicros(2500, maximum, searchModel) + 70_000, kind: "public-search"};
-    const month = await usage.reserve(metadata);
-    if (month === null) return reply.code(409).send({error: "This request was already submitted."});
-    if (!month) return reply.code(429).send({error: "The AI budget limit has been reached."});
-    let outcome = {status: "failed", cost: null};
-    try {
-      const result = await publicSearch.invoke({topic: body.topic, model: searchModel.id, location: searchModel.location,
-        reasoning: searchModel.fallback, maxOutput: maximum});
-      const sources = Array.isArray(result?.sources) ? result.sources.filter(publicSource).slice(0, 8).map(({title, url}) => ({title, url})) : [];
-      if (typeof result?.answer !== "string" || !result.answer.trim() || result.answer.length > 12000 || !sources.length)
-        throw Error("No grounded result");
-      const tokens = result.usage;
-      if (tokens && [tokens.input, tokens.output, tokens.search].every(value => Number.isSafeInteger(value) && value >= 0))
-        outcome = {status: "complete", cost: usdMicros(tokens.input, tokens.output, searchModel) + tokens.search * 14_000,
-          input: tokens.input, output: tokens.output, calls: 1, search: tokens.search};
-      else outcome = {status: "complete", cost: null};
-      return {answer: result.answer, sources, usage: {...metadata, ...outcome}};
-    } catch {
-      return reply.code(502).send({error: "Public search could not verify sources. Your on-device results remain available."});
-    } finally {await usage.finish(metadata, month, outcome);}
+    return runResearch(reply, metadata, searchModel, publicSearch.invoke, {topic: body.topic}, 8);
   });
 
   if (research) app.post("/v1/ai/policy", {onRequest: owner, bodyLimit: 1200}, async (request, reply) => {
@@ -181,23 +187,41 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
     if (typeof id !== "string" || !requestId.test(id) || [insurer, product].some(value => typeof value !== "string" || !phrase.test(value) || /\d{7}/.test(value)) ||
         typeof uin !== "string" || (uin && !/^\d{3}[A-Z]\d{3}V\d{2}\d{4}$/i.test(uin)))
       return reply.code(400).send({error: "Enter the public insurer and product name and the IRDAI UIN if available."});
-    const metadata = {id, model: model.id, reasoning: model.fallback, estimate: usdMicros(2500, 768, model) + 70_000, kind: "policy"};
+    const metadata = {id, model: model.id, reasoning: model.fallback, estimate: usdMicros(2500, maximum, model) + 70_000, kind: "policy"};
+    return runResearch(reply, metadata, model, research.invoke, {insurer, product, uin}, 12);
+  });
+
+  async function runResearch(reply, metadata, model, invoke, input, sourceLimit) {
     const month = await usage.reserve(metadata);
     if (month === null) return reply.code(409).send({error: "This request was already submitted."});
     if (!month) return reply.code(429).send({error: "The AI budget limit has been reached."});
     let outcome = {status: "failed", cost: null};
     try {
-      const result = await research.invoke({insurer, product, uin, model: model.id, location: model.location, reasoning: model.fallback, maxOutput: maximum});
+      const result = await withWorkerSignal(reply, async signal => {
+        try {
+          const response = await invoke({...input, model: model.id, location: model.location, reasoning: model.fallback, maxOutput: maximum}, signal);
+          signal.throwIfAborted();
+          return response;
+        } catch (error) {
+          outcome.status = workerFailure(error, signal);
+          throw error;
+        }
+      });
       const tokens = result.usage;
-      const sources = Array.isArray(result.sources) ? result.sources.filter(publicSource).slice(0, 12).map(({title, url}) => ({title, url})) : [];
-      if (typeof result.answer !== "string" || result.answer.length > 12000 || !sources.length) throw Error("No grounded policy answer");
+      const sources = Array.isArray(result.sources) ? result.sources.filter(publicSource).slice(0, sourceLimit).map(({title, url}) => ({title, url})) : [];
+      if (typeof result.answer !== "string" || !result.answer.trim() || result.answer.length > 12000 || !sources.length)
+        throw Error("No grounded result");
       if (tokens && [tokens.input, tokens.output, tokens.search].every(value => Number.isSafeInteger(value) && value >= 0))
         outcome = {status: "complete", cost: usdMicros(tokens.input, tokens.output, model) + tokens.search * 14_000,
           input: tokens.input, output: tokens.output, calls: 1, search: tokens.search};
       else outcome = {status: "complete", cost: null};
       return {answer: result.answer, sources, usage: {...metadata, ...outcome}};
     } catch {
-      return reply.code(502).send({error: "Policy research could not find verified sources for that product."});
+      if (outcome.status === "timeout") return reply.code(504).send({error: "The research request timed out."});
+      if (outcome.status === "cancelled") return reply.code(499).send({error: "Request cancelled."});
+      const error = metadata.kind === "policy" ? "Policy research could not find verified sources for that product."
+        : "Public search could not verify sources. Your on-device results remain available.";
+      return reply.code(502).send({error});
     } finally {await usage.finish(metadata, month, outcome);}
-  });
+  }
 }
