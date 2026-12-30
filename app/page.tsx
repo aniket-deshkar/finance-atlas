@@ -1015,6 +1015,8 @@ export default function Page() {
     setAssistantDraft(null);
     setAccountOpen(false);setCommandOpen(false);setQuickAddOpen(false);setChangesOpen(false);setBriefOpen(false);setUndoState(null);
     setAccountEdit(null);setBalanceAccount(null);setAccountDelete(null);setCardInspect3D(null);
+    // Keep the unlock form unavailable until the latest stored revision has loaded.
+    setExisting(undefined);
     readVault().then(setExisting).catch(() => setError("Could not refresh the local vault."));
   }
 
