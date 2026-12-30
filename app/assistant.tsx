@@ -393,14 +393,6 @@ export function Assistant({ledger, save, month, asOf, view, target, vaultKey, sc
       void send();
       return;
     }
-    if (cloudConfigured && !manualDevice) {
-      if (cloudStatus === "disconnected") setMessage("Sign in with Google above or in Settings to ask the cloud LLM.");
-      else if (cloudStatus === "loading") setMessage("Connecting to Cloud AI… Please try again in a moment.");
-      else if (cloudStatus === "error") setMessage(catalogError || "Cloud AI is unavailable right now.");
-      else if (catalog?.enabled === false) setMessage("Cloud AI is paused on this deployment (ATLAS_ENABLE_AI).");
-      else setMessage("No cloud LLM model is enabled on this deployment (ATLAS_CHAT_MODELS).");
-      return;
-    }
     if (action?.kind === "help") {
       setMessage(action.message);
       return;
