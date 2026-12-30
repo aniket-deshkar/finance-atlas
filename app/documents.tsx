@@ -2,7 +2,7 @@ import {useEffect, useMemo, useRef, useState} from "react";
 import {base64, decodeStatementFile, detectStatementAccount, download, importStatement, type Staged} from "../lib/files";
 import {merchantKey, readPdf, rowKey, statementCsvFromText, statementDraft, type DocumentKind, type ExtractedDocument} from "../lib/documents";
 import {rememberedCollections, suggestedCollection} from "../lib/finance-answers";
-import {field, minor, money, row, rows} from "../lib/ledger";
+import {field, minor, money, row, rows, type Ledger} from "../lib/ledger";
 import {commitDeviceUpdate, deviceRecord, prepareDeviceUpdate, readDeviceState} from "../lib/vault";
 import type {FeatureProps} from "./feature-ui";
 import {FileIntake, PdfUnlock} from "./file-intake";
