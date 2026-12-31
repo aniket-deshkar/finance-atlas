@@ -83,13 +83,15 @@ export function PlaceLookupControl({
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<PlaceSuggestion[]>([]);
   const [error, setError] = useState("");
+  const activeAbort = useRef<AbortController | null>(null);
+  const lastAutoQuery = useRef("");
 
   const effectiveQuery = (typedPlace || query).trim();
 
-  const runLookup = async (override?: string) => {
+  const runLookup = async (override?: string, opts: {autoSelectSingle?: boolean; fromTyping?: boolean} = {}) => {
     const clean = (override ?? effectiveQuery).trim();
     if (!clean) {
-      setError("Type a cafe, shop, or merchant name first (e.g. Corridor Seven Nagpur).");
+      if (!opts.fromTyping) setError("Type a cafe, shop, or merchant name first (e.g. Corridor Seven Nagpur).");
       return;
     }
     const cached = cachedPlaceForMerchant(ledger, clean);
@@ -99,30 +101,60 @@ export function PlaceLookupControl({
       setError("");
       return;
     }
+    activeAbort.current?.abort();
+    const controller = new AbortController();
+    activeAbort.current = controller;
     setBusy(true);
     setError("");
-    setResults([]);
+    if (!opts.fromTyping) setResults([]);
     try {
       const found = await searchPlacesForMerchant({
         query: clean,
         regionHint: region,
         apiKey,
         allowedCategories,
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
       });
+      if (controller.signal.aborted) return;
       setResults(found);
-      if (found.length === 1) {
+      if (found.length === 1 && opts.autoSelectSingle) {
         onSelect(found[0]);
         setResults([]);
-      } else if (!found.length) {
+      } else if (!found.length && !opts.fromTyping) {
         setError("No matching Google Places found for that merchant/place.");
       }
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : "Google Places lookup failed.");
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!mapsOn || disabled) return;
+    const target = effectiveQuery;
+    if (target.length < 3) {
+      activeAbort.current?.abort();
+      setResults([]);
+      setBusy(false);
+      lastAutoQuery.current = "";
+      return;
+    }
+    if (selected && target.toLowerCase() === selected.label.toLowerCase()) return;
+    if (target === lastAutoQuery.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastAutoQuery.current = target;
+      void runLookup(target, {autoSelectSingle: false, fromTyping: true});
+    }, 420);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveQuery, mapsOn, disabled, selected?.label, region]);
+
+  useEffect(() => () => {
+    activeAbort.current?.abort();
+  }, []);
 
   const useCurrentGps = () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -157,24 +189,27 @@ export function PlaceLookupControl({
   return <div className="stack">
     {mapsOn && <div className="filter-row">
       <label style={{flex: "1 1 220px"}}>
-        Place / cafe / city (Maps)
+        Search place on Google Maps {busy ? "· Searching…" : "(auto-searches as you type)"}
         <input
           type="text"
           value={typedPlace}
-          disabled={disabled || busy}
-          placeholder={query ? `Search "${query}"` : region ? `e.g. Cafe in ${region}` : "e.g. Cafe Coffee Day Nagpur"}
-          onChange={e => setTypedPlace(e.target.value)}
+          disabled={disabled}
+          placeholder={query ? `Auto-searching "${query}"…` : region ? `Start typing place in ${region}…` : "Start typing cafe, shop or city…"}
+          onChange={e => {
+            setTypedPlace(e.target.value);
+            if (selected) onClear?.();
+          }}
           onKeyDown={e => {
             if (e.key === "Enter") {
               e.preventDefault();
-              void runLookup(typedPlace || query);
+              void runLookup(typedPlace || query, {autoSelectSingle: true});
             }
           }}
         />
       </label>
     </div>}
     <div className="button-row">
-      {mapsOn && <button type="button" disabled={disabled || busy} onClick={() => void runLookup(typedPlace || query)}>
+      {mapsOn && <button type="button" disabled={disabled || busy} onClick={() => void runLookup(typedPlace || query, {autoSelectSingle: true})}>
         <Icon name="compass" /><span>{busy ? "Searching Places…" : "Find & show on map"}</span>
       </button>}
       <button type="button" disabled={disabled || busy} onClick={useCurrentGps}>
@@ -183,10 +218,14 @@ export function PlaceLookupControl({
       {selected && <StatusBadge dot tone="info">
         {selected.label}{selected.city ? ` · ${selected.city}` : ""}
       </StatusBadge>}
-      {selected && onClear && <button type="button" disabled={disabled} onClick={onClear}>Clear place</button>}
+      {selected && onClear && <button type="button" disabled={disabled} onClick={() => {
+        setTypedPlace("");
+        lastAutoQuery.current = "";
+        onClear();
+      }}>Clear place</button>}
     </div>
     {error && <small className="error" role="alert">{error}</small>}
-    {results.length > 0 && <div className="atlas-security-list">
+    {results.length > 0 && <div className="atlas-security-list" role="listbox" aria-label="Google Places suggestions">
       {results.map(item => <div key={item.placeId || item.label} className="atlas-security-subitem">
         <span>
           <strong>{item.label}</strong>
@@ -194,6 +233,8 @@ export function PlaceLookupControl({
           {item.categorySuggestion ? ` · Suggests ${item.categorySuggestion}` : ""}
         </span>
         <button type="button" disabled={disabled} onClick={() => {
+          lastAutoQuery.current = item.label;
+          setTypedPlace(item.label);
           onSelect(item);
           setResults([]);
           setError("");

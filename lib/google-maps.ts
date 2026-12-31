@@ -114,6 +114,8 @@ function extractCityFromAddress(address: string): string {
   return "";
 }
 
+const sessionPlaceSearchCache = new Map<string, PlaceSuggestion[]>();
+
 export async function searchPlacesForMerchant(params: {
   query: string;
   regionHint?: string;
@@ -123,6 +125,10 @@ export async function searchPlacesForMerchant(params: {
 }): Promise<PlaceSuggestion[]> {
   const textQuery = buildPlaceSearchQuery(params.query, params.regionHint);
   if (!textQuery || !params.apiKey.trim()) return [];
+  const allowed = params.allowedCategories ?? [];
+  const cacheKey = `${textQuery.toLowerCase()}|${allowed.join(",")}`;
+  const cached = sessionPlaceSearchCache.get(cacheKey);
+  if (cached) return cached;
 
   const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
     method: "POST",
@@ -158,8 +164,7 @@ export async function searchPlacesForMerchant(params: {
     throw new Error(payload?.error?.message || `Google Places lookup failed (HTTP ${response.status}).`);
   }
 
-  const allowed = params.allowedCategories ?? [];
-  return (payload?.places ?? []).flatMap(place => {
+  const mapped = (payload?.places ?? []).flatMap(place => {
     const placeId = (place.id || "").trim().slice(0, 160);
     const label = (place.displayName?.text || "").trim().slice(0, 160);
     if (!placeId || !label) return [];
@@ -178,6 +183,9 @@ export async function searchPlacesForMerchant(params: {
       categorySuggestion: mapGooglePlaceTypeToCategory(types, allowed),
     }];
   });
+  if (sessionPlaceSearchCache.size > 80) sessionPlaceSearchCache.clear();
+  sessionPlaceSearchCache.set(cacheKey, mapped);
+  return mapped;
 }
 
 export function collectMappedTransactions(
