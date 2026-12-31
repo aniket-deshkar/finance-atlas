@@ -76,6 +76,7 @@ export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAny
       sync: Boolean(cloud?.sync),
       recovery: Boolean(cloud?.recovery),
       pairing: Boolean(cloud?.pairing),
+      push: Boolean(cloud?.notifications?.pushEnabled),
       appCheckRequired: Boolean(requireAppCheck && verifyAppCheck),
       ...configFlags,
     },

@@ -17,7 +17,12 @@ import { enrollPasskey, getEnrolledPasskeys, passkeySupported, removePasskey, ty
 import { cloudConfigured, cloudConnected } from "../lib/cloud";
 import { deleteCloudRecoverySlot, readCloudRecoveryStatus, saveCloudRecoverySlot, type CloudRecoveryStatus } from "../lib/cloud-sync";
 import { appsScriptOtpTemplate, enrollAppsScriptRecovery, readAppsScriptConfig, removeAppsScriptConfig, revokeAppsScriptRecovery, type AppsScriptRecoveryConfig } from "../lib/apps-script-otp";
-import { googleWorkspaceAvailable, syncLedgerToGoogleCalendar } from "../lib/google-workspace";
+import { googleWorkspaceAvailable, syncFollowupsToGoogleTasks, syncLedgerToGoogleCalendar } from "../lib/google-workspace";
+import {
+  collectPushReminderSchedules, disableWebPushNotifications, dispatchWebPushReminders,
+  enableWebPushNotifications, readRemotePushStatus, selectDuePushSchedules,
+  syncRemotePushSchedules, webPushVapidKey, type PushStatusResponse
+} from "../lib/push-notifications";
 import { documentDigest, prepareDocument } from "./document-index";
 import { readPdf, rowKey, statementCsvFromText } from "../lib/documents";
 import {
@@ -853,8 +858,18 @@ export function SettingsExtras(props: FeatureProps & {
             setNotificationMessage(error instanceof Error ? error.message : "Google Calendar sync failed.");
           } finally {setSecurityBusy(false);}
         }}><Icon name="schedule" /><span>Sync Google Calendar (private)</span></button>}
+        {googleWorkspaceAvailable() && <button type="button" disabled={busy || securityBusy} onClick={async () => {
+          setSecurityBusy(true);setNotificationMessage("");
+          try {
+            const res = await syncFollowupsToGoogleTasks(ledger, asOf, {hideAmounts: true}, AbortSignal.timeout(45_000));
+            setNotificationMessage(`Synced ${res.created} new, ${res.updated} updated follow-up tasks to Google Tasks (${res.email || "Google"}).`);
+          } catch (error) {
+            setNotificationMessage(error instanceof Error ? error.message : "Google Tasks sync failed.");
+          } finally {setSecurityBusy(false);}
+        }}><Icon name="check" /><span>Sync Google Tasks</span></button>}
         <button disabled={busy || !cfg.notifications} onClick={() => save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), notifications: false}}}))}><Icon name="eyeOff" /><span>Pause system reminders</span></button></div>
       {notificationMessage && <p className="muted">{notificationMessage}</p>}
+      <WebPushReminderControls ledger={ledger} asOf={asOf} busy={busy} save={save} />
     </Panel>}
     {section === "tools" && <><Panel title="Categories & quick entry" subtitle="Organize spending groups and 1-click entry templates." action={<div className="button-row"><button onClick={() => setCategory(true)}><Icon name="plus" /><span>Add / merge category</span></button><button className="primary" onClick={() => setTemplate(true)}><Icon name="plus" /><span>Add template</span></button></div>}>
       <div className="atlas-cat-pills" aria-label="Expense categories">{ledger.categories.expense.map((c, idx) => <span className="atlas-cat-pill" data-tone={catTones[idx % catTones.length]} key={c}>{c}</span>)}</div>
@@ -1157,4 +1172,140 @@ export function SettingsExtras(props: FeatureProps & {
       <Input name="confirmPassphrase" label="Confirm new passphrase" type="password" maxLength={128} />
     </Editor>}
   </>;
+}
+
+function WebPushReminderControls({ledger, asOf, busy, save}: {
+  ledger: Ledger;
+  asOf: string;
+  busy: boolean;
+  save: FeatureProps["save"];
+}) {
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState("");
+  const [pushError, setPushError] = useState("");
+  const [remoteStatus, setRemoteStatus] = useState<PushStatusResponse | null>(null);
+
+  const daily = settingsV6(ledger);
+  const webPushOptIn = daily.webPush === true;
+  const hideAmounts = daily.hideIcsAmounts === true;
+  const schedules = useMemo(() => collectPushReminderSchedules(ledger, asOf, {hideAmounts}), [ledger, asOf, hideAmounts]);
+  const dueNow = useMemo(() => selectDuePushSchedules(schedules, asOf), [schedules, asOf]);
+
+  useEffect(() => {
+    let active = true;
+    if (!cloudConfigured || !cloudConnected()) {setRemoteStatus(null);return;}
+    void readRemotePushStatus(AbortSignal.timeout(10_000)).then(status => {
+      if (active) setRemoteStatus(status);
+    }).catch(() => {});
+    return () => {active = false;};
+  }, [ledger.revision]);
+
+  const refreshStatus = async () => {
+    if (!cloudConfigured || !cloudConnected()) return;
+    const status = await readRemotePushStatus(AbortSignal.timeout(10_000)).catch(() => null);
+    if (status) setRemoteStatus(status);
+  };
+
+  return <div className="stack section-gap">
+    <hr />
+    <div>
+      <strong>Web Push (FCM) &amp; Multi-Device Reminders</strong>
+      <p className="muted">
+        {dueNow.length} due or upcoming alert(s) out of {schedules.length} 30-day reminder schedule(s).
+        {remoteStatus ? ` Remote devices registered: ${remoteStatus.registeredDevices} · synced schedules: ${remoteStatus.schedulesCount}.` : ""}
+      </p>
+      {!webPushVapidKey && cloudConfigured && <p className="muted">
+        Browser system notifications work while Finance Atlas is open. Add `NEXT_PUBLIC_FIREBASE_VAPID_KEY` at build time to enable background FCM Web Push delivery across closed tabs.
+      </p>}
+    </div>
+    <label className="checkbox">
+      <input
+        type="checkbox"
+        checked={hideAmounts}
+        disabled={busy || pushBusy}
+        onChange={e => void save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), hideIcsAmounts: e.target.checked}}}))}
+      />
+      <span>Mask ₹ amounts in push reminders &amp; .ics exports</span>
+    </label>
+    <div className="button-row">
+      <button type="button" className="primary" disabled={busy || pushBusy} onClick={async () => {
+        setPushBusy(true);setPushMessage("");setPushError("");
+        try {
+          const result = await enableWebPushNotifications(ledger, asOf, AbortSignal.timeout(20_000));
+          await save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), notifications: true, webPush: true}}}));
+          await refreshStatus();
+          setPushMessage(result.mode === "fcm"
+            ? `Web Push active (${result.registeredDevices} device(s), ${result.schedulesCount} reminder schedules synced).`
+            : `Browser notifications enabled${result.schedulesCount ? ` and ${result.schedulesCount} schedules synced to Cloud` : ""}.`);
+        } catch (err) {
+          setPushError(err instanceof Error ? err.message : "Could not enable Web Push notifications.");
+        } finally {setPushBusy(false);}
+      }}>
+        <Icon name="bell" /><span>{pushBusy ? "Updating…" : webPushOptIn ? "Refresh Web Push" : "Enable Web Push"}</span>
+      </button>
+      {cloudConfigured && cloudConnected() && <>
+        <button type="button" disabled={busy || pushBusy} onClick={async () => {
+          setPushBusy(true);setPushMessage("");setPushError("");
+          try {
+            const res = await syncRemotePushSchedules(ledger, asOf, AbortSignal.timeout(15_000));
+            await refreshStatus();
+            setPushMessage(`Synced ${res.schedulesCount} minimal reminder schedule(s) without raw ledger data.`);
+          } catch (err) {
+            setPushError(err instanceof Error ? err.message : "Could not sync reminder schedules.");
+          } finally {setPushBusy(false);}
+        }}>
+          <Icon name="refresh" /><span>Sync schedules</span>
+        </button>
+        <button type="button" disabled={busy || pushBusy} onClick={async () => {
+          setPushBusy(true);setPushMessage("");setPushError("");
+          try {
+            const res = await dispatchWebPushReminders({test: true}, AbortSignal.timeout(15_000));
+            if (res.skippedReason === "no_registered_devices" && typeof Notification !== "undefined" && Notification.permission === "granted") {
+              new Notification("Finance Atlas · Browser reminder active", {
+                body: `${dueNow.length} due/upcoming reminder(s) tracked on this device.`,
+                tag: "finance-atlas-test-local",
+              });
+              setPushMessage("Displayed local browser test notification (register FCM VAPID key for background multi-device push).");
+            } else if (res.skippedReason) {
+              setPushMessage(`Push dispatch skipped (${res.skippedReason}).`);
+            } else {
+              setPushMessage(`Dispatched test push to ${res.sent} registered device(s).`);
+            }
+          } catch (err) {
+            setPushError(err instanceof Error ? err.message : "Could not send test push.");
+          } finally {setPushBusy(false);}
+        }}>
+          <Icon name="send" /><span>Test notification</span>
+        </button>
+        <button type="button" disabled={busy || pushBusy} onClick={async () => {
+          setPushBusy(true);setPushMessage("");setPushError("");
+          try {
+            const res = await dispatchWebPushReminders({asOf}, AbortSignal.timeout(15_000));
+            if (res.skippedReason === "nothing_due") setPushMessage("No reminders match today's due or offset window.");
+            else if (res.skippedReason) setPushMessage(`Due dispatch skipped (${res.skippedReason}). ${dueNow.length} local reminder(s) ready in Atlas Brief.`);
+            else setPushMessage(`Dispatched push alert for ${res.dueCount} due reminder(s) to ${res.sent} device(s).`);
+          } catch (err) {
+            setPushError(err instanceof Error ? err.message : "Could not dispatch due reminders.");
+          } finally {setPushBusy(false);}
+        }}>
+          <Icon name="schedule" /><span>Dispatch due now</span>
+        </button>
+      </>}
+      {webPushOptIn && <button type="button" disabled={busy || pushBusy} onClick={async () => {
+        setPushBusy(true);setPushMessage("");setPushError("");
+        try {
+          await disableWebPushNotifications(AbortSignal.timeout(10_000));
+          await save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), webPush: false}}}));
+          await refreshStatus();
+          setPushMessage("Removed Web Push device registration.");
+        } catch (err) {
+          setPushError(err instanceof Error ? err.message : "Could not disable Web Push.");
+        } finally {setPushBusy(false);}
+      }}>
+        <Icon name="eyeOff" /><span>Disable Web Push</span>
+      </button>}
+    </div>
+    {pushMessage && <p role="status" className="notice">{pushMessage}</p>}
+    {pushError && <p role="alert" className="error">{pushError}</p>}
+  </div>;
 }

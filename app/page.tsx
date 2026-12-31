@@ -8,7 +8,7 @@ import {
   type Account, type EntryKind, type Ledger
 } from "../lib/ledger";
 import { clearUnlockGuard, decryptVault, deriveKey, forgetSession, hasPinSlot, hasRecoverySlot, installVault, preference, readUnlockGuard, readVault, recordUnlockFailure, rekeyVaultPassphrase, rememberSession, rememberSessionKey, resumeSession, saveSnapshot, saveVault, unlockWithPin, unlockWithRecoveryKey, unwrapRecoveryShare, type Envelope } from "../lib/vault";
-import { cloudConfigured, connectCloud, disconnectCloud, getCloudUser, restoreCloudConnection, resumeWebCloudSignIn, watchCloudConnection, type CloudIdentity } from "../lib/cloud";
+import { cloudConfigured, cloudConnected, connectCloud, disconnectCloud, getCloudUser, restoreCloudConnection, resumeWebCloudSignIn, watchCloudConnection, type CloudIdentity } from "../lib/cloud";
 import { getEnrolledPasskeys, unlockWithPasskey } from "../lib/passkey";
 import { claimCloudRecoverySlot, deleteCloudRecoverySlot, fetchSnapshot, readCloudRecoveryStatus, readHead, type CloudHead } from "../lib/cloud-sync";
 import { readAppsScriptConfig, readLatestAppsScriptConfig, removeAppsScriptConfig, requestAppsScriptOtp, revokeAppsScriptRecovery, verifyAppsScriptOtp, type AppsScriptRecoveryConfig } from "../lib/apps-script-otp";
@@ -42,6 +42,8 @@ import {
   exportLedgerToGoogleSheet, exportReportToGoogleDoc, fetchGmailBankAlerts, googleWorkspaceAvailable,
   syncFollowupsToGoogleTasks, syncLedgerToGoogleCalendar, uploadDriveBackup, type DriveBackupLocation
 } from "../lib/google-workspace";
+import {collectPushReminderSchedules, selectDuePushSchedules, syncRemotePushSchedules} from "../lib/push-notifications";
+import {fetchRemoteFeatureFlags, initFirebasePerformance} from "../lib/firebase-enhancements";
 import {serializeEnvelope} from "../lib/vault";
 import {PageBrief} from "./page-brief";
 import {WorkspaceAtmosphere} from "./workspace-atmosphere";
@@ -498,19 +500,39 @@ export default function Page() {
     if (JSON.stringify(matched) !== JSON.stringify(session.ledger)) void save(() => matched);
   }, [session, clockDay]);
   useEffect(() => {
+    if (!session) return;
+    void initFirebasePerformance();
+    void fetchRemoteFeatureFlags();
+  }, [session?.envelope.salt]);
+  useEffect(() => {
     if (!session || !settingsV6(session.ledger).notifications || typeof Notification === "undefined" || Notification.permission !== "granted") return;
     let live = true;
     const notify = async () => {
       const day = today(), last = await preference<string>("last-reminder-day");
       if (!live || last === day) return;
+      const dailyCfg = settingsV6(session.ledger);
+      const schedules = collectPushReminderSchedules(session.ledger, day, {hideAmounts: dailyCfg.hideIcsAmounts === true});
+      const dueSchedules = selectDuePushSchedules(schedules, day);
+      if (dailyCfg.webPush === true && cloudConnected()) {
+        void syncRemotePushSchedules(session.ledger, day).catch(() => {});
+      }
       const period = displayPeriod(session.ledger, currentMonth(session.ledger, day), day);
       const snoozed = snoozedAttention(session.ledger, day);
-      const hasDue = settingsV6(session.ledger).reminders !== false && obligations(session.ledger, period.start, day, day)
+      const hasDue = dailyCfg.reminders !== false && obligations(session.ledger, period.start, day, day)
         .some(item => item.impact === "out" && !snoozed.has("due:" + item.id));
       const hasPersonal = personalReminders(session.ledger).some(item => item.date <= day && !snoozed.has(item.id));
-      if (!hasDue && !hasPersonal) return;
+      if (!hasDue && !hasPersonal && !dueSchedules.length) return;
       if (live) {
-        new Notification("Finance Atlas reminder", {body: "Open Atlas Brief to review your due payments and reminders.", tag: "finance-atlas-dues"});
+        const count = dueSchedules.length;
+        new Notification(
+          count ? `Finance Atlas · ${count} reminder${count === 1 ? "" : "s"} due` : "Finance Atlas reminder",
+          {
+            body: count
+              ? dueSchedules.slice(0, 2).map(s => `${s.title} (${s.dueDate})`).join(" · ")
+              : "Open Atlas Brief to review your due payments and reminders.",
+            tag: "finance-atlas-dues",
+          }
+        );
         await preference("last-reminder-day", day);
       }
     };

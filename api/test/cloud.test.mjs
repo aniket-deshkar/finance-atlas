@@ -358,6 +358,7 @@ test("/v1/config exposes feature flags and requireAppCheck enforces X-Firebase-A
       recovery: true,
       pairing: false,
       appCheckRequired: true,
+      push: false,
       multiUser: true,
     },
   });
@@ -373,4 +374,120 @@ test("/v1/config exposes feature flags and requireAppCheck enforces X-Firebase-A
   const validHeader = await app.inject({url: "/v1/sync/head", headers: {...owner, "x-firebase-appcheck": "valid-appcheck-token"}});
   assert.equal(validHeader.statusCode, 200);
   assert.deepEqual(validHeader.json(), {head: null});
+});
+
+test("Web Push token registration, minimal schedules, and due dispatch are owner-scoped", async t => {
+  const tokensByUid = new Map();
+  const schedulesByUid = new Map();
+  const dispatched = [];
+  const notifications = {
+    pushEnabled: true,
+    async status(uid) {
+      return {
+        pushEnabled: true,
+        registeredDevices: (tokensByUid.get(uid) || []).length,
+        schedulesCount: (schedulesByUid.get(uid)?.items || []).length,
+        updatedAt: schedulesByUid.get(uid)?.updatedAt ?? null,
+        lastDispatchedAt: schedulesByUid.get(uid)?.lastDispatchedAt ?? null,
+      };
+    },
+    async registerToken({token, userAgent}, uid) {
+      const list = (tokensByUid.get(uid) || []).filter(item => item.token !== token);
+      const updatedAt = "2026-12-31T08:00:00.000Z";
+      list.push({token, userAgent, updatedAt});
+      tokensByUid.set(uid, list);
+      return {registeredDevices: list.length, updatedAt};
+    },
+    async removeToken(token, uid) {
+      if (token === "*") {
+        const count = (tokensByUid.get(uid) || []).length;
+        tokensByUid.delete(uid);
+        return {removed: count};
+      }
+      const next = (tokensByUid.get(uid) || []).filter(item => item.token !== token);
+      tokensByUid.set(uid, next);
+      return {removed: 1};
+    },
+    async saveSchedules(items, uid) {
+      const updatedAt = "2026-12-31T08:01:00.000Z";
+      schedulesByUid.set(uid, {items, updatedAt});
+      return {schedulesCount: items.length, updatedAt};
+    },
+    async dispatch({test: isTest, asOf}, uid) {
+      const devices = tokensByUid.get(uid) || [];
+      const items = schedulesByUid.get(uid)?.items || [];
+      const day = asOf || "2026-12-31";
+      const due = isTest ? [] : items.filter(item => {
+        const diff = Math.round((Date.parse(item.dueDate + "T00:00:00Z") - Date.parse(day + "T00:00:00Z")) / 86_400_000);
+        return (diff <= 0 && diff >= -30) || item.offsets.includes(diff);
+      });
+      if (!devices.length) return {sent: 0, failed: 0, registeredDevices: 0, dueCount: due.length, skippedReason: "no_registered_devices"};
+      if (!isTest && !due.length) return {sent: 0, failed: 0, registeredDevices: devices.length, dueCount: 0, skippedReason: "nothing_due"};
+      dispatched.push({uid, isTest, dueCount: due.length, tokens: devices.map(d => d.token)});
+      return {sent: devices.length, failed: 0, registeredDevices: devices.length, dueCount: due.length};
+    },
+  };
+
+  const app = await createApi({
+    ownerUid: "owner",
+    verifyToken: async token => ({uid: token.startsWith("a") ? "owner" : "other"}),
+    storage: {read: async () => null},
+    rateLimitEnabled: false,
+    cloud: {
+      sync: {head: async () => null, read: async () => null, put: async () => ({status: "saved"})},
+      notifications,
+    },
+  });
+  t.after(() => app.close());
+
+  assert.equal((await app.inject({url: "/v1/notifications/status", headers: other})).statusCode, 403);
+
+  const cfg = await app.inject({url: "/v1/config"});
+  assert.equal(cfg.json().features.push, true);
+
+  const reg = await app.inject({
+    method: "PUT",
+    url: "/v1/notifications/token",
+    headers: owner,
+    payload: {token: "fcm-registration-token-0123456789", userAgent: "Chrome Test"},
+  });
+  assert.equal(reg.statusCode, 200);
+  assert.equal(reg.json().registeredDevices, 1);
+
+  const badSchedule = await app.inject({
+    method: "PUT",
+    url: "/v1/notifications/schedules",
+    headers: owner,
+    payload: {items: [{id: "bad", title: "Bad date", dueDate: "2026-02-31", kind: "bill", offsets: [0]}]},
+  });
+  assert.equal(badSchedule.statusCode, 400);
+
+  const saveSched = await app.inject({
+    method: "PUT",
+    url: "/v1/notifications/schedules",
+    headers: owner,
+    payload: {
+      items: [
+        {id: "due-1", title: "Upcoming rent", dueDate: "2026-12-31", kind: "personal", offsets: [0, 3]},
+        {id: "due-2", title: "Upcoming insurance", dueDate: "2027-01-03", kind: "bill", offsets: [0, 3]},
+        {id: "later-3", title: "Far future bill", dueDate: "2027-01-20", kind: "bill", offsets: [0, 3]},
+      ],
+    },
+  });
+  assert.equal(saveSched.statusCode, 200);
+  assert.equal(saveSched.json().schedulesCount, 3);
+
+  const testPush = await app.inject({method: "POST", url: "/v1/notifications/dispatch", headers: owner, payload: {test: true}});
+  assert.equal(testPush.statusCode, 200);
+  assert.equal(testPush.json().sent, 1);
+
+  const duePush = await app.inject({method: "POST", url: "/v1/notifications/dispatch", headers: owner, payload: {asOf: "2026-12-31"}});
+  assert.equal(duePush.statusCode, 200);
+  assert.equal(duePush.json().dueCount, 2);
+  assert.equal(duePush.json().sent, 1);
+  assert.equal(dispatched.length, 2);
+
+  const del = await app.inject({method: "DELETE", url: "/v1/notifications/token", headers: owner, payload: {token: "*"}});
+  assert.equal(del.statusCode, 200);
+  assert.equal((await app.inject({url: "/v1/notifications/status", headers: owner})).json().registeredDevices, 0);
 });

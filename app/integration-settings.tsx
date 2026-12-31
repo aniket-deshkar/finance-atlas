@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Switch } from "@chakra-ui/react";
 import { StatusBadge } from "./components-21st";
 import { Panel, type FeatureProps } from "./feature-ui";
 import { row } from "../lib/ledger";
+import { fetchRemoteFeatureFlags, type RemoteFeatureFlags } from "../lib/firebase-enhancements";
 import { serializeEnvelope, type Envelope } from "../lib/vault";
 import {
   authorizeGoogleWorkspace, calendarScope, disconnectGoogleWorkspace, driveAppDataScope,
@@ -34,6 +35,13 @@ export function IntegrationSettings({
   const [error, setError] = useState("");
   const [docUrl, setDocUrl] = useState("");
   const [sheetUrl, setSheetUrl] = useState("");
+  const [remoteFlags, setRemoteFlags] = useState<{fetched: boolean; flags: RemoteFeatureFlags} | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchRemoteFeatureFlags().then(res => {if (active) setRemoteFlags(res);});
+    return () => {active = false;};
+  }, []);
 
   const available = googleWorkspaceAvailable();
   const status = available ? googleWorkspaceStatus() : null;
@@ -82,6 +90,7 @@ export function IntegrationSettings({
       <p className="muted">
         Finance Atlas requests only narrow service scopes (`calendar.app.created`, `tasks`, `drive.appdata` / `drive.file`, `gmail.readonly`, `spreadsheets`, `documents`) in an in-memory popup session. OAuth tokens never leave your device.
         {preferredWorkspaceEmail ? ` Preferred Workspace hint: ${preferredWorkspaceEmail}.` : ""}
+        {remoteFlags ? ` · Remote Config (${remoteFlags.fetched ? "live" : "defaults"}): Workspace ${remoteFlags.flags.workspaceEnabled ? "on" : "off"}, Push ${remoteFlags.flags.pushEnabled ? "on" : "off"}.` : ""}
       </p>
       <div className="button-row">
         <button

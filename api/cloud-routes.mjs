@@ -50,7 +50,7 @@ export function filterAnalysis(result, input) {
   });
 }
 
-export function registerCloudRoutes(app, owner, {sync, pairing, recovery, analyze, reserveAnalysis}) {
+export function registerCloudRoutes(app, owner, {sync, pairing, recovery, notifications, analyze, reserveAnalysis}) {
   app.addContentTypeParser("application/octet-stream", {parseAs: "buffer"}, (_request, body, done) => done(null, body));
   app.get("/v1/sync/head", {onRequest: owner}, async request => ({head: await sync.head(request.userUid)}));
   app.get("/v1/sync/snapshots/:revision", {onRequest: owner}, async (request, reply) => {
@@ -133,6 +133,54 @@ export function registerCloudRoutes(app, owner, {sync, pairing, recovery, analyz
     app.delete("/v1/recovery/slot", {onRequest: owner}, async request => {
       await recovery.remove(request.userUid);
       return {ok: true};
+    });
+  }
+
+  if (notifications) {
+    app.get("/v1/notifications/status", {onRequest: owner}, async request => notifications.status(request.userUid));
+    app.put("/v1/notifications/token", {onRequest: owner, bodyLimit: 4096}, async (request, reply) => {
+      const {token, userAgent} = request.body || {};
+      if (typeof token !== "string" || token.trim().length < 20 || token.trim().length > 512)
+        return reply.code(400).send({error: "Invalid notification registration token."});
+      if (userAgent !== undefined && (typeof userAgent !== "string" || userAgent.length > 200))
+        return reply.code(400).send({error: "Invalid device label."});
+      return notifications.registerToken({token: token.trim(), userAgent: userAgent || ""}, request.userUid);
+    });
+    app.delete("/v1/notifications/token", {onRequest: owner, bodyLimit: 2048}, async (request, reply) => {
+      const {token} = request.body || {};
+      if (token !== undefined && (typeof token !== "string" || token.length > 512))
+        return reply.code(400).send({error: "Invalid notification token."});
+      return notifications.removeToken(token ? token.trim() : "*", request.userUid);
+    });
+    app.put("/v1/notifications/schedules", {onRequest: owner, bodyLimit: 65_536}, async (request, reply) => {
+      const {items} = request.body || {};
+      if (!Array.isArray(items) || items.length > 100)
+        return reply.code(400).send({error: "Provide up to 100 reminder schedules."});
+      const valid = items.every(item =>
+        item && typeof item === "object" && !Array.isArray(item) &&
+        typeof item.id === "string" && item.id.trim().length > 0 && item.id.length <= 120 &&
+        typeof item.title === "string" && item.title.trim().length > 0 && item.title.length <= 120 &&
+        validIsoDate(item.dueDate) &&
+        typeof item.kind === "string" && item.kind.length > 0 && item.kind.length <= 40 &&
+        Array.isArray(item.offsets) && item.offsets.length <= 5 &&
+        item.offsets.every(n => Number.isInteger(n) && n >= 0 && n <= 30)
+      );
+      if (!valid) return reply.code(400).send({error: "Invalid reminder schedule entries."});
+      return notifications.saveSchedules(items.map(item => ({
+        id: item.id.trim(),
+        title: item.title.trim(),
+        dueDate: item.dueDate,
+        kind: item.kind.trim(),
+        offsets: [...new Set(item.offsets)].sort((a, b) => a - b),
+      })), request.userUid);
+    });
+    app.post("/v1/notifications/dispatch", {onRequest: owner, bodyLimit: 2048, config: {rateLimit: {max: 15, timeWindow: "1 minute"}}}, async (request, reply) => {
+      const {test, asOf} = request.body || {};
+      if (test !== undefined && typeof test !== "boolean")
+        return reply.code(400).send({error: "Invalid dispatch request."});
+      if (asOf !== undefined && !validIsoDate(asOf))
+        return reply.code(400).send({error: "Invalid reminder dispatch date."});
+      return notifications.dispatch({test: Boolean(test), asOf}, request.userUid);
     });
   }
 

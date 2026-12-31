@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {parseAssistantAction} from "../lib/assistant-actions.ts";
 import {conversationMemory, removeThread, selectThread, startNewThread, withActiveTurns} from "../lib/conversation-memory.ts";
+import {collectPushReminderSchedules, selectDuePushSchedules} from "../lib/push-notifications.ts";
 import {blank} from "../lib/ledger.ts";
 
 const asOf = "2026-12-16";
@@ -89,4 +90,24 @@ test("drafts approval-gated Google Workspace actions while leaving Workspace que
   assert.deepEqual(parseAssistantAction("Back up my encrypted vault to Google Drive", ledger, asOf)?.action, "driveBackup");
   assert.deepEqual(parseAssistantAction("Scan my Gmail for recent bank alerts", ledger, asOf)?.action, "gmailScan");
   assert.equal(parseAssistantAction("How does Gmail sync work?", ledger, asOf), null);
+});
+
+test("collects masked push reminder schedules and matches due + offset dates", () => {
+  const withReminders = {
+    ...ledger,
+    settings: {
+      ...ledger.settings,
+      integrations: {calendarReminderOffsets: [0, 3]},
+      personalReminders: [
+        {id: "rem-due", title: "Pay rent ₹15,000", date: "2026-12-16"},
+        {id: "rem-soon", title: "Renew policy ₹4,500", date: "2026-12-19"},
+        {id: "rem-later", title: "Later item", date: "2026-12-28"},
+      ],
+    },
+  };
+  const masked = collectPushReminderSchedules(withReminders, asOf, {hideAmounts: true});
+  assert.equal(masked.length, 3);
+  assert.ok(masked.every(item => !item.title.includes("₹")));
+  const due = selectDuePushSchedules(masked, asOf);
+  assert.deepEqual(due.map(d => d.dueDate).sort(), ["2026-12-16", "2026-12-19"]);
 });

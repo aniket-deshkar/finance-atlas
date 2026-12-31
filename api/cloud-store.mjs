@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 
-export function createCloud({db, ownerUid, projectScope, bucket, mintToken, analyze}) {
+export function createCloud({db, ownerUid, projectScope, bucket, mintToken, analyze, sendMulticast}) {
   const userRoot = uid => db.collection("atlasCloud").doc(uid || ownerUid);
   const analysisRoot = db.collection("atlasProject").doc(projectScope || ownerUid || "default");
   const pairings = db.collection("atlasPairings");
@@ -120,6 +120,109 @@ export function createCloud({db, ownerUid, projectScope, bucket, mintToken, anal
       if (used >= 5) return false;
       tx.set(analysisRoot, {analysisUsage: {day, used: used + 1, ids: runId ? [...ids, runId] : ids}}, {merge: true});
       return true;
-    })
+    }),
+    notifications: {
+      pushEnabled: Boolean(sendMulticast),
+      async status(uid) {
+        const root = userRoot(uid);
+        const [tokensSnap, scheduleSnap] = await Promise.all([
+          root.collection("pushTokens").get(),
+          root.collection("notifications").doc("schedules").get(),
+        ]);
+        const scheduleData = scheduleSnap.data();
+        return {
+          pushEnabled: Boolean(sendMulticast),
+          registeredDevices: tokensSnap.docs.length,
+          schedulesCount: Array.isArray(scheduleData?.items) ? scheduleData.items.length : 0,
+          updatedAt: scheduleData?.updatedAt ?? null,
+          lastDispatchedAt: scheduleData?.lastDispatchedAt ?? null,
+        };
+      },
+      async registerToken({token, userAgent}, uid) {
+        const col = userRoot(uid).collection("pushTokens");
+        const id = createHash("sha256").update(token).digest("hex");
+        const now = new Date().toISOString();
+        await col.doc(id).set({token, userAgent: userAgent || "", updatedAt: now});
+        const snap = await col.get();
+        if (snap.docs.length > 10) {
+          const oldest = [...snap.docs]
+            .sort((a, b) => String(a.get("updatedAt") || "").localeCompare(String(b.get("updatedAt") || "")))
+            .slice(0, snap.docs.length - 10);
+          await Promise.all(oldest.map(doc => doc.ref.delete().catch(() => {})));
+        }
+        return {registeredDevices: Math.min(snap.docs.length, 10), updatedAt: now};
+      },
+      async removeToken(token, uid) {
+        const col = userRoot(uid).collection("pushTokens");
+        if (!token || token === "*") {
+          const snap = await col.get();
+          await Promise.all(snap.docs.map(doc => doc.ref.delete()));
+          return {removed: snap.docs.length};
+        }
+        const id = createHash("sha256").update(token).digest("hex");
+        await col.doc(id).delete();
+        return {removed: 1};
+      },
+      async saveSchedules(items, uid) {
+        const updatedAt = new Date().toISOString();
+        await userRoot(uid).collection("notifications").doc("schedules").set({items, updatedAt}, {merge: true});
+        return {schedulesCount: items.length, updatedAt};
+      },
+      async dispatch({test = false, asOf}, uid) {
+        const root = userRoot(uid);
+        const [tokensSnap, scheduleSnap] = await Promise.all([
+          root.collection("pushTokens").get(),
+          root.collection("notifications").doc("schedules").get(),
+        ]);
+        const docs = tokensSnap.docs.map(d => ({ref: d.ref, token: d.get("token")})).filter(d => typeof d.token === "string" && d.token);
+        const items = Array.isArray(scheduleSnap.data()?.items) ? scheduleSnap.data().items : [];
+        const day = asOf || new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit"}).format(new Date());
+        const dueItems = test ? [] : items.filter(item => {
+          const diff = Math.round((Date.parse(item.dueDate + "T00:00:00Z") - Date.parse(day + "T00:00:00Z")) / 86_400_000);
+          return (diff <= 0 && diff >= -30) || (Array.isArray(item.offsets) && item.offsets.includes(diff));
+        });
+        if (!docs.length) {
+          return {sent: 0, failed: 0, registeredDevices: 0, dueCount: dueItems.length, skippedReason: "no_registered_devices"};
+        }
+        if (!sendMulticast) {
+          return {sent: 0, failed: 0, registeredDevices: docs.length, dueCount: dueItems.length, skippedReason: "messaging_not_configured"};
+        }
+        if (!test && !dueItems.length) {
+          return {sent: 0, failed: 0, registeredDevices: docs.length, dueCount: 0, skippedReason: "nothing_due"};
+        }
+        const payload = test
+          ? {
+              title: "Finance Atlas · Push notifications active",
+              body: "Web Push notifications are ready for upcoming bills, EMIs, and personal reminders.",
+              tag: "finance-atlas-test",
+              link: "/#/data-settings",
+            }
+          : {
+              title: `Finance Atlas · ${dueItems.length} reminder${dueItems.length === 1 ? "" : "s"} due`,
+              body: dueItems.slice(0, 3).map(item => `${item.title} (${item.dueDate})`).join(" · "),
+              tag: `finance-atlas-due-${day}`,
+              link: "/#/daily-hub",
+            };
+        const response = await sendMulticast(docs.map(d => d.token), payload);
+        const responses = Array.isArray(response?.responses) ? response.responses : [];
+        let sent = Number(response?.successCount ?? 0);
+        let failed = Number(response?.failureCount ?? 0);
+        if (!responses.length && typeof response?.successCount !== "number") {
+          sent = docs.length;
+          failed = 0;
+        }
+        const staleCodes = new Set(["messaging/registration-token-not-registered", "messaging/invalid-registration-token"]);
+        await Promise.all(responses.map((res, idx) => {
+          const code = res?.error?.code;
+          if (!res?.success && code && staleCodes.has(code) && docs[idx]?.ref) {
+            return docs[idx].ref.delete().catch(() => {});
+          }
+          return undefined;
+        }));
+        const lastDispatchedAt = new Date().toISOString();
+        await root.collection("notifications").doc("schedules").set({lastDispatchedAt}, {merge: true});
+        return {sent, failed, registeredDevices: docs.length, dueCount: dueItems.length, lastDispatchedAt};
+      },
+    },
   };
 }

@@ -2,6 +2,7 @@ import { initializeApp } from "firebase-admin/app";
 import { getAppCheck } from "firebase-admin/app-check";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
+import { getMessaging } from "firebase-admin/messaging";
 import { Storage } from "@google-cloud/storage";
 import { GoogleAuth } from "google-auth-library";
 import { randomUUID } from "node:crypto";
@@ -66,9 +67,19 @@ const projectScope = "project-" + projectId;
 const usage = createUsage(db, projectScope, maxSpend);
 const cloudAi = process.env.ATLAS_ENABLE_AI === "true" && client;
 const analysisModel = catalog.find(model => model.enabled && model.provider === "Vertex AI" && model.id === process.env.ATLAS_ANALYSIS_MODEL);
+const messaging = getMessaging(firebase);
 const cloud = process.env.ATLAS_SYNC_BUCKET ? createCloud({
   db, ownerUid, projectScope, bucket: new Storage({projectId}).bucket(process.env.ATLAS_SYNC_BUCKET),
   mintToken: uid => auth.createCustomToken(uid || ownerUid),
+  sendMulticast: async (tokens, payload) => messaging.sendEachForMulticast({
+    tokens,
+    notification: {title: payload.title, body: payload.body},
+    data: {url: payload.link || "/#/daily-hub", tag: payload.tag || "finance-atlas-reminder"},
+    webpush: {
+      notification: {title: payload.title, body: payload.body, tag: payload.tag || "finance-atlas-reminder"},
+      fcmOptions: {link: payload.link || "/#/daily-hub"},
+    },
+  }),
   analyze: cloudAi && analysisModel ? async (summary, runId, signal, uid) => {
     const estimate = Math.ceil((Buffer.byteLength(JSON.stringify(summary)) + 4000) * 2 * analysisModel.input + 1500 * analysisModel.output);
     const run = {id: runId ?? randomUUID(), model: analysisModel.id, reasoning: "Worker default", estimate, kind: "analysis"};

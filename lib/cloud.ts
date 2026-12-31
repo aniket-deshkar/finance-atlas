@@ -43,6 +43,11 @@ async function getCloudAuth() {
   return sdk;
 }
 
+export async function getCloudFirebaseApp() {
+  const {client} = await getCloudAuth();
+  return client.app;
+}
+
 function toUrlBase64(bytes: Uint8Array) {
   return base64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
