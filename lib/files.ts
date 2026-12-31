@@ -1,4 +1,5 @@
 import { field, importLedger, minor, row, rows, validDate, type Entry, type Ledger, type Row } from "./ledger.ts";
+import {extractTransactionReference} from "./alert-parser.ts";
 import {desktopDownload, isDesktop} from "./desktop.ts";
 import { matchRecordedBills, validateFinance } from "./finance.ts";
 import {downloadOnAndroid, isAndroid} from "./android.ts";
@@ -263,6 +264,16 @@ export function inferStatementRowSuggestion(item: Staged, ledger: Ledger): {
   return null;
 }
 
+function detectReferenceColumn(labels: string[]) {
+  const headers = labels.map(text => text.toLowerCase().replace(/[^a-z]/g, ""));
+  const names = ["transactionid", "txnid", "transactionref", "chqrefno", "utrno", "utr", "rrn", "referenceno", "refno", "reference"];
+  for (const name of names) {
+    const exact = headers.indexOf(name);
+    if (exact >= 0) return exact;
+  }
+  return headers.findIndex(h => h === "ref" || h.endsWith("refno") || h.endsWith("txnid"));
+}
+
 function mapStatementColumns(labels: string[]) {
   const headers = labels.map(text => text.toLowerCase().replace(/[^a-z]/g, ""));
   const col = (...names: string[]) => {
@@ -323,6 +334,7 @@ export function reviewStatement(text: string, ledger: Ledger, accountId: string,
   if (!account) throw new Error("Choose an account first.");
   const {table, columns, labels, headerRow} = statementColumns(text);
   const {date, note, debit, credit, amount, direction} = options?.columns ?? columns;
+  const referenceCol = detectReferenceColumn(labels);
   const selectedColumns = [date, note, debit, credit, amount, direction].filter(index => index >= 0);
   if (selectedColumns.some(index => !Number.isInteger(index) || index >= labels.length) || new Set(selectedColumns).size !== selectedColumns.length)
     throw new Error("Map each statement field to a different column.");
@@ -370,8 +382,11 @@ export function reviewStatement(text: string, ledger: Ledger, accountId: string,
       const category = (remembered?.size === 1 ? categories.find(value => remembered.has(value)) : undefined) ||
         suggestStatementCategory(type, description, categories) ||
         categories.find(c => c === (type === "income" ? "Other" : "Other Expenses")) || categories[0];
+      const rawRef = referenceCol >= 0 ? (line[referenceCol] ?? "").trim() : "";
+      const transactionRef = (rawRef && !/^[xX*•-]+$/.test(rawRef) && rawRef.length <= 80 ? rawRef : "") || extractTransactionReference(description);
       const entry: Entry = {id: crypto.randomUUID(), type, date: posted, amount: dr || cr || Math.abs(signed), accountId,
-        category, toId: "", note: description || "Statement entry", source: "statement"};
+        category, toId: "", note: description || "Statement entry", source: "statement",
+        ...(transactionRef ? {transactionRef} : {})};
       if (minor(entry.amount) <= 0) throw new Error("The transaction amount must be positive.");
       const key = signature(entry);
       if (seen.has(key)) throw new Error("The file contains a duplicate transaction. Review it before importing.");

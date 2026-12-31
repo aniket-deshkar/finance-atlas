@@ -4,6 +4,7 @@ import {merchantKey, readPdf, rowKey, statementDraft, type DocumentKind} from ".
 import {rememberedCollections, suggestedCollection} from "../lib/finance-answers";
 import {field, minor, money, row, rows} from "../lib/ledger";
 import {downloadGmailAttachment, fetchGmailBankAlerts, googleWorkspaceAvailable, type GmailAttachmentMeta} from "../lib/google-workspace";
+import {addSavedPdfPassword, candidatePdfPasswords, removeSavedPdfPassword, savedPdfPasswords, unlockPdfWithSavedPasswords} from "../lib/pdf-passwords";
 import {commitDeviceUpdate, deviceRecord} from "../lib/vault";
 import type {FeatureProps} from "./feature-ui";
 import {FileIntake, PdfUnlock} from "./file-intake";
@@ -73,12 +74,18 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
         if (previous) {setDoc(previous);results.push(file.name + " is already in Documents.");continue;}
         if (indexRef.current.length >= 100) throw Error("This device library supports up to 100 documents.");
         const isPdf = /\.pdf$/i.test(file.name);
-        const pages = isPdf ? await readPdf(bytes.slice(0), wrong => new Promise((resolve, reject) => {
-          if (!alive.current) {reject(Error("File closed."));return;}
-          const request = {name: file.name, wrong, resolve, reject: () => reject(Error("Document skipped."))};
-          pending.current = request;
-          setPassword(request);
-        })) : [decodeStatementFile(bytes)];
+        const candidates = isPdf ? candidatePdfPasswords(ledger, {accountId: account, filename: file.name}) : [];
+        let autoUnlockedPdf = false;
+        const pages = isPdf ? await (async () => {
+          const unlocked = await unlockPdfWithSavedPasswords(bytes.slice(0), candidates, wrong => new Promise((resolve, reject) => {
+            if (!alive.current) {reject(Error("File closed."));return;}
+            const request = {name: file.name, wrong, resolve, reject: () => reject(Error("Document skipped."))};
+            pending.current = request;
+            setPassword(request);
+          }), readPdf);
+          autoUnlockedPdf = unlocked.autoUnlocked;
+          return unlocked.pages;
+        })() : [decodeStatementFile(bytes)];
         if (!alive.current) break;
         if (pages.reduce((size, page) => size + page.length, 0) > 750_000) throw Error("Split this document into smaller files.");
         const detected = kind === "Statement" && !account ? detectStatementAccount(file.name, isPdf ? pages.join("\n") : pages[0], ledger) : null;
@@ -98,7 +105,8 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
         indexRef.current = next;
         if (alive.current) {setDocuments(next);setDoc(next[0]);}
         results.push(!pages.some(Boolean) ? file.name + " has no selectable text. Use a CSV or enter the records manually." :
-          kind === "Statement" && !csv ? file.name + " saved for review. Use its CSV export to reconcile transactions." : file.name + " processed on this device.");
+          kind === "Statement" && !csv ? file.name + " saved for review. Use its CSV export to reconcile transactions." :
+          file.name + (autoUnlockedPdf ? " unlocked automatically with saved password and processed on this device." : " processed on this device."));
       } catch (error) {results.push(file.name + " · " + (error instanceof Error ? error.message : "Could not read file."));}
       finally {pending.current = null;if (alive.current) setPassword(null);}
     }
@@ -211,7 +219,39 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
       {kind === "Statement" && <label>Statement account<select value={account} onChange={event => setAccount(event.target.value)}>
         <option value="">Assign later</option>{ledger.accounts.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></label>}
     </fieldset>
-    <small className="muted">Files stay encrypted on this device. If a PDF is locked, we ask for its password before reading it.</small>
+    <small className="muted">Files stay encrypted on this device. Saved statement PDF passwords unlock matching files automatically before prompting.</small>
+    <details className="settings-disclosure">
+      <summary>Saved PDF passwords for hands-free unlock ({savedPdfPasswords(ledger).length}) <Icon name="down" /></summary>
+      <p className="muted">Stored inside your AES-256-GCM encrypted vault. Matching statement PDFs unlock automatically without prompting.</p>
+      <form className="filter-row" onSubmit={async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const label = String(data.get("pdfLabel") || "");
+        const pwd = String(data.get("pdfPass") || "");
+        const accountId = String(data.get("pdfAccount") || "");
+        const matchHint = String(data.get("pdfHint") || "");
+        try {
+          const ok = await save(s => addSavedPdfPassword(s, {label, password: pwd, accountId, matchHint}));
+          if (ok) {form.reset();setMessage("Saved encrypted PDF password for hands-free statement unlocking.");}
+        } catch (err) {
+          setMessage(err instanceof Error ? err.message : "Could not save PDF password.");
+        }
+      }}>
+        <label>Label<input name="pdfLabel" required maxLength={80} placeholder="e.g. HDFC Statement DOB" /></label>
+        <label>Password<input name="pdfPass" type="password" required maxLength={128} autoComplete="off" /></label>
+        <label>Account (optional)<select name="pdfAccount" defaultValue=""><option value="">Any account</option>
+          {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        <label>Filename/bank keyword (optional)<input name="pdfHint" maxLength={80} placeholder="e.g. hdfc, icici, pixel" /></label>
+        <button type="submit" disabled={busy || working}>Save PDF password</button>
+      </form>
+      {savedPdfPasswords(ledger).length > 0 && <div className="atlas-security-list">
+        {savedPdfPasswords(ledger).map(entry => <div className="atlas-security-subitem" key={entry.id}>
+          <span><strong>{entry.label}</strong>{entry.matchHint ? ` · matches "${entry.matchHint}"` : ""}{entry.accountId ? ` · ${ledger.accounts.find(a => a.id === entry.accountId)?.name || "Account"}` : ""}</span>
+          <button type="button" disabled={busy || working} onClick={() => void save(s => removeSavedPdfPassword(s, entry.id))}>Remove</button>
+        </div>)}
+      </div>}
+    </details>
     {password && <PdfUnlock key={password.name + password.wrong} filename={password.name} wrong={password.wrong}
       onUnlock={value => {pending.current = null;setPassword(null);password.resolve(value);}}
       onSkip={() => {pending.current = null;setPassword(null);password.reject();}} />}

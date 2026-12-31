@@ -36,12 +36,15 @@ import {matchingMessageAccount, recordedMessageFingerprints, recordMessage, type
 import {UiProvider} from "./ui-provider";
 import {Welcome} from "./welcome";
 import {BackupPanel} from "./backup-panel";
+import {GmailAutopilotPanel} from "./gmail-queue";
 import {IntegrationSettings} from "./integration-settings";
 import {SettingsLayout, settingsGroup, type SettingsGroup} from "./settings";
 import {
-  exportLedgerToGoogleSheet, exportReportToGoogleDoc, fetchGmailBankAlerts, googleWorkspaceAvailable,
+  exportLedgerToGoogleSheet, exportReportToGoogleDoc, googleWorkspaceAvailable, googleWorkspaceStatus,
   syncFollowupsToGoogleTasks, syncLedgerToGoogleCalendar, uploadDriveBackup, type DriveBackupLocation
 } from "../lib/google-workspace";
+import {gmailReviewQueue} from "../lib/gmail-autopilot";
+import {syncGmailAutopilot} from "../lib/gmail-sync-runner";
 import {collectPushReminderSchedules, selectDuePushSchedules, syncRemotePushSchedules} from "../lib/push-notifications";
 import {fetchRemoteFeatureFlags, initFirebasePerformance} from "../lib/firebase-enhancements";
 import {serializeEnvelope} from "../lib/vault";
@@ -235,7 +238,7 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
       setMode("Manual");
     }} />}
     <div hidden={mode !== "Manual"}>
-    {alert && <p className="editor-note">Check the fields from your alert.{alert.accountHint && " Account ending " + alert.accountHint + "."}{message?.needsTypeReview && " Choose a type for the transfer or repayment."}{message?.dateFromInbox && " The suggested date is when the SMS arrived."}</p>}
+    {alert && <p className="editor-note">Check the fields from your alert.{alert.accountHint && " Account ending " + alert.accountHint + "."}{alert.referenceId && " Ref " + alert.referenceId + "."}{message?.needsTypeReview && " Choose a type for the transfer or repayment."}{message?.dateFromInbox && " The suggested date is when the SMS arrived."}</p>}
     {templates.length > 0 && <label className="upcoming-chooser">Quick entry template<select value={templateId} disabled={busy} onChange={event => {
       const selected = templates.find(t => t.id === event.target.value);setTemplateId(event.target.value);setAlert(null);
       if (selected) {setType(field(selected, "type") as EntryKind);setSourceAccount(field(selected, "accountId"));}
@@ -251,6 +254,7 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
         toId: type === "transfer" ? value(data, "destination") : type === "cardPayment" ? destination : "",
         category: ["transfer", "cardPayment"].includes(type) ? "" : value(data, "category"), amount: amount(data, "amount"),
         ...(statement ? {cardStatementId: statement.id} : {}), paymentMode: value(data, "mode") || defaultMode,
+        ...(value(data, "transactionRef").trim() ? {transactionRef: value(data, "transactionRef").trim().slice(0, 80)} : {}),
         subscription: data.has("subscription"), subscriptionFrequency: value(data, "frequency"), note: value(data, "note"), confirmDuplicate: data.has("confirmDuplicate"),
         person: value(data, "person"), collection: collectionTag(value(data, "collection"))
         }, asOf);
@@ -319,6 +323,7 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
       <div className="atlas-span" hidden={!showMeta}><DisclosureDrawer open={showMeta} reduced={reduced}>
         <div className="atlas-entry-options"><div className="filter-row">
         <label>Payment mode<select name="mode" defaultValue={message?.paymentMode || "Other"}><option>Other</option><option>UPI</option><option>Bank transfer</option><option>Auto-debit</option><option>Cash</option><option>Credit card</option></select></label>
+        <label>Transaction ID / Ref<input name="transactionRef" maxLength={80} defaultValue={message?.referenceId || alert?.referenceId || ""} placeholder="UPI Ref / UTR / RRN" /></label>
         <label className="checkbox"><input name="confirmDuplicate" type="checkbox" />Confirm this is a separate identical entry</label>
         {type === "expense" && <><label className="checkbox"><input name="subscription" type="checkbox" />This expense is a subscription</label>
           <label>Subscription repeat<select name="frequency"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option><option value="d28">Every 28 days</option></select></label></>}
@@ -504,6 +509,34 @@ export default function Page() {
     void initFirebasePerformance();
     void fetchRemoteFeatureFlags();
   }, [session?.envelope.salt]);
+  useEffect(() => {
+    if (demoMode || !session || privacy) return;
+    let cancelled = false;
+    const scope = base64(session.envelope.salt);
+    const runHourlyGmail = async () => {
+      if (cancelled || !googleWorkspaceStatus()) return;
+      const cfg = row(session.ledger.settings.integrations);
+      if (cfg.gmailSync === false || cfg.autoGmailSync === false) return;
+      try {
+        const res = await syncGmailAutopilot({
+          ledger: session.ledger,
+          asOf: clockDay,
+          scope,
+          vaultKey: session.key,
+          save: (cmd) => save(cmd, false, false),
+          signal: AbortSignal.timeout(45_000),
+        });
+        if (!cancelled && res && !res.skippedCooldown && (res.autoPosted > 0 || res.queuedClarify > 0)) {
+          setNotice(`Hourly Gmail sync: ${res.autoPosted} auto-posted, ${res.queuedClarify} awaiting clarification in Reconciliation.`);
+        }
+      } catch {
+        // Silent background hourly failure; manual sync surfaces explicit error.
+      }
+    };
+    void runHourlyGmail();
+    const timer = setInterval(() => {void runHourlyGmail();}, 900_000);
+    return () => {cancelled = true;clearInterval(timer);};
+  }, [demoMode, session?.envelope.revision, privacy, clockDay]);
   useEffect(() => {
     if (!session || !settingsV6(session.ledger).notifications || typeof Notification === "undefined" || Notification.permission !== "granted") return;
     let live = true;
@@ -1380,6 +1413,7 @@ export default function Page() {
       {view === "Insights" && <InsightsView {...featureProps} />}
       {view === "Debt & credit" && <DebtView {...featureProps} />}
       {view === "Reconciliation" && <>
+        <GmailAutopilotPanel {...featureProps} {...deviceProps} />
         <StatementQueue {...deviceProps} ledger={ledger} onOpen={id => navigate("Documents", id)} />
         <ReconcileView key={focusedCard} {...featureProps} {...deviceProps} initialAccount={focusedCard} /><details className="settings-disclosure atlas-tools"><summary>Statement automation <Icon name="down" /></summary><AutomationSettings {...featureProps} /></details></>}
       {view === "Cashback" && <RewardsView {...featureProps} />}
@@ -1394,7 +1428,11 @@ export default function Page() {
           preferences: (preferenceTheme === "system" ? "System" : darkTheme ? "Dark" : "Light") + " · " + (row(ledger.settings.reportingPeriod).mode === "salary" ? "Salary cycle" : "Calendar month"),
           security: "Google sign-in · " + (settings.idleLockMinutes ? "Lock after " + settings.idleLockMinutes + " min" : "Auto-lock off"),
           reminders: settings.reminders === false ? "Due reminders off" : "Due reminders on",
-          integrations: googleWorkspaceAvailable() ? "Calendar, Tasks, Drive, Gmail, Sheets, Docs" : "Requires cloud build",
+          integrations: (() => {
+            const clarifyCount = gmailReviewQueue(ledger).filter(i => i.status === "clarify").length;
+            return (googleWorkspaceAvailable() ? "Calendar, Tasks, Drive, Gmail, Sheets, Docs" : "Requires cloud build") +
+              (clarifyCount ? ` · ${clarifyCount} Gmail clarification(s)` : "");
+          })(),
           assistant: "Google AI, models and privacy"
         }}
         onSelect={section => {
@@ -1418,7 +1456,7 @@ export default function Page() {
         </div>}
         {settingsSection === "reminders" && <div id="settings-reminders"><SettingsExtras {...featureProps} section="reminders" envelope={session.envelope} /></div>}
         {!demoMode && settingsSection === "integrations" && <div id="settings-integrations">
-          <IntegrationSettings {...featureProps} envelope={session.envelope} onOpenSecurity={() => setSettingsSection("security")} onOpenDocuments={() => navigate("Documents")} />
+          <IntegrationSettings {...featureProps} {...deviceProps} envelope={session.envelope} onOpenSecurity={() => setSettingsSection("security")} onOpenDocuments={() => navigate("Documents")} onOpenReconciliation={() => navigate("Reconciliation")} />
         </div>}
         {!demoMode && settingsSection === "assistant" && <div id="settings-assistant"><AssistantSettings {...featureProps} /></div>}
       </SettingsLayout>}
@@ -1545,8 +1583,12 @@ export default function Page() {
                 const res = await uploadDriveBackup("Atlas-ledger-" + asOf + ".atlasenc", serializeEnvelope(session.envelope), {location}, signal);
                 setNotice(`Uploaded encrypted backup ${res.name} to Google Drive (${res.location === "folder" ? "Finance Atlas Backups" : "appDataFolder"}).`);
               } else {
-                const res = await fetchGmailBankAlerts(signal);
-                setNotice(`Scanned ${res.messages.length} email(s) and found ${res.attachments.length} statement attachment(s) in ${res.email || "Gmail"}. Open Add Transaction -> Paste alert or Documents to review.`);
+                const res = await syncGmailAutopilot({
+                  ledger, asOf, ...deviceProps, save: (cmd) => save(cmd, false, false), force: true, signal
+                });
+                setNotice(res
+                  ? `Gmail sync (${res.email || "Gmail"}): ${res.autoPosted} auto-posted, ${res.queuedClarify} needing clarification, ${res.flaggedIrrelevant} flagged irrelevant.`
+                  : "Gmail sync is disabled in Data & settings -> Integrations.");
               }
               return true;
             } catch (err) {

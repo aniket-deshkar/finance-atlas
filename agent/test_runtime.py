@@ -8,7 +8,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from google.genai.errors import ClientError
 
-from assistant import Answer
+from assistant import Answer, MailClassification
 from main import app
 from runtime import ModelResponseError, run_agent
 
@@ -190,3 +190,34 @@ class WorkerRoutes(TestCase):
         client = TestClient(app)
         self.assertEqual(client.get("/health").json(), {"status": "ok"})
         self.assertEqual(client.get("/healthz").json(), {"status": "ok"})
+
+    def test_classify_mail_validates_schema_and_sanitizes_allowlists(self):
+        class MailClassifierModel(BaseLlm):
+            async def generate_content_async(self, llm_request, stream=False):
+                assert llm_request.config.response_schema is MailClassification
+                yield LlmResponse(
+                    content=types.Content(role="model", parts=[
+                        types.Part(text='{"verdict":"transaction","type":"expense","merchant":"Blue Tokai","category":"HallucinatedCat","accountId":"bad-acct","referenceId":"UTR 998877","reason":"Coffee purchase"}'),
+                    ]),
+                    usage_metadata=types.GenerateContentResponseUsageMetadata(prompt_token_count=30, candidates_token_count=12),
+                )
+
+        with patch("assistant.vertex_model", return_value=MailClassifierModel(model="gemini-3.1-flash-lite")):
+            response = TestClient(app).post("/classify-mail", json={
+                "id": "2c8d72ab-a0e1-462c-870f-4192a186f4dd",
+                "model": "gemini-3.1-flash-lite",
+                "location": "global",
+                "reasoning": "low",
+                "maxOutput": 256,
+                "snippet": "Rs 320 spent at Blue Tokai via UPI Ref 998877",
+                "categories": {"expense": ["Food", "Utilities"], "income": ["Paycheck"]},
+                "accounts": [{"id": "hdfc-1", "name": "HDFC Savings", "type": "bank"}],
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        cls = response.json()["classification"]
+        self.assertEqual(cls["verdict"], "transaction")
+        self.assertEqual(cls["merchant"], "Blue Tokai")
+        self.assertEqual(cls["category"], "")
+        self.assertEqual(cls["accountId"], "")
+        self.assertEqual(cls["referenceId"], "UTR998877")
+        self.assertEqual(response.json()["usage"]["input"], 30)

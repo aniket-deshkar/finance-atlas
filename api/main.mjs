@@ -108,7 +108,7 @@ const invokeWorker = path => async (input, signal) => (await client.request({
   url: worker + path, data: input, method: "POST", timeout: 48_000, retry: false, signal
 })).data;
 const assistant = cloudAi ? {
-  catalog, usage, invoke: invokeWorker("/chat"),
+  catalog, usage, invoke: invokeWorker("/chat"), classifyMail: invokeWorker("/classify-mail"),
   research: process.env.ATLAS_POLICY_MODEL ? {model: process.env.ATLAS_POLICY_MODEL, invoke: invokeWorker("/policy")} : undefined,
   publicSearch: {model: process.env.ATLAS_PUBLIC_SEARCH_MODEL || process.env.ATLAS_POLICY_MODEL || "gemini-3.1-flash-lite",
     invoke: invokeWorker("/public-search")}

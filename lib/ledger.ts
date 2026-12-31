@@ -172,8 +172,8 @@ export function importLedger(input: unknown): Ledger {
     const date = field(entry, "date");
     const invalidDestination = !destination || source === destination || date < field(destination, "openingDate");
     if (!id || transactionIds.has(id) || !Object.hasOwn(kinds, type) || !validDate(date) || !source ||
-        ["note", "category", "toId", "person", "collection"].some(key => entry[key] !== undefined && typeof entry[key] !== "string") ||
-        field(entry, "person").length > 80 || !/^[\p{L}\p{N}_-]{0,60}$/u.test(field(entry, "collection")) ||
+        ["note", "category", "toId", "person", "collection", "transactionRef"].some(key => entry[key] !== undefined && typeof entry[key] !== "string") ||
+        field(entry, "person").length > 80 || field(entry, "transactionRef").length > 80 || !/^[\p{L}\p{N}_-]{0,60}$/u.test(field(entry, "collection")) ||
         date < field(source, "openingDate") || minor(entry.amount) <= 0 ||
         (type === "income" && source.type === "credit") ||
         (type === "transfer" && (invalidDestination || source.type === "credit" || destination?.type === "credit")) ||
@@ -364,8 +364,12 @@ export function duplicateEntryKey(entry: Entry) {
 export function duplicateEntry(ledger: Ledger, entry: Entry, asOf: string) {
   const key = duplicateEntryKey(entry);
   const reversed = reversedIds(ledger, asOf);
-  return ledger.transactions.some(item => item.date === entry.date && item.amount === entry.amount &&
-    !reversed.has(item.id) && duplicateEntryKey(item) === key);
+  const ref = field(entry, "transactionRef").trim().toLowerCase();
+  return ledger.transactions.some(item => {
+    if (reversed.has(item.id)) return false;
+    if (ref.length >= 6 && item.accountId === entry.accountId && field(item, "transactionRef").trim().toLowerCase() === ref) return true;
+    return item.date === entry.date && item.amount === entry.amount && duplicateEntryKey(item) === key;
+  });
 }
 
 export function addStatement(ledger: Ledger, statement: Row, asOf: string): Ledger {

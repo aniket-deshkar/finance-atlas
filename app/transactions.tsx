@@ -31,7 +31,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
       (!modeFilter || field(t, "paymentMode") === modeFilter) &&
       (!minMinor || Math.abs(t.signed) >= minMinor) &&
       (!accountType || ledger.accounts.some(a => a.type === accountType && (a.id === t.accountId || a.id === t.toId))) &&
-      (!search || [t.note, canonicalMerchantName(t.note || "", ledger), t.category, t.person, ...transactionTags(t), accountName(ledger, t.accountId), accountName(ledger, t.toId)].some(text => text?.toLowerCase().includes(search.toLowerCase()))))
+      (!search || [t.note, canonicalMerchantName(t.note || "", ledger), t.category, t.person, field(t, "transactionRef"), ...transactionTags(t), accountName(ledger, t.accountId), accountName(ledger, t.toId)].some(text => text?.toLowerCase().includes(search.toLowerCase()))))
     .sort((a, b) => sort === "latest" ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date));
   const pages = Math.max(1, Math.ceil(entries.length / 50)), current = Math.min(page, pages - 1), visible = entries.slice(current * 50, current * 50 + 50);
   const detail = selected && ledger.transactions.find(t => t.id === selected.id);
@@ -73,7 +73,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
       const txIcon = entry.type === "income" ? "income" : entry.type === "refund" ? "refresh" : entry.type === "transfer" ? "transfer" : entry.type === "cardPayment" ? "card" : "expense";
       const txAccount = ledger.accounts.find(a => a.id === entry.accountId);
       return <tr key={entry.id}><td><div className="atlas-tx-lead"><span className="atlas-tx-avatar" data-kind={entry.type} aria-hidden="true"><Icon name={txIcon} /></span><div><strong>{labelText}</strong><small>{dateText(entry.date)}</small>
-        {(entry.person || entry.collection) && <small>{[entry.person, entry.collection && "#" + entry.collection].filter(Boolean).join(" · ")}</small>}</div></div></td><td>{kinds[entry.type]}<small>{entry.category}</small></td>
+        {(entry.person || entry.collection || field(entry, "transactionRef")) && <small>{[entry.person, entry.collection && "#" + entry.collection, field(entry, "transactionRef") && "Ref " + field(entry, "transactionRef")].filter(Boolean).join(" · ")}</small>}</div></div></td><td>{kinds[entry.type]}<small>{entry.category}</small></td>
         <td><span className="atlas-tx-account-cell">{txAccount && institutionFor(txAccount) && <InstitutionMark account={txAccount} size="sm" />}<span>{accountName(ledger, entry.accountId)}</span></span>{entry.toId && <small>→ {accountName(ledger, entry.toId)}</small>}</td><td className={"number" + (isInflow ? " atlas-amt-pos" : "")}>{amountText}</td>
         <td><StatusBadge tone={badgeTone} dot>{statusText}</StatusBadge></td>
         <td>{!entry.reversal && !entry.statementBacked && <button onClick={() => {setSelected(entry);setOperation("");}}><span>Details</span><Icon name="right" /></button>}</td></tr>;
@@ -85,6 +85,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
   {detail && !operation && <Editor title="Transaction details" {...props} close={() => setSelected(null)}>
     <dl className="compact-details"><dt>Description</dt><dd>{detail.note || kinds[detail.type]}</dd><dt>Amount</dt><dd>{money(minor(detail.amount))}</dd>
       <dt>Date</dt><dd>{detail.date}</dd><dt>Account</dt><dd>{accountName(ledger, detail.accountId)}</dd><dt>Category</dt><dd>{detail.category || kinds[detail.type]}</dd>
+      <dt>Transaction ID / Ref</dt><dd>{field(detail, "transactionRef") || "—"}</dd>
       <dt>Linked plan</dt><dd>{String(detail.loanId || detail.serviceId || detail.billId || detail.cardStatementId || detail.receivableLoanId || "None")}</dd>
       <dt>Reconciled</dt><dd><StatusBadge tone={row(row(ledger.settings.dailyV6).reconciled)[detail.id] ? "success" : "neutral"} dot>{row(row(ledger.settings.dailyV6).reconciled)[detail.id] ? "Yes" : "No"}</StatusBadge></dd></dl>
     <div className="button-row section-gap"><button onClick={() => setOperation("notes")}>Edit description / category</button>
@@ -104,12 +105,14 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
       if (operation === "confirm") return confirmScheduled(s, detail.id, value(data, "date"), asOf);
       if (operation === "link") return linkExistingBill(s, detail.id, value(data, "bill"), asOf);
       return {...s, transactions: s.transactions.map(t => t.id === detail.id ? {...t, note: value(data, "note"), category: value(data, "category") || t.category,
-        person: value(data, "person"), collection: collectionTag(value(data, "collection"))} : t)};
+        person: value(data, "person"), collection: collectionTag(value(data, "collection")),
+        transactionRef: value(data, "transactionRef").trim().slice(0, 80)} : t)};
     })}>
     {operation === "cancel" && <p>{detail.note || kinds[detail.type]} on {detail.date} will be removed from upcoming transactions.</p>}
     {(operation === "reverse" || operation === "confirm") && <Input name="date" label="Actual date" type="date" initial={asOf} max={asOf} />}
     {operation === "reverse" && <Input name="reason" label="Reason for reversal" maxLength={300} />}
     {operation === "notes" && <><Input name="note" label="Description / tags" initial={detail.note || ""} required={false} maxLength={1200} />
+      <Input name="transactionRef" label="Transaction ID / UTR / Ref" initial={field(detail, "transactionRef")} required={false} maxLength={80} />
       <Input name="person" label="Person" initial={detail.person} required={false} maxLength={80} />
       <Input name="collection" label="Collection" initial={detail.collection} required={false} maxLength={60} />
       {!detail.loanId && !detail.receivableLoanId && !detail.serviceId && !detail.billId && (detail.type === "income" || detail.type === "expense" || detail.type === "refund") &&

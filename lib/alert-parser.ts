@@ -1,6 +1,16 @@
 import {validDate, type EntryKind} from "./ledger.ts";
 
-export type AlertSuggestion = {type: Extract<EntryKind, "income" | "expense" | "refund"> | ""; amount: string; date: string; accountHint: string; warnings: string[]; uncertainStatus: boolean};
+export type AlertSuggestion = {type: Extract<EntryKind, "income" | "expense" | "refund"> | ""; amount: string; date: string; accountHint: string; referenceId: string; warnings: string[]; uncertainStatus: boolean};
+
+export function extractTransactionReference(input: string): string {
+  const text = input.trim();
+  if (!text) return "";
+  const explicit = text.match(/\b(?:upi\s*(?:ref(?:\.|erence)?(?:\s*no\.?)?|id|rrn|txn\s*id)|rrn|utr(?:\s*no\.?)?|ref(?:\.|erence)?(?:\s*no\.?)?|txn(?:\s*(?:id|ref|no\.?))?|chq\.?\/ref\.?\s*no\.?|imps\s*ref(?:\s*no\.?)?|neft\s*ref(?:\s*no\.?)?)\s*(?:is|no\.?|[:#-])?\s*([A-Za-z0-9-]{6,40})\b/i);
+  if (explicit?.[1] && !/^[xX*•-]+$/.test(explicit[1])) return explicit[1];
+  const upiSlash = text.match(/\b(?:UPI|IMPS|NEFT|RTGS)[\/-]?(?:DR|CR)?[\/-]([0-9]{10,18})\b/i);
+  if (upiSlash?.[1]) return upiSlash[1];
+  return "";
+}
 
 // An intentionally conservative, on-device suggestion. This is not proof of settlement.
 export function parseFinancialAlert(input: string): AlertSuggestion {
@@ -44,6 +54,7 @@ export function parseFinancialAlert(input: string): AlertSuggestion {
   if (!date) warnings.push("The transaction date is unclear. Choose it yourself.");
   const hints = new Set([...text.matchAll(/\b(?:a\/?c|account|card)(?:\s+(?:no\.?|number|ending|ending\s+in))?\s*(?:[:#-]\s*)?(?:[xX*•]{2,}\s*)?(\d{4})\b/gi)].map(m => m[1]));
   const accountHint = hints.size === 1 ? [...hints][0] : "";
+  const referenceId = extractTransactionReference(text);
   warnings.push("Review the account and category. A message is not proof that a payment cleared.");
-  return {type, amount, date, accountHint, warnings, uncertainStatus};
+  return {type, amount, date, accountHint, referenceId, warnings, uncertainStatus};
 }

@@ -6,10 +6,12 @@ import { StatusBadge } from "./components-21st";
 import { Panel, type FeatureProps } from "./feature-ui";
 import { row } from "../lib/ledger";
 import { fetchRemoteFeatureFlags, type RemoteFeatureFlags } from "../lib/firebase-enhancements";
+import { gmailReviewQueue } from "../lib/gmail-autopilot";
+import { syncGmailAutopilot } from "../lib/gmail-sync-runner";
 import { serializeEnvelope, type Envelope } from "../lib/vault";
 import {
   authorizeGoogleWorkspace, calendarScope, disconnectGoogleWorkspace, driveAppDataScope,
-  exportLedgerToGoogleSheet, exportReportToGoogleDoc, fetchGmailBankAlerts,
+  exportLedgerToGoogleSheet, exportReportToGoogleDoc,
   googleWorkspaceAvailable, googleWorkspaceStatus, preferredWorkspaceEmail,
   sheetsScope, syncFollowupsToGoogleTasks, syncLedgerToGoogleCalendar, tasksScope, uploadDriveBackup,
   type DriveBackupLocation
@@ -23,11 +25,14 @@ const offsetChoices = [
 ] as const;
 
 export function IntegrationSettings({
-  ledger, month, asOf, save, busy, envelope, onOpenSecurity, onOpenDocuments
+  ledger, month, asOf, save, busy, envelope, scope, vaultKey, onOpenSecurity, onOpenDocuments, onOpenReconciliation
 }: FeatureProps & {
   envelope?: Envelope | null;
+  scope?: string;
+  vaultKey?: CryptoKey;
   onOpenSecurity?: () => void;
   onOpenDocuments?: () => void;
+  onOpenReconciliation?: () => void;
 }) {
   const [statusTick, setStatusTick] = useState(0);
   const [working, setWorking] = useState("");
@@ -52,6 +57,10 @@ export function IntegrationSettings({
   const calendarEnabled = cfg.calendarSync !== false;
   const tasksEnabled = cfg.tasksSync !== false;
   const gmailEnabled = cfg.gmailSync !== false;
+  const autoGmailSync = cfg.autoGmailSync !== false;
+  const autoPostGmail = cfg.autoPostGmail !== false;
+  const aiMailFallback = cfg.aiMailFallback === true;
+  const clarifyCount = gmailReviewQueue(ledger).filter(i => i.status === "clarify").length;
   const reportsEnabled = cfg.workspaceReports !== false;
   const assistantActions = cfg.assistantActions !== false;
   const driveLocation: DriveBackupLocation = cfg.driveLocation === "folder" ? "folder" : "appdata";
@@ -199,7 +208,37 @@ export function IntegrationSettings({
         <Switch.HiddenInput />
         <div>
           <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="amber"><Icon name="mail" /></span><span>Gmail read-only bank alerts &amp; statements (`gmail.readonly`)</span></span></Switch.Label>
-          <small className="muted">Finds recent debit/credit alerts and CSV/PDF statement attachments for manual review. Zero writes to Gmail.</small>
+          <small className="muted">Finds recent debit/credit alerts and CSV/PDF statement attachments. Zero writes to Gmail.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <Switch.Root unstyled className="atlas-setting-switch" checked={autoGmailSync} disabled={busy || !gmailEnabled}
+        onCheckedChange={({checked}) => void updateIntegrations({autoGmailSync: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="sky"><Icon name="clock" /></span><span>Hourly automatic Gmail sync (while connected)</span></span></Switch.Label>
+          <small className="muted">Checks Gmail at most once per hour when the workspace is open and Workspace auth is active.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <Switch.Root unstyled className="atlas-setting-switch" checked={autoPostGmail} disabled={busy || !gmailEnabled}
+        onCheckedChange={({checked}) => void updateIntegrations({autoPostGmail: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="emerald"><Icon name="check" /></span><span>Auto-post confident alerts &amp; statements</span></span></Switch.Label>
+          <small className="muted">Records clear transactions with Transaction ID automatically; queues ambiguous items for clarification and flags irrelevant notices.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <Switch.Root unstyled className="atlas-setting-switch" checked={aiMailFallback} disabled={busy || !gmailEnabled}
+        onCheckedChange={({checked}) => void updateIntegrations({aiMailFallback: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="violet"><Icon name="sparkle" /></span><span>AI fallback for ambiguous Gmail alerts (scrubbed)</span></span></Switch.Label>
+          <small className="muted">Local rules and history run first. When unclear, sends only a scrubbed snippet (no URLs, OTPs, balances, or full account numbers) to Vertex AI to map categories or filter irrelevant mail.</small>
         </div>
         <Switch.Control><Switch.Thumb /></Switch.Control>
       </Switch.Root>
@@ -213,14 +252,21 @@ export function IntegrationSettings({
           <Icon name="vault" /><span>{working === "drive" ? "Backing up…" : "Back up encrypted vault to Drive"}</span>
         </button>}
         {onOpenSecurity && <button type="button" onClick={onOpenSecurity}><Icon name="shield" /><span>Manage Drive restores &amp; Picker</span></button>}
-        <button type="button" disabled={!available || busy || !gmailEnabled || Boolean(working)}
+        <button type="button" disabled={!available || busy || !gmailEnabled || !scope || !vaultKey || Boolean(working)}
           onClick={() => void runAction("gmail", async () => {
-            const res = await fetchGmailBankAlerts(AbortSignal.timeout(45_000));
-            return `Scanned ${res.messages.length} email(s) and found ${res.attachments.length} statement attachment(s) in ${res.email || "Gmail"}. Review in Add Transaction -> Paste alert or Documents.`;
+            const res = await syncGmailAutopilot({
+              ledger, asOf, scope: scope!, vaultKey: vaultKey!, save, force: true, signal: AbortSignal.timeout(60_000),
+            });
+            return res
+              ? `Synced ${res.email || "Gmail"}: ${res.autoPosted} auto-posted, ${res.queuedClarify} clarification(s), ${res.flaggedIrrelevant} flagged irrelevant.`
+              : "Gmail sync is disabled.";
           })}>
-          <Icon name="mail" /><span>{working === "gmail" ? "Scanning Gmail…" : "Scan Gmail now"}</span>
+          <Icon name="mail" /><span>{working === "gmail" ? "Syncing Gmail…" : "Sync Gmail now"}</span>
         </button>
-        {onOpenDocuments && <button type="button" onClick={onOpenDocuments}><Icon name="file" /><span>Open Documents</span></button>}
+        {onOpenReconciliation && <button type="button" onClick={onOpenReconciliation}>
+          <Icon name="bell" /><span>Open Clarification Queue{clarifyCount ? ` (${clarifyCount})` : ""}</span>
+        </button>}
+        {onOpenDocuments && <button type="button" onClick={onOpenDocuments}><Icon name="file" /><span>Documents &amp; PDF passwords</span></button>}
       </div>
     </Panel>
 

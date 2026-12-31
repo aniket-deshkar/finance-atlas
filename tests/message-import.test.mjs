@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {blank} from "../lib/ledger.ts";
 import {mapTransactionMessage, matchingMessageAccount, recordMessage, recordedMessageFingerprints} from "../lib/message-import.ts";
 import {extractGmailAttachments, extractGmailMessageText} from "../lib/google-workspace.ts";
+import {addSavedPdfPassword, candidatePdfPasswords, removeSavedPdfPassword, savedPdfPasswords, unlockPdfWithSavedPasswords} from "../lib/pdf-passwords.ts";
+import {gmailAutoLog, gmailReviewQueue, resolveGmailQueueItem, runGmailAutopilotOnLedger} from "../lib/gmail-autopilot.ts";
+import {scrubMailForClassifier} from "../lib/mail-classifier.ts";
 
 test("maps synthetic Indian account and card alerts, excludes balances and distinguishes refunds", async () => {
   const hdfc = await mapTransactionMessage({body:"Rs. 1,240.00 spent on HDFC Bank Card XX0427 at Example Cafe on 26-Nov-26. Avl limit INR 9,400.20."});
@@ -75,4 +78,192 @@ test("extracts safe PDF/CSV statement attachment metadata and skips oversized or
   assert.equal(attachments[0].attachmentId, "att-1");
   assert.equal(attachments[0].subject, "Monthly e-Statement");
   assert.equal(attachments[1].filename, "tx.csv");
+});
+
+test("hands-free PDF unlock tries matching saved passwords in order and signals locked PDF when exhausted", async () => {
+  let ledger = blank();
+  ledger.accounts = [
+    {id: "hdfc-1", name: "HDFC Bank", type: "bank", opening: 0, openingDate: "2026-01-01"},
+    {id: "icici-1", name: "ICICI Card", type: "credit", opening: 0, openingDate: "2026-01-01"},
+  ];
+  ledger = addSavedPdfPassword(ledger, {label: "ICICI DOB", password: "wrong-pass", accountId: "icici-1", matchHint: "icici"});
+  ledger = addSavedPdfPassword(ledger, {label: "HDFC CustID", password: "hdfc-secret", accountId: "hdfc-1", matchHint: "hdfc"});
+  assert.equal(savedPdfPasswords(ledger).length, 2);
+
+  const ordered = candidatePdfPasswords(ledger, {accountId: "hdfc-1", filename: "HDFC_Dec2026.pdf"});
+  assert.deepEqual(ordered, ["hdfc-secret", "wrong-pass"]);
+
+  const unlocked = await unlockPdfWithSavedPasswords(new ArrayBuffer(8), ordered, undefined, async (_bytes, onPwd) => {
+    const firstTry = await onPwd(false);
+    if (firstTry !== "hdfc-secret") return onPwd(true);
+    return ["HDFC statement text"];
+  });
+  assert.equal(unlocked.autoUnlocked, true);
+  assert.deepEqual(unlocked.pages, ["HDFC statement text"]);
+
+  await assert.rejects(
+    () => unlockPdfWithSavedPasswords(new ArrayBuffer(8), ["wrong-only"], undefined, async (_bytes, onPwd) => {
+      await onPwd(false);
+      return onPwd(true);
+    }),
+    /PDF_PASSWORD_REQUIRED/
+  );
+
+  const afterRemove = removeSavedPdfPassword(ledger, savedPdfPasswords(ledger)[0].id);
+  assert.equal(savedPdfPasswords(afterRemove).length, 1);
+});
+
+test("Gmail autopilot auto-posts mapped alerts with Transaction ID, queues clarifications, learns rules, and flags irrelevant mail", async () => {
+  const asOf = "2026-12-20";
+  let ledger = blank();
+  ledger.accounts = [
+    {id: "hdfc-1", name: "HDFC Savings", type: "bank", institution: "hdfc", messageEnding: "1234", opening: 10000, openingDate: "2026-01-01"},
+    {id: "icici-card", name: "ICICI Coral", type: "credit", institution: "icici", messageEnding: "5678", opening: 0, openingDate: "2026-01-01"},
+  ];
+
+  const firstRun = await runGmailAutopilotOnLedger({
+    ledger,
+    asOf,
+    messages: [
+      {
+        id: "m-swiggy",
+        subject: "HDFC Bank UPI alert",
+        body: "INR 420.00 debited from A/c XX1234 at Swiggy on 18-12-2026. UPI Ref 432109876543.",
+        receivedAt: "2026-12-18T10:00:00.000Z",
+      },
+      {
+        id: "m-unknown-merchant",
+        subject: "HDFC Bank debit alert",
+        body: "Rs. 950.00 debited from A/c XX1234 at Acme Fitness Club on 19-12-2026 via UPI. RRN 111222333444.",
+        receivedAt: "2026-12-19T10:00:00.000Z",
+      },
+      {
+        id: "m-promo",
+        subject: "Upgrade your credit card limit",
+        body: "Pre-approved cashback offer on your ICICI credit card! Rs. 5,000 bonus.",
+        receivedAt: "2026-12-19T12:00:00.000Z",
+      },
+      {
+        id: "m-failed",
+        subject: "Transaction failed",
+        body: "INR 600.00 debited attempt failed on A/c XX1234 on 19-12-2026.",
+        receivedAt: "2026-12-19T13:00:00.000Z",
+      },
+    ],
+    statements: [
+      {
+        meta: {
+          messageId: "m-stmt-1",
+          attachmentId: "att-csv",
+          filename: "hdfc_statement.csv",
+          mimeType: "text/csv",
+          size: 512,
+          subject: "HDFC Bank Statement",
+        },
+        detectedAccountId: "hdfc-1",
+        csvText: [
+          "Date,Narration,Debit,Credit,Ref No",
+          "18/12/2026,UPI/DR/432109876543/SWIGGY,420.00,,432109876543",
+          "17/12/2026,NETFLIX SUBSCRIPTION,649.00,,NFLX998877",
+        ].join("\n"),
+      },
+      {
+        meta: {
+          messageId: "m-stmt-locked",
+          attachmentId: "att-pdf",
+          filename: "ICICI_Statement.pdf",
+          mimeType: "application/pdf",
+          size: 1024,
+          subject: "ICICI Card Statement",
+        },
+        locked: true,
+        detectedAccountId: "icici-card",
+      },
+    ],
+  });
+
+  // Statement row for NFLX998877 + email alert for Swiggy auto-post; duplicate Swiggy statement row skipped by transactionRef!
+  assert.equal(firstRun.autoPosted, 2);
+  assert.equal(firstRun.queuedClarify, 2); // Acme Fitness Club (needs category) + locked PDF
+  assert.equal(firstRun.flaggedIrrelevant, 2); // Promo + Failed
+  assert.equal(firstRun.skippedExisting >= 1, true);
+
+  const txRefs = firstRun.ledger.transactions.map(t => t.transactionRef);
+  assert.ok(txRefs.includes("432109876543"));
+  assert.ok(txRefs.includes("NFLX998877"));
+  assert.equal(gmailAutoLog(firstRun.ledger).length, 2);
+
+  // Approve Acme Fitness Club clarification AND learn rule -> next run should auto-post Acme Fitness Club!
+  const clarifyItem = gmailReviewQueue(firstRun.ledger).find(q => q.status === "clarify" && q.sourceKind === "email-alert");
+  assert.ok(clarifyItem);
+  assert.equal(clarifyItem.transactionRef, "111222333444");
+  const resolved = resolveGmailQueueItem({
+    ledger: firstRun.ledger,
+    itemId: clarifyItem.id,
+    action: "approve",
+    asOf,
+    input: {category: "Personal", rememberRule: true},
+  });
+  assert.equal(resolved.transactions.length, 3);
+
+  const secondRun = await runGmailAutopilotOnLedger({
+    ledger: resolved,
+    asOf,
+    messages: [
+      {
+        id: "m-acme-2",
+        subject: "HDFC Bank debit alert",
+        body: "Rs. 950.00 debited from A/c XX1234 at Acme Fitness Club on 20-12-2026 via UPI. RRN 555666777888.",
+        receivedAt: "2026-12-20T10:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal(secondRun.autoPosted, 1);
+  assert.equal(secondRun.ledger.transactions.length, 4);
+});
+
+test("scrubs sensitive email fields and uses AI fallback cleanly for ambiguous or irrelevant mail", async () => {
+  const scrubbed = scrubMailForClassifier(
+    "Dear user@example.com, INR 499.00 spent on Card 4111-2222-3333-4444 at Specialty Bookstore on 20-12-2026. Avl limit Rs 85,000.00. PAN ABCDE1234F. OTP is 991122 https://bank.example/x"
+  );
+  assert.ok(!scrubbed.includes("user@example.com"));
+  assert.ok(!scrubbed.includes("https://"));
+  assert.ok(!scrubbed.includes("4111-2222-3333"));
+  assert.ok(!scrubbed.includes("85,000"));
+  assert.ok(!scrubbed.includes("ABCDE1234F"));
+  assert.ok(!scrubbed.includes("991122"));
+  assert.ok(scrubbed.includes("Specialty Bookstore"));
+
+  const asOf = "2026-12-20";
+  const ledger = blank();
+  ledger.accounts = [
+    {id: "hdfc-1", name: "HDFC Savings", type: "bank", institution: "hdfc", messageEnding: "1234", opening: 10000, openingDate: "2026-01-01"},
+  ];
+  const result = await runGmailAutopilotOnLedger({
+    ledger,
+    asOf,
+    messages: [
+      {
+        id: "m-ambig-ai",
+        subject: "HDFC transaction update",
+        body: "Rs. 640.00 debited from A/c XX1234 at Specialty Bookstore on 20-12-2026 via UPI Ref 778899001122.",
+        receivedAt: "2026-12-20T09:00:00.000Z",
+      },
+      {
+        id: "m-noise-ai",
+        subject: "Unlock exclusive milestone lounge vouchers",
+        body: "Spend Rs. 10,000 by Friday to earn bonus reward points on your card.",
+        receivedAt: "2026-12-20T09:05:00.000Z",
+      },
+    ],
+    classifyWithAi: async ({rawText}) => rawText.includes("Specialty Bookstore")
+      ? {verdict: "transaction", type: "expense", merchant: "Specialty Bookstore", category: "Personal", accountId: "hdfc-1", referenceId: "778899001122", reason: "Retail store purchase"}
+      : {verdict: "irrelevant", type: "", merchant: "", category: "", accountId: "", referenceId: "", reason: "Promotional reward milestone teaser"},
+  });
+
+  assert.equal(result.autoPosted, 1);
+  assert.equal(result.flaggedIrrelevant, 1);
+  assert.equal(result.ledger.transactions[0].category, "Personal");
+  assert.equal(result.ledger.transactions[0].transactionRef, "778899001122");
+  assert.equal(gmailReviewQueue(result.ledger).find(i => i.gmailMessageId === "m-noise-ai")?.status, "flagged");
 });

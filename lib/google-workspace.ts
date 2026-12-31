@@ -631,19 +631,26 @@ export function extractGmailMessageText(payload?: GmailPart, snippet = ""): stri
   return (collected[0] || snippet || "").trim();
 }
 
+export type GmailAlertMessage = {
+  id: string;
+  subject: string;
+  body: string;
+  receivedAt?: string;
+};
+
 export async function fetchGmailBankAlerts(
   signal?: AbortSignal
-): Promise<{messages: {body: string; receivedAt?: string}[]; attachments: GmailAttachmentMeta[]; email: string | null}> {
+): Promise<{messages: GmailAlertMessage[]; attachments: GmailAttachmentMeta[]; email: string | null}> {
   const authSession = await authorizeGoogleWorkspace([gmailReadonlyScope], signal);
   const query = '(debited OR credited OR "credit card" OR UPI OR transaction OR spent OR alert OR statement OR "e-statement") newer_than:45d';
   const list = await googleApiJson<{messages?: {id: string}[]}>(
-    `https://www.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(query)}&maxResults=15`,
+    `https://www.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(query)}&maxResults=25`,
     authSession.accessToken,
     {},
     signal
   );
-  const ids = (list.messages ?? []).slice(0, 15);
-  const messages: {body: string; receivedAt?: string}[] = [];
+  const ids = (list.messages ?? []).slice(0, 25);
+  const messages: GmailAlertMessage[] = [];
   const attachments: GmailAttachmentMeta[] = [];
   for (const item of ids) {
     signal?.throwIfAborted();
@@ -661,7 +668,7 @@ export async function fetchGmailBankAlerts(
     const receivedAt = Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined;
     const subject = detail.payload?.headers?.find(h => h.name?.toLowerCase() === "subject")?.value || "";
     const body = extractGmailMessageText(detail.payload, detail.snippet);
-    if (body) messages.push({body, receivedAt});
+    if (body) messages.push({id: item.id, subject, body, receivedAt});
     attachments.push(...extractGmailAttachments(detail.payload, {messageId: item.id, subject, receivedAt}));
   }
   return {messages, attachments, email: authSession.email};

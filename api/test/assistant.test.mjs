@@ -215,3 +215,77 @@ test("failed assistant runs refund their reserved estimate and separate replay v
   assert.equal(budgetDoc.get("total"), 0);
   assert.equal(budgetDoc.get("count"), 0);
 });
+
+test("classify-mail rejects unscrubbed URLs/OTPs, enforces allowlists, and prevents replay", async t => {
+  const seen = new Set();
+  const models = assistantCatalog({
+    "gemini-3.1-flash-lite": {location: "global", input: 0.25, output: 1.5},
+  });
+  const api = await createApi({
+    ownerUid: "owner",
+    verifyToken: async () => ({uid: "owner"}),
+    storage: {},
+    rateLimitEnabled: false,
+    assistant: {
+      catalog: models,
+      usage: {
+        reserve: async meta => {
+          if (seen.has(meta.id)) return null;
+          seen.add(meta.id);
+          return "2026-12";
+        },
+        finish: async () => {},
+      },
+      invoke: async () => ({answer: "ok", references: []}),
+      classifyMail: async input => {
+        assert.equal(input.model, "gemini-3.1-flash-lite");
+        return {
+          classification: {
+            verdict: "transaction",
+            type: "expense",
+            merchant: "Local Roasters",
+            category: "Food",
+            accountId: "invented-id",
+            referenceId: "UTR123456",
+            reason: "Coffee shop purchase",
+          },
+          usage: {input: 40, output: 15},
+        };
+      },
+    },
+  });
+  t.after(() => api.close());
+
+  const urlReject = await api.inject({
+    method: "POST",
+    url: "/v1/ai/classify-mail",
+    headers: auth,
+    payload: {
+      id,
+      snippet: "Spent Rs 200 https://bank.example/click",
+      categories: {expense: ["Food"], income: ["Paycheck"]},
+      accounts: [{id: "hdfc-1", name: "HDFC", type: "bank"}],
+    },
+  });
+  assert.equal(urlReject.statusCode, 400);
+
+  const validReq = {
+    method: "POST",
+    url: "/v1/ai/classify-mail",
+    headers: auth,
+    payload: {
+      id,
+      snippet: "Spent Rs 200 at Local Roasters Ref UTR123456",
+      categories: {expense: ["Food"], income: ["Paycheck"]},
+      accounts: [{id: "hdfc-1", name: "HDFC", type: "bank"}],
+    },
+  };
+  const okRes = await api.inject(validReq);
+  assert.equal(okRes.statusCode, 200);
+  assert.equal(okRes.json().classification.category, "Food");
+  assert.equal(okRes.json().classification.accountId, "");
+  assert.equal(okRes.json().classification.referenceId, "UTR123456");
+
+  const replayRes = await api.inject(validReq);
+  assert.equal(replayRes.statusCode, 409);
+});

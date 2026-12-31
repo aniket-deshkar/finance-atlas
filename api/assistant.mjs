@@ -117,7 +117,7 @@ export function createUsage(db, defaultUid, monthlyLimit, {perUser = false} = {}
   };
 }
 
-export function registerAssistant(app, owner, {catalog, usage, invoke, research, publicSearch}) {
+export function registerAssistant(app, owner, {catalog, usage, invoke, classifyMail, research, publicSearch}) {
   registerAgUi(app, owner, catalog, runChat);
   const searchModel = catalog.find(model => model.id === publicSearch?.model && model.enabled && model.provider === "Vertex AI");
   app.get("/v1/ai/models", {onRequest: owner}, async () => ({enabled: true, models: catalog, maxOutput: maximum, research: Boolean(research), publicSearch: Boolean(searchModel)}));
@@ -125,6 +125,95 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
   app.post("/v1/ai/chat", {onRequest: owner, bodyLimit: 18_000}, async (request, reply) => {
     const result = await withWorkerSignal(reply, signal => runChat(request.body, signal, request.userUid));
     return reply.code(result.status).send(result.body);
+  });
+
+  if (classifyMail) app.post("/v1/ai/classify-mail", {onRequest: owner, bodyLimit: 12_000}, async (request, reply) => {
+    const body = request.body;
+    const validCategories = value => Array.isArray(value) && value.length <= 60 && value.every(c => typeof c === "string" && c.trim().length > 0 && c.length <= 60);
+    const validAccounts = Array.isArray(body?.accounts) ? body.accounts : [];
+    const accountsOk = validAccounts.length <= 25 && validAccounts.every(a =>
+      a && typeof a === "object" && !Array.isArray(a) &&
+      typeof a.id === "string" && a.id.trim().length > 0 && a.id.length <= 120 &&
+      typeof a.name === "string" && a.name.trim().length > 0 && a.name.length <= 100 &&
+      ["bank", "cash", "credit"].includes(a.type));
+    const snippet = typeof body?.snippet === "string" ? body.snippet.trim() : "";
+    const unscrubbed = /(?:https?:\/\/|www\.)/i.test(snippet) || /\b(?:otp|one[- ]time\s+(?:password|passcode)|upi\s+pin)\b/i.test(snippet);
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+        Object.keys(body).some(k => !["id", "model", "snippet", "categories", "accounts"].includes(k)) ||
+        typeof body.id !== "string" || !requestId.test(body.id) ||
+        !snippet || snippet.length > 1200 || unscrubbed ||
+        !body.categories || typeof body.categories !== "object" || Array.isArray(body.categories) ||
+        !validCategories(body.categories.expense) || !validCategories(body.categories.income) ||
+        !accountsOk) {
+      return reply.code(400).send({error: "Provide a scrubbed email snippet and valid categories."});
+    }
+    const preferred = [body.model, "gemini-3.1-flash-lite", "gemini-4-hydrogen"]
+      .map(id => typeof id === "string" && catalog.find(item => item.enabled && item.id === id))
+      .find(Boolean) || catalog.find(item => item.enabled);
+    if (!preferred) return reply.code(503).send({error: "Mail classification model is unavailable."});
+    const metadata = {
+      id: body.id,
+      model: preferred.id,
+      reasoning: preferred.fallback,
+      estimate: usdMicros((Buffer.byteLength(snippet) + 900) * 2, 240, preferred),
+      kind: "classify-mail",
+    };
+    const month = await usage.reserve(metadata, request.userUid);
+    if (month === null) return reply.code(409).send({error: "This mail classification was already submitted."});
+    if (!month) return reply.code(429).send({error: "The AI budget limit has been reached."});
+    let outcome = {status: "failed", cost: null};
+    let failure = "failed";
+    try {
+      const result = await withWorkerSignal(reply, async signal => {
+        try {
+          return await classifyMail({
+            id: body.id,
+            model: preferred.id,
+            location: preferred.location,
+            reasoning: preferred.fallback,
+            maxOutput: 256,
+            snippet,
+            categories: {expense: body.categories.expense, income: body.categories.income},
+            accounts: validAccounts.map(({id, name, type}) => ({id, name, type})),
+          }, signal);
+        } catch (error) {
+          failure = workerFailure(error, signal);
+          throw error;
+        }
+      });
+      const cls = result?.classification;
+      const verdicts = new Set(["transaction", "irrelevant", "needs_clarification"]);
+      const types = new Set(["expense", "income", "refund", "transfer", "cardPayment", ""]);
+      const allowedCats = new Set([...body.categories.expense, ...body.categories.income]);
+      const allowedAccts = new Set(validAccounts.map(a => a.id));
+      if (!cls || typeof cls !== "object" || !verdicts.has(cls.verdict) || !types.has(cls.type)) {
+        throw Error("Invalid classification result.");
+      }
+      const clean = {
+        verdict: cls.verdict,
+        type: cls.type,
+        merchant: typeof cls.merchant === "string" ? cls.merchant.trim().slice(0, 80) : "",
+        category: typeof cls.category === "string" && allowedCats.has(cls.category) ? cls.category : "",
+        accountId: typeof cls.accountId === "string" && allowedAccts.has(cls.accountId) ? cls.accountId : "",
+        referenceId: typeof cls.referenceId === "string" ? cls.referenceId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) : "",
+        reason: typeof cls.reason === "string" ? cls.reason.trim().slice(0, 240) : "",
+      };
+      const tokens = result.usage;
+      if (tokens && [tokens.input, tokens.output].every(v => Number.isSafeInteger(v) && v >= 0)) {
+        outcome = {status: "complete", cost: usdMicros(tokens.input, tokens.output, preferred), input: tokens.input, output: tokens.output, calls: 1, search: 0};
+      } else {
+        outcome = {status: "complete", cost: null};
+      }
+      return {classification: clean, usage: {...metadata, ...outcome}};
+    } catch {
+      if (failure !== "failed") {
+        outcome = {status: failure, cost: null};
+        return reply.code(failure === "cancelled" ? 499 : 504).send({error: "Mail classification timed out."});
+      }
+      return reply.code(502).send({error: "Mail classification could not complete."});
+    } finally {
+      await usage.finish(metadata, month, outcome, request.userUid);
+    }
   });
 
   async function runChat(body, signal, uid) {
