@@ -104,6 +104,7 @@ try {
   await evaluate("document.querySelector('dialog[open] form').requestSubmit()");
   await until("document.body.innerText.includes('Synthetic desktop bank') && !document.querySelector('.error')");
   await click("Documents");
+  await until("!!document.querySelector('[aria-label=\"Add financial documents\"]')");
   await evaluate(selectLockedPdf);
   await until("document.body.innerText.includes('Password required for test-locked.pdf')");
   await set("[name=password]", "atlas-fixture");
