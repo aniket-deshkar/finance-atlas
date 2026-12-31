@@ -9,7 +9,7 @@ const payload = {threadId:"2c8d72ab-a0e1-462c-870f-4192a186f4dd",runId:"3c8d72ab
 test("AG-UI authenticates, carries approved memory and completes a correlated run", async t => {
   let received, reservations = 0, completions = 0;
   const api = await createApi({ownerUid:"owner",verifyToken:async () => ({uid:"owner"}),storage:{},rateLimitEnabled:false,
-    assistant:{catalog:assistantCatalog({"gemini-3.1-flash-lite":{location:"global",input:.25,output:1.5}}),
+    assistant:{catalog:assistantCatalog({"gemini-3.5-flash-lite":{location:"global",input:.3,output:2.5}}),
       usage:{reserve:async () => {reservations++;return "2026-11";},finish:async () => {completions++;}},
       invoke:async input => {received=input;return {answer:"Check your savings.",references:[],usage:{input:10,output:5,calls:1}};}}});
   t.after(() => api.close());
@@ -35,7 +35,7 @@ test("disconnecting a stream aborts the worker and settles the reservation once"
   const api = await createApi({
     ownerUid: "owner", verifyToken: async () => ({uid: "owner"}), storage: {}, rateLimitEnabled: false,
     assistant: {
-      catalog: assistantCatalog({"gemini-3.1-flash-lite": {location: "global", input: .25, output: 1.5}}),
+      catalog: assistantCatalog({"gemini-3.5-flash-lite": {location: "global", input: .3, output: 2.5}}),
       usage: {
         reserve: async () => "2026-12",
         finish: async (_metadata, _month, outcome) => {
@@ -65,15 +65,14 @@ test("disconnecting a stream aborts the worker and settles the reservation once"
   assert.deepEqual(outcomes, [{status: "cancelled", cost: null}]);
 });
 
-test("AG-UI supports any enabled catalog model and respects forwardedProps model choice", async t => {
+test("AG-UI uses Gemini 3.5 Flash-Lite as sole enabled catalog model and respects reasoning level", async t => {
   const seen = [];
   const api = await createApi({ownerUid:"owner",verifyToken:async () => ({uid:"owner"}),storage:{},rateLimitEnabled:false,
     assistant:{catalog:assistantCatalog({
-      "gemini-4-carbon":{location:"global",input:1.2,output:6},
-      "gpt-oss-120b-maas":{location:"global",input:.09,output:.36}
+      "gemini-3.5-flash-lite":{location:"global",input:.3,output:2.5}
     }),
       usage:{reserve:async () => "2026-11",finish:async () => {}},
-      invoke:async input => {seen.push(input.model);return {answer:"Model reply.",references:[],usage:{input:10,output:5,calls:1}};}}});
+      invoke:async input => {seen.push([input.model, input.reasoning]);return {answer:"Model reply.",references:[],usage:{input:10,output:5,calls:1}};}}});
   t.after(() => api.close());
   const basePayload = {threadId:"2c8d72ab-a0e1-462c-870f-4192a186f4dd",messages:[{id:"one",role:"user",content:"Summarize cash flow."}],
     state:{facts:[]},tools:[],context:[]};
@@ -81,7 +80,7 @@ test("AG-UI supports any enabled catalog model and respects forwardedProps model
     payload:{...basePayload,runId:"4c8d72ab-a0e1-462c-870f-4192a186f4dd",forwardedProps:{}}});
   assert.equal(r1.statusCode,200);
   const r2 = await api.inject({method:"POST",url:"/v1/ai/ag-ui",headers:{authorization:"Bearer abcdefgh.abcdefghi.abcdefghijk"},
-    payload:{...basePayload,runId:"5c8d72ab-a0e1-462c-870f-4192a186f4dd",forwardedProps:{model:"gpt-oss-120b-maas",reasoning:"medium"}}});
+    payload:{...basePayload,runId:"5c8d72ab-a0e1-462c-870f-4192a186f4dd",forwardedProps:{model:"gemini-3.5-flash-lite",reasoning:"medium"}}});
   assert.equal(r2.statusCode,200);
-  assert.deepEqual(seen,["gemini-4-carbon","gpt-oss-120b-maas"]);
+  assert.deepEqual(seen,[["gemini-3.5-flash-lite","low"],["gemini-3.5-flash-lite","medium"]]);
 });

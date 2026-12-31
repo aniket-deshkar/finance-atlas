@@ -11,7 +11,7 @@ export function registerAgUi(app, owner, catalog, runChat) {
       Object.keys(props).every(key => (key === "model" || key === "reasoning") && typeof props[key] === "string"));
     const requestedModelId = validProps && typeof props.model === "string" ? props.model : "";
     const model = (requestedModelId && catalog.find(item => item.enabled && item.id === requestedModelId)) ||
-      ["gemini-3.1-flash-lite", "gemini-4-hydrogen"].map(id => catalog.find(item => item.enabled && item.id === id)).find(Boolean) ||
+      catalog.find(item => item.enabled && item.id === "gemini-3.5-flash-lite") ||
       catalog.find(item => item.enabled);
     if (!model) return reply.code(503).send({error:"Cloud AI is unavailable. Enable a model in ATLAS_CHAT_MODELS."});
     if (!input || Object.keys(input).some(key => !["threadId","runId","messages","state","tools","context","forwardedProps"].includes(key)) ||

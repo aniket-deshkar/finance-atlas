@@ -7,8 +7,6 @@ from typing import Literal
 from fastapi import HTTPException, Request
 from google.adk.agents import LlmAgent
 from google.adk.tools import google_search, url_context
-from google.auth import default as google_credentials
-from google.auth.transport.requests import AuthorizedSession
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field
 from runtime import ModelResponseError, read_json, run_agent, vertex_model
@@ -29,9 +27,7 @@ class Turn(BaseModel):
     text: str = Field(max_length=1000)
 
 
-GeminiModel = Literal["gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-4-carbon"]
-MODEL_GARDEN_OPENAI = "gpt-oss-120b-maas"
-OPENAI_PREVIEW_MODELS = ("gpt-6-luna", "gpt-6.1-terra")
+GeminiModel = Literal["gemini-3.5-flash-lite"]
 
 
 class ModelRequest(BaseModel):
@@ -42,7 +38,7 @@ class ModelRequest(BaseModel):
 
 
 class Chat(ModelRequest):
-    model: GeminiModel | Literal["gpt-oss-120b-maas", "gpt-6-luna", "gpt-6.1-terra"]
+    model: GeminiModel
     id: str = Field(pattern=r"^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
     question: str = Field(min_length=1, max_length=1600)
     context: list[Fact] = Field(max_length=6)
@@ -96,7 +92,7 @@ class MailCategories(BaseModel):
 
 
 class MailClassifyRequest(ModelRequest):
-    model: GeminiModel | Literal["gpt-oss-120b-maas", "gpt-6-luna", "gpt-6.1-terra"]
+    model: GeminiModel
     id: str = Field(pattern=r"^[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$")
     snippet: str = Field(min_length=1, max_length=1200)
     categories: MailCategories
@@ -153,62 +149,6 @@ FACT_INSTRUCTIONS = (
 )
 
 
-def model_garden_reply(request, instruction, prompt, output_cls=Answer):
-    credentials, detected_project = google_credentials(scopes=["https://www.googleapis.com/auth/cloud-platform"])
-    project = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCLOUD_PROJECT") or detected_project or ""
-    if not re.fullmatch(r"[a-z][a-z0-9-]{4,29}|[0-9]{6,20}", project):
-        raise ValueError("Invalid Google Cloud project.")
-    if request.location != "global" or request.reasoning not in {"low", "medium", "high"}:
-        raise ValueError("Unsupported Model Garden request.")
-    base = f"https://aiplatform.googleapis.com/v1/projects/{project}/locations/global"
-    preview = request.model in OPENAI_PREVIEW_MODELS
-    question = json.dumps(prompt, ensure_ascii=False, separators=(",", ":"))
-    schema = {"name": "atlas_reply", "strict": True, "schema": output_cls.model_json_schema()}
-    if preview:
-        endpoint = base + "/publishers/openai/v1/responses"
-        payload = {
-            "model": request.model, "instructions": instruction, "input": question, "store": False,
-            "reasoning": {"effort": request.reasoning}, "max_output_tokens": request.maxOutput,
-            "text": {"format": {"type": "json_schema", **schema}},
-        }
-    else:
-        endpoint = base + "/endpoints/openapi/chat/completions"
-        payload = {
-            "model": "openai/" + MODEL_GARDEN_OPENAI,
-            "messages": [{"role": "system", "content": instruction}, {"role": "user", "content": question}],
-            "reasoning_effort": request.reasoning, "max_tokens": request.maxOutput,
-            "response_format": {"type": "json_schema", "json_schema": schema},
-        }
-    with AuthorizedSession(credentials) as session:
-        response = session.post(endpoint, json=payload, timeout=(5, 27), allow_redirects=False)
-        response.raise_for_status()
-        result = response.json()
-    usage = result.get("usage") or {}
-    if preview:
-        if result.get("status") != "completed":
-            raise ValueError("Model Garden did not complete the reply.")
-        text = "".join(part["text"] for item in result["output"] if item.get("type") == "message" and item.get("role") == "assistant"
-                       for part in item.get("content", []) if part.get("type") == "output_text")
-        return output_cls.model_validate_json(text), token_usage(usage.get("input_tokens"), usage.get("output_tokens"))
-    choice = result["choices"][0]
-    if choice.get("finish_reason") != "stop":
-        raise ValueError("Model Garden did not complete the reply.")
-    parsed = output_cls.model_validate_json(choice["message"]["content"])
-    input_tokens, output_tokens = usage.get("prompt_tokens"), usage.get("completion_tokens")
-    total = usage.get("total_tokens")
-    if type(input_tokens) is int and type(output_tokens) is int and input_tokens >= 0 and output_tokens >= 0:
-        reasoning = usage.get("reasoning_tokens")
-        output_tokens = max(output_tokens, total - input_tokens) if type(total) is int else (
-            output_tokens + reasoning if type(reasoning) is int and reasoning > 0 else output_tokens)
-    return parsed, token_usage(input_tokens, output_tokens)
-
-
-def token_usage(input_tokens, output_tokens):
-    if type(input_tokens) is int and type(output_tokens) is int and input_tokens >= 0 and output_tokens >= 0:
-        return {"input": input_tokens, "output": output_tokens}
-    return None
-
-
 def groups(facts):
     if not facts:
         return [("cash_flow", [])]
@@ -234,15 +174,12 @@ async def run_specialist(request, role, facts):
     prompt = {"question": request.question, "history": [item.model_dump() for item in request.history],
               "facts": [item.model_dump(exclude_none=True) for item in facts]}
     instruction = ROLES[role] + FACT_INSTRUCTIONS
-    if request.model == MODEL_GARDEN_OPENAI or request.model in OPENAI_PREVIEW_MODELS:
-        answer, tokens = await asyncio.to_thread(model_garden_reply, request, instruction, prompt)
-    else:
-        agent = LlmAgent(
-            name=f"atlas_{role}_chat", model=vertex_model(request.model, request.location),
-            instruction=instruction, generate_content_config=configuration(request), output_schema=Answer,
-        )
-        text, event = await run_agent(agent, prompt)
-        answer, tokens = _parse_answer(text), metadata(event)
+    agent = LlmAgent(
+        name=f"atlas_{role}_chat", model=vertex_model(request.model, request.location),
+        instruction=instruction, generate_content_config=configuration(request), output_schema=Answer,
+    )
+    text, event = await run_agent(agent, prompt)
+    answer, tokens = _parse_answer(text), metadata(event)
     refs = {item.ref for item in facts}
     if any(value not in refs for value in answer.references):
         raise ValueError("The specialist cited an unavailable fact.")
@@ -381,22 +318,16 @@ def register_assistant(app):
             "accounts": [item.model_dump() for item in request.accounts],
         }
         try:
-            if request.model == MODEL_GARDEN_OPENAI or request.model in OPENAI_PREVIEW_MODELS:
-                classification, usage = await asyncio.wait_for(
-                    asyncio.to_thread(model_garden_reply, request, instruction, prompt, MailClassification),
-                    timeout=24,
-                )
-            else:
-                agent = LlmAgent(
-                    name="atlas_mail_classifier",
-                    model=vertex_model(request.model, request.location),
-                    instruction=instruction,
-                    generate_content_config=configuration(request),
-                    output_schema=MailClassification,
-                )
-                text, event = await asyncio.wait_for(run_agent(agent, prompt), timeout=24)
-                classification = _parse_json_model(text, MailClassification)
-                usage = metadata(event)
+            agent = LlmAgent(
+                name="atlas_mail_classifier",
+                model=vertex_model(request.model, request.location),
+                instruction=instruction,
+                generate_content_config=configuration(request),
+                output_schema=MailClassification,
+            )
+            text, event = await asyncio.wait_for(run_agent(agent, prompt), timeout=24)
+            classification = _parse_json_model(text, MailClassification)
+            usage = metadata(event)
         except Exception as error:
             if timed_out(error):
                 raise HTTPException(504, "Mail classification timed out.") from None

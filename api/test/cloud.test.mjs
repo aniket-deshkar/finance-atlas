@@ -318,9 +318,9 @@ test("createUsage scopes AI budget and runs to the GCP project deployment across
   };
 
   const usage = createUsage(db, "project-demo", 10_000);
-  const monthA = await usage.reserve({id: "run-a", model: "gemini-3.1-flash-lite", estimate: 4000, kind: "chat"}, "uid-user-a");
+  const monthA = await usage.reserve({id: "run-a", model: "gemini-3.5-flash-lite", estimate: 4000, kind: "chat"}, "uid-user-a");
   await usage.finish({id: "run-a", estimate: 4000}, monthA, {status: "complete", cost: 3500}, "uid-user-a");
-  const monthB = await usage.reserve({id: "run-b", model: "gemini-3.1-flash-lite", estimate: 4000, kind: "chat"}, "uid-user-b");
+  const monthB = await usage.reserve({id: "run-b", model: "gemini-3.5-flash-lite", estimate: 4000, kind: "chat"}, "uid-user-b");
   await usage.finish({id: "run-b", estimate: 4000}, monthB, {status: "complete", cost: 2500}, "uid-user-b");
 
   const summary = await usage.read("uid-user-a");
@@ -528,11 +528,11 @@ test("Cloud Vision receipt OCR, Natural Language entities, and web research enfo
     rateLimitEnabled: false,
     intelligence,
     assistant: {
-      catalog: [{id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", provider: "Vertex AI", levels: ["low"], fallback: "low", enabled: true, location: "global", input: 0.25, output: 1.5}],
+      catalog: [{id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", provider: "Vertex AI", levels: ["low"], fallback: "low", enabled: true, location: "global", input: 0.3, output: 2.5}],
       usage: {reserve: async () => "2026-12", finish: async () => {}, read: async () => ({used: 0, limit: 1000, runs: []})},
       invoke: async () => ({answer: "ok", references: []}),
       webResearch: {
-        model: "gemini-3.1-flash-lite",
+        model: "gemini-3.5-flash-lite",
         invoke: async input => ({
           answer: `Checked ${input.urls.length} URL(s).`,
           sources: [{title: "Official page", url: "https://example.com/forex"}],

@@ -4,15 +4,7 @@ import {withWorkerSignal, workerFailure} from "./worker-request.mjs";
 import {registerAgUi} from "./ag-ui.mjs";
 
 const availableModels = [
-  {id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", provider: "Vertex AI", levels: ["minimal", "low", "medium", "high"], fallback: "low"},
-  {id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", provider: "Vertex AI", levels: ["low", "medium", "high", "xhigh"], fallback: "low"},
-  {id: "gemini-4-carbon", label: "Gemini 4 Carbon", provider: "Vertex AI", levels: ["low", "medium", "high"], fallback: "low"},
-  {id: "gpt-6-luna", label: "GPT-6 Luna", provider: "OpenAI via Google Model Garden", levels: ["low", "medium", "high"],
-    fallback: "low", endpoint: "global", unavailable: "Google Cloud private preview. Requires project capacity."},
-  {id: "gpt-6.1-terra", label: "GPT-6.1 Terra", provider: "OpenAI via Google Model Garden", levels: ["low", "medium", "high"],
-    fallback: "low", endpoint: "global", unavailable: "Google Cloud private preview. Requires project capacity."},
-  {id: "gpt-oss-120b-maas", label: "GPT-OSS 120B", provider: "OpenAI via Google Model Garden", levels: ["low", "medium", "high"],
-    fallback: "low", endpoint: "global", processing: "United States"}
+  {id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite", provider: "Vertex AI", levels: ["minimal", "low", "medium", "high"], fallback: "low"},
 ];
 const ref = /^[a-z][a-z0-9-]{0,65}$/;
 const requestId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -148,7 +140,7 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, classifyM
         !accountsOk) {
       return reply.code(400).send({error: "Provide a scrubbed email snippet and valid categories."});
     }
-    const preferred = [body.model, "gemini-3.1-flash-lite", "gemini-4-hydrogen"]
+    const preferred = [body.model, "gemini-3.5-flash-lite"]
       .map(id => typeof id === "string" && catalog.find(item => item.enabled && item.id === id))
       .find(Boolean) || catalog.find(item => item.enabled);
     if (!preferred) return reply.code(503).send({error: "Mail classification model is unavailable."});
@@ -221,14 +213,7 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, classifyM
     const fail = (status, error) => ({status, body: {error}});
     if (signal.aborted) return fail(499, "Request cancelled.");
     const validated = validateChat(body, catalog);
-    const adaptivePair = new Set(["gemini-3.1-flash-lite", "gemini-4-hydrogen"]);
-    let selected = validated?.model;
-    if (selected && adaptivePair.has(selected.id)) {
-      const complex = typeof body?.question === "string" && /\b(?:compare|plan|forecast|strategy|explain|recommend|analysis|analy[sz]e)\b/i.test(body.question);
-      const preferred = complex ? ["gemini-4-hydrogen", "gemini-3.1-flash-lite"] : ["gemini-3.1-flash-lite", "gemini-4-hydrogen"];
-      const adaptive = preferred.map(id => catalog.find(model => model.id === id && model.enabled)).find(Boolean);
-      if (adaptive) selected = adaptive;
-    }
+    const selected = validated?.model;
     const reasoning = selected?.levels.includes(validated?.reasoning) ? validated.reasoning : selected?.fallback;
     const input = selected && validated && {...validated, model: selected, reasoning};
     if (!input) return fail(400, "Check the selected model, reasoning level and context.");

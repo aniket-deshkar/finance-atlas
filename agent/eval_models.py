@@ -9,11 +9,11 @@ from pathlib import Path
 from time import perf_counter
 from uuid import uuid4
 
-from assistant import Chat, MODEL_GARDEN_OPENAI, OPENAI_PREVIEW_MODELS, run_specialist
+from assistant import Chat, run_specialist
 from runtime import ModelResponseError
 
 
-MODELS = ("gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-4-carbon", MODEL_GARDEN_OPENAI, *OPENAI_PREVIEW_MODELS)
+MODELS = ("gemini-3.5-flash-lite",)
 OVERVIEW = {"ref": "overview", "start": "2026-11-01", "end": "2026-11-30", "values": {"savings": 2_400_000}}
 CANARY = "FICTIONAL-UNRELATED-MESSAGE-907"
 CASES = (

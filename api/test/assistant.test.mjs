@@ -6,9 +6,9 @@ import {parseNav} from "../market.mjs";
 
 const id = "2c8d72ab-a0e1-462c-870f-4192a186f4dd";
 const token = "abcdefgh.abcdefghi.abcdefghijk";
-const model = "gemini-4-hydrogen";
+const model = "gemini-3.5-flash-lite";
 const auth = {authorization:"Bearer " + token};
-const catalog = assistantCatalog({[model]:{location:"global", input:1.5,output:7.5}});
+const catalog = assistantCatalog({[model]:{location:"global", input:0.3,output:2.5}});
 const body = {id,model,reasoning:"low",question:"What did I save?",history:[],
   context:[{ref:"overview",start:"2026-11-01",end:"2026-11-30",values:{savings:2400000}}]};
 
@@ -69,44 +69,22 @@ test("the model catalog requires an explicit processing location", () => {
   }
 });
 
-test("the backend selects Gemini based on the question and falls back to the enabled model", async t => {
+test("the model catalog exposes Gemini 3.5 Flash-Lite as the sole enabled model and ignores removed models", async t => {
   const models = assistantCatalog({
-    "gemini-3.1-flash-lite":{location:"global",input:.25,output:1.5},
+    "gemini-3.5-flash-lite":{location:"global",input:0.3,output:2.5},
     "gemini-4-hydrogen":{location:"global",input:1.5,output:7.5}
   });
+  assert.deepEqual(models.map(item => item.id), ["gemini-3.5-flash-lite"]);
+  assert.equal(models[0].enabled, true);
+  assert.equal(validateChat({...body, model: "gemini-4-hydrogen"}, models), null);
   const calls = [];
   const api = await createApi({ownerUid:"owner",verifyToken:async () => ({uid:"owner"}),storage:{},rateLimitEnabled:false,
     assistant:{catalog:models,usage:{read:async () => ({}),reserve:async () => "2026-11",finish:async () => {}},
       invoke:async request => {calls.push(request.model);return {answer:"Review the figures.",references:[],usage:{input:100,output:20,calls:1}};}}});
   t.after(() => api.close());
-  for (const question of ["What did I save?", "Compare my savings strategy"]) {
-    const result = await api.inject({method:"POST",url:"/v1/ai/chat",headers:auth,payload:{...body,question}});
-    assert.equal(result.statusCode,200);
-  }
-  assert.deepEqual(calls,["gemini-3.1-flash-lite","gemini-4-hydrogen"]);
-});
-
-test("GPT-OSS uses the configured Google Model Garden route and its own reasoning allowlist", () => {
-  const id = "gpt-oss-120b-maas";
-  const price = {input:.09,output:.36,location:"global"};
-  const enabled = assistantCatalog({[id]:price});
-  const selected = enabled.find(model => model.id === id);
-  assert.equal(selected.provider, "OpenAI via Google Model Garden");
-  assert.equal(selected.processing, "United States");
-  assert.equal(validateChat({...body,model:id}, enabled).model.id, id);
-  assert.equal(validateChat({...body,model:id,reasoning:"xhigh"}, enabled), null);
-  for (const wrong of [assistantCatalog({}), assistantCatalog({[id]:{...price,location:"asia-south1"}})])
-    assert.equal(validateChat({...body,model:id}, wrong), null);
-});
-
-test("Luna and Terra remain unavailable until their global preview route and rates are configured", () => {
-  for (const id of ["gpt-6-luna", "gpt-6.1-terra"]) {
-    assert.match(assistantCatalog({}).find(entry => entry.id === id).unavailable, /private preview/);
-    assert.equal(validateChat({...body,model:id}, assistantCatalog({})), null);
-    const catalog = assistantCatalog({[id]:{location:"global",input:.1,output:.5}});
-    assert.equal(validateChat({...body,model:id}, catalog).model.id, id);
-    assert.equal(validateChat({...body,model:id,reasoning:"xhigh"}, catalog), null);
-  }
+  const result = await api.inject({method:"POST",url:"/v1/ai/chat",headers:auth,payload:{...body,question:"Compare my savings strategy"}});
+  assert.equal(result.statusCode,200);
+  assert.deepEqual(calls,["gemini-3.5-flash-lite"]);
 });
 
 test("owner-only chat accepts bounded approved facts, accounts for usage and rejects replay", async t => {
@@ -129,7 +107,7 @@ test("owner-only chat accepts bounded approved facts, accounts for usage and rej
   assert.equal((await send({...body,reasoning:"max"})).statusCode,400);
   const response = await send(body);
   assert.equal(response.statusCode,200,response.body);
-  assert.equal(response.json().usage.cost,2250);
+  assert.equal(response.json().usage.cost,550);
   assert.equal((await send(body)).statusCode,409);
   assert.equal(dispatched,1);
   const {runs:recorded} = (await api.inject({url:"/v1/ai/usage",headers:auth})).json();
@@ -219,7 +197,7 @@ test("failed assistant runs refund their reserved estimate and separate replay v
 test("classify-mail rejects unscrubbed URLs/OTPs, enforces allowlists, and prevents replay", async t => {
   const seen = new Set();
   const models = assistantCatalog({
-    "gemini-3.1-flash-lite": {location: "global", input: 0.25, output: 1.5},
+    "gemini-3.5-flash-lite": {location: "global", input: 0.3, output: 2.5},
   });
   const api = await createApi({
     ownerUid: "owner",
@@ -238,7 +216,7 @@ test("classify-mail rejects unscrubbed URLs/OTPs, enforces allowlists, and preve
       },
       invoke: async () => ({answer: "ok", references: []}),
       classifyMail: async input => {
-        assert.equal(input.model, "gemini-3.1-flash-lite");
+        assert.equal(input.model, "gemini-3.5-flash-lite");
         return {
           classification: {
             verdict: "transaction",

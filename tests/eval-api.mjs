@@ -6,7 +6,7 @@ import test from "node:test";
 import {createApi} from "../api/app.mjs";
 import {assistantCatalog} from "../api/assistant.mjs";
 
-const model = "gemini-4-hydrogen";
+const model = "gemini-3.5-flash-lite";
 const auth = {authorization:"Bearer synthetic.owner.session.token"};
 const overview = {ref:"overview",start:"2026-11-01",end:"2026-11-30",asOf:"2026-11-25",
   values:{savings:2_400_000,netWorth:7_500_000,knownDebt:1_000_000,missingDebtCount:1,unpricedHoldingCount:0}};
@@ -57,7 +57,7 @@ test("HTTP API to FastAPI and ADK", {timeout:90_000}, async t => {
     ownerUid:"fixture-owner", storage:{}, verifyToken:async token => ({uid:token === auth.authorization.slice(7) ? "fixture-owner" : "another-user"}),
     // This integration harness isolates API-to-worker behavior; distributed rate limiting is covered by API tests.
     rateLimitEnabled:false,
-    assistant:{catalog:assistantCatalog({[model]:{location:"global",input:1.5,output:7.5}}),
+    assistant:{catalog:assistantCatalog({[model]:{location:"global",input:.3,output:2.5}}),
       usage:{
         read:async () => ({runs:[...runs.values()]}),
         reserve:async metadata => {

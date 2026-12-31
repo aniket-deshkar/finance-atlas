@@ -151,7 +151,7 @@ const quickFollowups: {label: string; prompt: string; view: View}[] = [
   {label: "Upcoming dues", prompt: "What payments are coming up?", view: "Payment calendar"},
   {label: "Quick expense", prompt: "Spent ₹500 on groceries today", view: "Transactions"}
 ];
-const preferredModelOrder = ["gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-4-carbon", "gpt-oss-120b-maas", "gpt-6-luna", "gpt-6.1-terra"];
+const preferredModelOrder = ["gemini-3.5-flash-lite"];
 const defaultModel = (catalog: Catalog | null) => {
   if (!catalog?.models?.length) return "local";
   for (const id of preferredModelOrder) {
