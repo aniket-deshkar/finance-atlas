@@ -1,8 +1,17 @@
 export type Row = Record<string, unknown>;
 export type Account = Row & { id: string; name: string; type: "bank" | "cash" | "credit"; opening: number; openingDate: string };
 export type EntryKind = "income" | "expense" | "refund" | "transfer" | "cardPayment";
+export type PlaceLocation = {
+  placeId?: string;
+  label: string;
+  address?: string;
+  city?: string;
+  lat?: number;
+  lng?: number;
+  placeType?: string;
+};
 export type Entry = Row & { id: string; date: string; type: EntryKind; amount: number; accountId: string; toId?: string; note?: string; category?: string;
-  person?: string; collection?: string };
+  person?: string; collection?: string; location?: PlaceLocation };
 export type Ledger = Row & {
   app: "Finance Atlas";
   version: 1;

@@ -441,7 +441,7 @@ export function VehiclesView(props: FeatureProps) {
         {logClass === "Fuel or charging" && <Input name="quantity" label={isEv ? "Energy charged (kWh, optional)" : "Fuel quantity (Litres, optional)"} type="number" step="0.01" min={0} required={false} />}
         <Input name="odometerKm" label="Odometer reading km (optional, enables ₹/km & mileage)" type="number" min={0} initial={Number(logFor.odometer) || 0} required={false} />
         <Select name="mode" label="Payment mode" initial="UPI" options={["UPI", "Credit card", "Auto-debit", "Bank transfer", "Cash", "Other"].map(m => ({id: m, name: m}))} />
-        <Input name="note" label="Merchant / station / service notes" required={false} maxLength={200} placeholder="e.g. IOCL petrol, NHAI FASTag, periodic service" />
+        <Input name="note" label="Merchant / station / service notes" required={false} maxLength={200} />
         <Input name="transactionRef" label="Transaction ID / UTR (optional)" required={false} maxLength={80} />
       </Editor>;
     })()}
