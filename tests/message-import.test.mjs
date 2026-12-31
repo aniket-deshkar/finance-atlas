@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {blank} from "../lib/ledger.ts";
+import {putFinancialRecord, workspaceRows} from "../lib/assets.ts";
 import {mapTransactionMessage, matchingMessageAccount, recordMessage, recordedMessageFingerprints} from "../lib/message-import.ts";
 import {extractGmailAttachments, extractGmailMessageText} from "../lib/google-workspace.ts";
 import {addSavedPdfPassword, candidatePdfPasswords, removeSavedPdfPassword, savedPdfPasswords, unlockPdfWithSavedPasswords} from "../lib/pdf-passwords.ts";
@@ -266,4 +267,37 @@ test("scrubs sensitive email fields and uses AI fallback cleanly for ambiguous o
   assert.equal(result.ledger.transactions[0].category, "Personal");
   assert.equal(result.ledger.transactions[0].transactionRef, "778899001122");
   assert.equal(gmailReviewQueue(result.ledger).find(i => i.gmailMessageId === "m-noise-ai")?.status, "flagged");
+});
+
+test("Gmail autopilot automatically links sole or plate-matched vehicle expenses to vehicleLinks", async () => {
+  let ledger = blank();
+  ledger.accounts = [{id: "hdfc-1", name: "HDFC Savings", type: "bank", institution: "hdfc", messageEnding: "1234", opening: 10000, openingDate: "2026-01-01"}];
+  ledger = putFinancialRecord(ledger, "vehicles", {
+    id: "v-1", name: "Nexon EV", kind: "EV", fuelType: "EV", registrationNumber: "MH14EV0099", odometer: 5000,
+  });
+
+  const run = await runGmailAutopilotOnLedger({
+    ledger,
+    asOf: "2026-12-20",
+    messages: [
+      {
+        id: "m-ev-charge",
+        subject: "Tata Power EZ Charge payment",
+        body: "Rs. 380.00 debited from A/c XX1234 at Tata Power EZ Charge on 20-12-2026 via UPI Ref 990011223344.",
+        receivedAt: "2026-12-20T08:00:00.000Z",
+      },
+      {
+        id: "m-fastag",
+        subject: "NHAI FASTag toll debit",
+        body: "INR 115.00 debited from A/c XX1234 at NHAI FASTag MH14EV0099 on 20-12-2026 via UPI Ref 880011223344.",
+        receivedAt: "2026-12-20T08:30:00.000Z",
+      },
+    ],
+  });
+
+  assert.equal(run.autoPosted, 2);
+  const links = workspaceRows(run.ledger, "vehicleLinks");
+  assert.equal(links.length, 2);
+  assert.ok(links.some(l => l.vehicleId === "v-1" && l.classification === "Fuel or charging"));
+  assert.ok(links.some(l => l.vehicleId === "v-1" && l.classification === "FASTag, tolls & parking"));
 });

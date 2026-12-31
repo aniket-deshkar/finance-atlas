@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import {
   addAccount, amountFromInput, balance, blank, currentMonth, displayPeriod, field,
   kinds, money, monthLabel, monthShift, reportPeriod, row, rows, statementAmounts, today, validDate,
-  type Account, type EntryKind, type Ledger
+  type Account, type EntryKind, type Ledger, type PlaceLocation
 } from "../lib/ledger";
 import { clearUnlockGuard, decryptVault, deriveKey, forgetSession, hasPinSlot, hasRecoverySlot, installVault, preference, readUnlockGuard, readVault, recordUnlockFailure, rekeyVaultPassphrase, rememberSession, rememberSessionKey, resumeSession, saveSnapshot, saveVault, unlockWithPin, unlockWithRecoveryKey, unwrapRecoveryShare, type Envelope } from "../lib/vault";
 import { cloudConfigured, cloudConnected, connectCloud, disconnectCloud, getCloudUser, restoreCloudConnection, resumeWebCloudSignIn, watchCloudConnection, type CloudIdentity } from "../lib/cloud";
@@ -17,6 +17,7 @@ import { useVaultLock } from "./use-vault-lock";
 import {addReminder, personalReminders, snoozedAttention} from "../lib/attention";
 import type {AssistantDraft, TransactionDraft} from "../lib/assistant-actions";
 import {collectionTag} from "../lib/finance-answers";
+import {linkTransactionToVehicle, vehicleExpenseClassifications, workspaceRows} from "../lib/assets";
 import { Icon } from "./icons";
 import { Overview } from "./overview";
 import {orderedViews, views, viewIds, viewTones, type View} from "../lib/navigation";
@@ -38,6 +39,7 @@ import {Welcome} from "./welcome";
 import {BackupPanel} from "./backup-panel";
 import {GmailAutopilotPanel} from "./gmail-queue";
 import {IntegrationSettings} from "./integration-settings";
+import {PlaceLookupControl} from "./spend-map";
 import {SettingsLayout, settingsGroup, type SettingsGroup} from "./settings";
 import {
   exportLedgerToGoogleSheet, exportReportToGoogleDoc, googleWorkspaceAvailable, googleWorkspaceStatus,
@@ -198,6 +200,10 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
   const [transferDestination, setTransferDestination] = useState(draft?.destinationId ?? "");
   const [showPeople, setShowPeople] = useState(false);
   const [showMeta, setShowMeta] = useState(Boolean(draft));
+  const [place, setPlace] = useState<PlaceLocation | null>(null);
+  const [lookupQuery, setLookupQuery] = useState(draft?.note ?? "");
+  const noteInputRef = useRef<HTMLInputElement>(null);
+  const categorySelectRef = useRef<HTMLSelectElement>(null);
   const reduced = Boolean(useReducedMotion()) || row(ledger.settings.appearance).reduceMotion === true;
   const templates = rows(settingsV6(ledger).merchantTemplates);
   const template = templates.find(t => t.id === templateId);
@@ -249,15 +255,23 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
       const statement = statements.find(item => item.id === data.get("statement"));
       if (await save(current => {
         const defaultMode = message?.paymentMode || "Other";
-        const record = () => saveTransaction(current, {
-        id: crypto.randomUUID(), type, date: value(data, "date") || defaultDate, accountId: value(data, "account"),
-        toId: type === "transfer" ? value(data, "destination") : type === "cardPayment" ? destination : "",
-        category: ["transfer", "cardPayment"].includes(type) ? "" : value(data, "category"), amount: amount(data, "amount"),
-        ...(statement ? {cardStatementId: statement.id} : {}), paymentMode: value(data, "mode") || defaultMode,
-        ...(value(data, "transactionRef").trim() ? {transactionRef: value(data, "transactionRef").trim().slice(0, 80)} : {}),
-        subscription: data.has("subscription"), subscriptionFrequency: value(data, "frequency"), note: value(data, "note"), confirmDuplicate: data.has("confirmDuplicate"),
-        person: value(data, "person"), collection: collectionTag(value(data, "collection"))
-        }, asOf);
+        const txId = crypto.randomUUID();
+        const vehicleId = (type === "expense" || type === "refund") ? value(data, "vehicleId") : "";
+        const vehicleClass = value(data, "vehicleClassification");
+        const odometerKm = Number(value(data, "vehicleOdometer") || 0) || undefined;
+        const record = () => {
+          const next = saveTransaction(current, {
+            id: txId, type, date: value(data, "date") || defaultDate, accountId: value(data, "account"),
+            toId: type === "transfer" ? value(data, "destination") : type === "cardPayment" ? destination : "",
+            category: ["transfer", "cardPayment"].includes(type) ? "" : value(data, "category"), amount: amount(data, "amount"),
+            ...(statement ? {cardStatementId: statement.id} : {}), paymentMode: value(data, "mode") || defaultMode,
+            ...(place ? {location: place} : {}),
+            ...(value(data, "transactionRef").trim() ? {transactionRef: value(data, "transactionRef").trim().slice(0, 80)} : {}),
+            subscription: data.has("subscription"), subscriptionFrequency: value(data, "frequency"), note: value(data, "note"), confirmDuplicate: data.has("confirmDuplicate"),
+            person: value(data, "person"), collection: collectionTag(value(data, "collection"))
+          }, asOf);
+          return vehicleId ? linkTransactionToVehicle(next, {transactionId: txId, vehicleId, classification: vehicleClass, odometerKm}) : next;
+        };
         return message ? recordMessage(current, message.fingerprint, record) : record();
       })) {onRecorded?.();close();}
     }}>
@@ -283,7 +297,7 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
       <div className="atlas-span atlas-compose-pair">
         <label>{type === "transfer" || type === "cardPayment" ? "Pay from" : "Account"}<select name="account" required value={source} onChange={event => setSourceAccount(event.target.value)}>
           <option value="">Choose account</option>{accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
-        {type && type !== "transfer" && type !== "cardPayment" ? <label>Category<select name="category" required key={draft ? type : undefined}
+        {type && type !== "transfer" && type !== "cardPayment" ? <label>Category<select ref={categorySelectRef} name="category" required key={draft ? type : undefined}
           defaultValue={suggested ? categories.find(category => category === suggested.category) ?? "" : field(template ?? {}, "category")}>
           {draft && <option value="">Choose category</option>}
           {categories.map(category => <option key={category}>{category}</option>)}</select></label>
@@ -304,8 +318,24 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
         </select></label></>}
       <div className="atlas-span atlas-compose-meta-row">
         {type !== "transfer" && type !== "cardPayment" && <DateField name="date" label="Date" initial={defaultDate} />}
-        <label className="atlas-transaction-note">Notes <span>(optional)</span><input name="note" maxLength={1200} defaultValue={suggested?.note ?? field(template ?? {}, "note")} placeholder="Merchant, detail or #tag" /></label>
+        <label className="atlas-transaction-note">Notes <span>(optional)</span><input ref={noteInputRef} name="note" maxLength={1200} defaultValue={suggested?.note ?? field(template ?? {}, "note")} onChange={e => setLookupQuery(e.target.value)} placeholder="Merchant, detail or #tag" /></label>
       </div>
+      {type !== "transfer" && type !== "cardPayment" && <div className="atlas-span">
+        <PlaceLookupControl
+          ledger={ledger}
+          query={lookupQuery || noteInputRef.current?.value || ""}
+          allowedCategories={categories}
+          selected={place}
+          disabled={busy}
+          onSelect={s => {
+            setPlace({placeId: s.placeId, label: s.label, ...(s.address ? {address: s.address} : {}), ...(s.city ? {city: s.city} : {}), ...(s.lat !== undefined ? {lat: s.lat} : {}), ...(s.lng !== undefined ? {lng: s.lng} : {}), ...(s.placeType ? {placeType: s.placeType} : {})});
+            setLookupQuery(s.label);
+            if (noteInputRef.current) noteInputRef.current.value = s.label;
+            if (s.categorySuggestion && categorySelectRef.current) categorySelectRef.current.value = s.categorySuggestion;
+          }}
+          onClear={() => setPlace(null)}
+        />
+      </div>}
       <div className="atlas-span atlas-compose-toggles">
         <button type="button" className="atlas-disclosure-toggle" aria-expanded={showPeople} onClick={() => setShowPeople(v => !v)}>
           <Icon name="sliders" /><span>Person &amp; collection</span><Icon name={showPeople ? "up" : "down"} />
@@ -327,6 +357,13 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
         <label className="checkbox"><input name="confirmDuplicate" type="checkbox" />Confirm this is a separate identical entry</label>
         {type === "expense" && <><label className="checkbox"><input name="subscription" type="checkbox" />This expense is a subscription</label>
           <label>Subscription repeat<select name="frequency"><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="yearly">Yearly</option><option value="d28">Every 28 days</option></select></label></>}
+        {(type === "expense" || type === "refund") && workspaceRows(ledger, "vehicles").length > 0 && <>
+          <label>Vehicle (optional)<select name="vehicleId" defaultValue=""><option value="">None</option>
+            {workspaceRows(ledger, "vehicles").map(v => <option key={field(v, "id")} value={field(v, "id")}>{field(v, "name")}</option>)}</select></label>
+          <label>Vehicle cost type<select name="vehicleClassification" defaultValue="Fuel or charging">
+            {vehicleExpenseClassifications.map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+          <label>Odometer km (optional)<input name="vehicleOdometer" type="number" min={0} /></label>
+        </>}
         </div></div>
       </DisclosureDrawer></div>
       {error && <p className="error atlas-span" role="alert">{error}</p>}

@@ -1,7 +1,8 @@
 import {extractTransactionReference, parseFinancialAlert} from "./alert-parser.ts";
+import {detectVehicleForText, linkTransactionToVehicle, withVehicleRuleLearned} from "./assets.ts";
 import {saveTransaction} from "./finance.ts";
 import {detectStatementAccount, reviewStatement, suggestStatementCategory} from "./files.ts";
-import {duplicateEntry, field, row, rows, type Account, type Entry, type EntryKind, type Ledger} from "./ledger.ts";
+import {duplicateEntry, field, row, rows, type Account, type Entry, type EntryKind, type Ledger, type PlaceLocation} from "./ledger.ts";
 import {mapTransactionMessage, matchingMessageAccount, recordedMessageFingerprints, recordMessage} from "./message-import.ts";
 import {canonicalMerchantName} from "./quick-add.ts";
 import type {GmailAlertMessage, GmailAttachmentMeta} from "./google-workspace.ts";
@@ -32,6 +33,8 @@ export type GmailQueueItem = {
   attachmentMeta?: GmailAttachmentMeta & {documentId?: string};
   importRowKey?: string;
   importDocumentId?: string;
+  vehicleId?: string;
+  vehicleClassification?: string;
   snippet?: string;
   createdAt: string;
 };
@@ -333,6 +336,7 @@ export async function runGmailAutopilotOnLedger(params: {
 
       const rawNote = canonicalMerchantName(staged.entry.note || "", next) || staged.entry.note || "Statement entry";
       const mappedCategory = resolveCategoryForGmailItem(next, staged.entry.type, rawNote, accountId);
+      const vehicleMatch = detectVehicleForText(next, `${stmt.meta.subject} ${rawNote}`);
       const missingFields: MissingClarificationField[] = [];
       if (staged.possible) missingFields.push("type");
       if (!mappedCategory) missingFields.push("category");
@@ -350,6 +354,13 @@ export async function runGmailAutopilotOnLedger(params: {
             gmailMessageId: stmt.meta.messageId,
           };
           next = saveTransaction(next, entryToSave, params.asOf);
+          if (vehicleMatch && (entryToSave.type === "expense" || entryToSave.type === "refund")) {
+            next = linkTransactionToVehicle(next, {
+              transactionId: entryToSave.id,
+              vehicleId: vehicleMatch.vehicleId,
+              classification: vehicleMatch.classification,
+            });
+          }
           processed.add(rowHashKey);
           importedRowKeys.add(rowHashKey);
           autoPosted++;
@@ -392,6 +403,7 @@ export async function runGmailAutopilotOnLedger(params: {
         gmailMessageId: stmt.meta.messageId,
         importRowKey: rowHashKey,
         importDocumentId: stmt.documentId,
+        ...(vehicleMatch ? {vehicleId: vehicleMatch.vehicleId, vehicleClassification: vehicleMatch.classification} : {}),
         createdAt: now,
       })) queuedClarify++;
     }
@@ -618,7 +630,15 @@ export async function runGmailAutopilotOnLedger(params: {
         continue;
       }
       try {
+        const vehicleMatch = detectVehicleForText(next, `${msg.subject || ""} ${note} ${sanitizedBody}`);
         next = recordMessage(next, parsed.fingerprint, () => saveTransaction(next, candidateEntry, params.asOf));
+        if (vehicleMatch && (candidateEntry.type === "expense" || candidateEntry.type === "refund")) {
+          next = linkTransactionToVehicle(next, {
+            transactionId: candidateEntry.id,
+            vehicleId: vehicleMatch.vehicleId,
+            classification: vehicleMatch.classification,
+          });
+        }
         processed.add(msgKey);
         recordedSet.add(parsed.fingerprint);
         autoPosted++;
@@ -645,6 +665,7 @@ export async function runGmailAutopilotOnLedger(params: {
     if (missingFields.includes("type")) reasonParts.push("Confirm transaction/transfer type");
     if (missingFields.includes("category")) reasonParts.push("Pick category");
     if (missingFields.includes("date")) reasonParts.push("Check date");
+    const queuedVehicle = detectVehicleForText(next, `${msg.subject || ""} ${note} ${sanitizedBody}`);
     if (enqueue({
       id: msgKey,
       sourceKind: "email-alert",
@@ -663,6 +684,7 @@ export async function runGmailAutopilotOnLedger(params: {
       paymentMode: parsed.paymentMode,
       fingerprint: parsed.fingerprint,
       gmailMessageId: msg.id,
+      ...(queuedVehicle ? {vehicleId: queuedVehicle.vehicleId, vehicleClassification: queuedVehicle.classification} : {}),
       snippet: sanitizedBody.slice(0, 160),
       createdAt: now,
     })) queuedClarify++;
@@ -697,6 +719,9 @@ export function resolveGmailQueueItem(params: {
     note?: string;
     transactionRef?: string;
     paymentMode?: string;
+    location?: PlaceLocation;
+    vehicleId?: string;
+    vehicleClassification?: string;
     rememberRule?: boolean;
   };
 }): Ledger {
@@ -753,6 +778,7 @@ export function resolveGmailQueueItem(params: {
     category,
     note,
     paymentMode,
+    ...(params.input?.location ? {location: params.input.location} : {}),
     ...(transactionRef ? {transactionRef} : {}),
     ...(item.importRowKey ? {importRowKey: item.importRowKey} : {}),
     ...(item.importDocumentId ? {importDocumentId: item.importDocumentId} : {}),
@@ -760,12 +786,26 @@ export function resolveGmailQueueItem(params: {
     ...(item.gmailMessageId ? {gmailMessageId: item.gmailMessageId} : {}),
   };
 
+  const vehicleId = (type === "expense" || type === "refund") ? (params.input?.vehicleId ?? item.vehicleId ?? "") : "";
+  const vehicleClassification = params.input?.vehicleClassification ?? item.vehicleClassification ?? "Other";
+
   let next = item.fingerprint && !recordedMessageFingerprints(params.ledger).includes(item.fingerprint)
     ? recordMessage(params.ledger, item.fingerprint, () => saveTransaction(params.ledger, entry, params.asOf))
     : saveTransaction(params.ledger, entry, params.asOf);
 
+  if (vehicleId) {
+    next = linkTransactionToVehicle(next, {
+      transactionId: entry.id,
+      vehicleId,
+      classification: vehicleClassification,
+    });
+  }
+
   if (params.input?.rememberRule && category && note) {
     next = withRuleLearned(next, accountId, note, type, category);
+  }
+  if (params.input?.rememberRule && vehicleId && note) {
+    next = withVehicleRuleLearned(next, note, vehicleId, vehicleClassification);
   }
 
   const autoLog = [

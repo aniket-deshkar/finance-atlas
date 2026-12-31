@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {blank, addAccount} from "../lib/ledger.ts";
-import {estimateTax, portfolio, putFinancialRecord, vehicleCosts} from "../lib/assets.ts";
+import {detectVehicleForText, estimateTax, linkTransactionToVehicle, portfolio, putFinancialRecord, vehicleAnalytics, vehicleCosts, vehicleReminders, workspaceRows} from "../lib/assets.ts";
 import {statementDraft, verifiedStatement, documentHints, statementCsvFromText} from "../lib/documents.ts";
 import {decodeStatementFile, detectStatementAccount, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, parseStatement, reviewStatement, statementColumns, statementMatches, suggestStatementCategory} from "../lib/files.ts";
 import {assistantFact, localAnswer} from "../lib/assistant.ts";
@@ -256,4 +256,48 @@ test("HDFC PIXEL consolidated statement auto-detects card, parses all 9 rows, ma
   const imported = importStatement(ledger, mapped, "pixel_nov_2026.pdf", "", "2026-11-25", false);
   assert.equal(imported.transactions.length, 9);
   assert.equal(imported.transactions.filter(t => t.type === "cardPayment").length, 1);
+});
+
+test("vehicle analytics computes fuel efficiency, cost per km, service remaining, PUC reminders, and TCO", () => {
+  let ledger = empty();
+  ledger = putFinancialRecord(ledger, "vehicles", {
+    id: "veh-car",
+    name: "Honda City",
+    kind: "Car",
+    fuelType: "Petrol",
+    registrationNumber: "MH12AB1234",
+    odometer: 10000,
+    serviceIntervalKm: 10000,
+    lastServiceOdometer: 9500,
+    puc: "2026-11-20",
+    insurance: "2026-12-15",
+    loanId: "car-loan",
+  });
+  ledger.transactions.push(
+    {id: "emi-1", type: "expense", amount: 15000, date: "2026-11-01", accountId: "bank", loanId: "car-loan", category: "Debt"},
+    {id: "f-1", type: "expense", amount: 2000, date: "2026-11-02", accountId: "bank", category: "Transportation", note: "IOCL petrol"},
+    {id: "f-2", type: "expense", amount: 3000, date: "2026-11-10", accountId: "bank", category: "Transportation", note: "Shell petrol"},
+    {id: "tolls-1", type: "expense", amount: 500, date: "2026-11-12", accountId: "bank", category: "Transportation", note: "NHAI FASTag"},
+  );
+  ledger = linkTransactionToVehicle(ledger, {transactionId: "f-1", vehicleId: "veh-car", classification: "Fuel or charging", odometerKm: 10000, quantity: 20, unit: "L"});
+  ledger = linkTransactionToVehicle(ledger, {transactionId: "f-2", vehicleId: "veh-car", classification: "Fuel or charging", odometerKm: 10450, quantity: 30, unit: "L"});
+  ledger = linkTransactionToVehicle(ledger, {transactionId: "tolls-1", vehicleId: "veh-car", classification: "FASTag, tolls & parking"});
+
+  assert.equal(workspaceRows(ledger, "vehicles")[0].odometer, 10450);
+  const stats = vehicleAnalytics(ledger, "veh-car", "2026-11-01", "2026-11-30", "2026-11-15");
+  assert.equal(stats.periodCost, 550000);
+  assert.equal(stats.linkedLoanEmiCost, 1500000);
+  assert.equal(stats.tco, 2050000);
+  assert.equal(stats.avgEfficiency, 15); // 450 km / 30 L = 15.0 km/L
+  assert.equal(stats.fuelUnit, "km/L");
+  assert.equal(stats.serviceKmRemaining, 9050); // (9500 + 10000) - 10450
+  assert.equal(stats.breakdown[0].classification, "Fuel or charging");
+
+  const rems = vehicleReminders(ledger, "2026-11-01", "2026-12-31");
+  assert.ok(rems.some(r => r.name.includes("PUC expiry")));
+  assert.equal(detectVehicleForText(ledger, "Paid Rs 500 at NHAI FASTag")?.classification, "FASTag, tolls & parking");
+  assert.equal(detectVehicleForText(ledger, "Paid Rs 500 at NHAI FASTag")?.vehicleId, "veh-car");
+
+  const unlinked = linkTransactionToVehicle(ledger, {transactionId: "tolls-1", vehicleId: ""});
+  assert.equal(vehicleAnalytics(unlinked, "veh-car", "2026-11-01", "2026-11-30", "2026-11-15").periodCost, 500000);
 });

@@ -2,7 +2,7 @@ import type {Auth} from "firebase/auth";
 import {cloudConfigured} from "./cloud.ts";
 import {isDesktop} from "./desktop.ts";
 import {collectCalendarEvents} from "./ics.ts";
-import {portfolio, unitsScale} from "./assets.ts";
+import {portfolio, unitsScale, vehicleAnalytics, workspaceRows} from "./assets.ts";
 import {cardUsage, cashMetrics, categoryActual, debtRows, loans, netWorthMetrics, schedule} from "./finance.ts";
 import {ledgerDoctorReport} from "./intelligence.ts";
 import {field, minor, monthLabel, row, rows, type Ledger} from "./ledger.ts";
@@ -306,6 +306,38 @@ export async function exportLedgerToGoogleSheet(
     }),
   ];
 
+  const vehicles = workspaceRows(ledger, "vehicles");
+  const vehicleRows: (string | number)[][] = [
+    ["Vehicle", "Type", "Fuel", "Plate No", "Odometer km", "Period Cost (INR)", "Lifetime TCO (INR)", "Avg Efficiency", "Running Cost (INR/km)", "Service Date", "Insurance Renewal", "PUC Expiry", "RC Renewal"],
+    ...vehicles.map(v => {
+      const stats = vehicleAnalytics(ledger, field(v, "id"), metrics.start, metrics.end, asOf);
+      return [
+        field(v, "name"),
+        field(v, "kind") || "Vehicle",
+        field(v, "fuelType") || "",
+        field(v, "registrationNumber") || "",
+        Number(v.odometer) || 0,
+        stats.periodCost / 100,
+        stats.tco / 100,
+        stats.avgEfficiency !== null ? `${stats.avgEfficiency} ${stats.fuelUnit}` : "",
+        stats.runningCostPerKmMinor !== null ? stats.runningCostPerKmMinor / 100 : "",
+        field(v, "service") || "",
+        field(v, "insurance") || "",
+        field(v, "puc") || "",
+        field(v, "registration") || "",
+      ];
+    }),
+  ];
+
+  const sheetDefs = [
+    {properties: {title: "Summary"}},
+    {properties: {title: "Transactions"}},
+    {properties: {title: "Portfolio (GOOGLEFINANCE)"}},
+    {properties: {title: "Loans & EMIs"}},
+    {properties: {title: "Credit Cards"}},
+    ...(vehicles.length ? [{properties: {title: "Vehicles & TCO"}}] : []),
+  ];
+
   const created = await googleApiJson<{spreadsheetId: string; spreadsheetUrl: string}>(
     "https://sheets.googleapis.com/v4/spreadsheets",
     authSession.accessToken,
@@ -313,13 +345,7 @@ export async function exportLedgerToGoogleSheet(
       method: "POST",
       body: JSON.stringify({
         properties: {title: `Finance Atlas · ${monthLabel(month)} (${asOf})`},
-        sheets: [
-          {properties: {title: "Summary"}},
-          {properties: {title: "Transactions"}},
-          {properties: {title: "Portfolio (GOOGLEFINANCE)"}},
-          {properties: {title: "Loans & EMIs"}},
-          {properties: {title: "Credit Cards"}},
-        ],
+        sheets: sheetDefs,
       }),
     },
     signal
@@ -338,6 +364,7 @@ export async function exportLedgerToGoogleSheet(
           {range: "'Portfolio (GOOGLEFINANCE)'!A1", values: portfolioRows},
           {range: "'Loans & EMIs'!A1", values: loanRows},
           {range: "'Credit Cards'!A1", values: cardRows},
+          ...(vehicles.length ? [{range: "'Vehicles & TCO'!A1", values: vehicleRows}] : []),
         ],
       }),
     },
@@ -816,6 +843,15 @@ export async function exportReportToGoogleDoc(
         ? debts.map(d => `- ${field(d, "name")} (${field(d, "source")}): ${typeof d.balance === "number" ? fmt(Number(d.balance) / 100) : "Balance unconfirmed"}`)
         : ["No active credit cards or loan balances."],
     },
+    ...(workspaceRows(ledger, "vehicles").length ? [{
+      heading: "Vehicles & Ownership Costs",
+      lines: workspaceRows(ledger, "vehicles").map(v => {
+        const stats = vehicleAnalytics(ledger, field(v, "id"), metrics.start, metrics.end, asOf);
+        const eff = stats.avgEfficiency !== null ? ` · Avg ${stats.avgEfficiency} ${stats.fuelUnit}` : "";
+        const cpk = stats.runningCostPerKmMinor !== null ? ` · ${fmt(stats.runningCostPerKmMinor / 100)}/km` : "";
+        return `- ${field(v, "name")}: Period ${fmt(stats.periodCost / 100)}, Lifetime TCO ${fmt(stats.tco / 100)}${eff}${cpk}`;
+      }),
+    }] : []),
     {
       heading: "Savings Goals",
       lines: goals.length

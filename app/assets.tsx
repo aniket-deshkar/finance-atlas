@@ -1,5 +1,9 @@
 import {useEffect, useEffectEvent, useRef, useState} from "react";
-import {financialYear, portfolio, putFinancialRecord, taxFigures, unitsScale, vehicleCosts, workspaceRows, yearLabel} from "../lib/assets";
+import {
+  financialYear, linkTransactionToVehicle, portfolio, putFinancialRecord, taxFigures, unitsScale,
+  vehicleAnalytics, vehicleExpenseClassifications, workspaceRows, yearLabel
+} from "../lib/assets";
+import {saveTransaction} from "../lib/finance";
 import {portfolioAnalytics} from "../lib/intelligence";
 import {download} from "../lib/files";
 import {checkedJson, cloudConfigured, cloudConnected, cloudFetch, json} from "../lib/cloud";
@@ -9,7 +13,7 @@ import {deviceRecord} from "../lib/vault";
 import {exportLedgerToGoogleSheet, googleWorkspaceAvailable} from "../lib/google-workspace";
 import {documentHints} from "../lib/documents";
 import {useDocumentIndex} from "./document-index";
-import {amount, Editor, Input, Panel, Select, Table, value, type FeatureProps} from "./feature-ui";
+import {amount, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps} from "./feature-ui";
 import {Icon} from "./icons";
 
 function PublicSource({url,title}: {url:string; title:string}) {
@@ -279,43 +283,183 @@ function SchemeComparison(props: FeatureProps) {
 }
 
 export function VehiclesView(props: FeatureProps) {
-  const {ledger, month, asOf, save} = props;
-  const [edit,setEdit] = useState<Row | null>(null);
-  const [link,setLink] = useState<Row | null>(null);
-  const period = displayPeriod(ledger,month,asOf);
-  const vehicles = workspaceRows(ledger,"vehicles");
-  const loans = ledger.loans.filter(loan => field(loan,"id"));
-  return <div className="stack"><Panel title="Vehicle records" action={<button className="primary" onClick={() => setEdit({})}><Icon name="plus" /><span>Add vehicle</span></button>}>
-    {!vehicles.length && <p className="muted">Add a vehicle to track service dates, related finance and ownership expenses.</p>}
-    <div className="account-grid">{vehicles.map(vehicle => <article className="account" key={field(vehicle,"id")}>
-      <h3>{field(vehicle,"name")}</h3><p>{Number(vehicle.odometer || 0).toLocaleString("en-IN")} km</p>
-      <p>Period costs <strong data-sensitive>{money(vehicleCosts(ledger,field(vehicle,"id"),period.start,period.end,asOf))}</strong></p>
-      {["insurance","service","registration"].map(key => field(vehicle,key) && <p key={key}>{key === "registration" ? "Registration" : key === "service" ? "Service" : "Insurance"} · {field(vehicle,key)}</p>)}
-      {field(vehicle,"loanId") && <p>Linked EMI · {field(loans.find(loan => loan.id === vehicle.loanId) ?? {},"name")}</p>}
-      <div className="button-row"><button onClick={() => setEdit(vehicle)}><Icon name="edit" /><span>Edit vehicle</span></button><button onClick={() => setLink(vehicle)}><Icon name="transfer" /><span>Link a transaction</span></button></div>
-    </article>)}</div>
-  </Panel>
-  {edit && <Editor title="Vehicle details" {...props} close={() => setEdit(null)} onSave={data => save(s => putFinancialRecord(s,"vehicles",{
-    id:edit.id || crypto.randomUUID(), name:value(data,"name"),odometer:Number(value(data,"odometer") || 0),
-    insurance:value(data,"insurance"),service:value(data,"service"),registration:value(data,"registration"),loanId:value(data,"loan")
-  }))}>
-    <Input name="name" label="Vehicle name" initial={field(edit,"name")} maxLength={100} />
-    <Input name="odometer" label="Odometer km" type="number" min={0} initial={Number(edit.odometer) || 0} />
-    <Input name="service" label="Next service date" type="date" initial={field(edit,"service")} required={false} />
-    <Input name="insurance" label="Insurance renewal" type="date" initial={field(edit,"insurance")} required={false} />
-    <Input name="registration" label="Registration renewal" type="date" initial={field(edit,"registration")} required={false} />
-    <Select name="loan" label="Linked EMI plan" required={false} initial={field(edit,"loanId")}
-      options={loans.map(loan => ({id:field(loan,"id"),name:field(loan,"name") || "Loan"}))} />
-  </Editor>}
-  {link && <Editor title="Link a recorded vehicle expense" {...props} close={() => setLink(null)} onSave={data => save(s => {
-    const id = value(data,"transaction");
-    if (!s.transactions.some(t => t.id === id && ["expense","refund"].includes(t.type))) throw Error("Choose a recorded expense or refund.");
-    return putFinancialRecord(s,"vehicleLinks",{id,transactionId:id,vehicleId:link.id,classification:value(data,"classification")});
-  })}>
-    <Select name="transaction" label="Transaction" options={[...ledger.transactions].reverse().filter(t => ["expense","refund"].includes(t.type)).slice(0,250)
-      .map(t => ({id:t.id,name:t.date + " · " + (t.note || t.category || "Transaction") + " · " + money(minor(t.amount))}))} />
-    <Select name="classification" label="Ownership cost" initial="Fuel or charging" options={["Fuel or charging","Service","Insurance","Loan payment","Other"].map(name => ({id:name,name}))} />
-  </Editor>}
+  const {ledger, month, asOf, save, busy} = props;
+  const [edit, setEdit] = useState<Row | null>(null);
+  const [link, setLink] = useState<Row | null>(null);
+  const [logFor, setLogFor] = useState<Row | null>(null);
+  const [logClass, setLogClass] = useState<string>("Fuel or charging");
+  const period = displayPeriod(ledger, month, asOf);
+  const vehicles = workspaceRows(ledger, "vehicles");
+  const loans = ledger.loans.filter(loan => field(loan, "id"));
+  const spendAccounts = ledger.accounts;
+  const allAnalytics = vehicles.map(v => ({
+    vehicle: v,
+    stats: vehicleAnalytics(ledger, field(v, "id"), period.start, period.end, asOf),
+  }));
+
+  return <div className="stack">
+    {vehicles.length > 0 && <Stats items={[
+      ["Tracked vehicles", vehicles.length],
+      ["Period vehicle costs", allAnalytics.reduce((s, item) => s + item.stats.periodCost, 0)],
+      ["Lifetime linked expenses", allAnalytics.reduce((s, item) => s + item.stats.lifetimeCost, 0)],
+      ["Total ownership cost (with EMIs)", allAnalytics.reduce((s, item) => s + item.stats.tco, 0)],
+    ]} />}
+    <Panel title="Vehicle records" subtitle="Track mileage, running cost per km, PUC/service/insurance dates, and total ownership cost." action={<button className="primary" onClick={() => setEdit({})}><Icon name="plus" /><span>Add vehicle</span></button>}>
+      {!vehicles.length && <p className="muted">Add a vehicle to track service dates, PUC expiry, fuel efficiency, and ownership expenses.</p>}
+      <div className="account-grid">{allAnalytics.map(({vehicle, stats}) => {
+        const reg = field(vehicle, "registrationNumber");
+        const fuel = field(vehicle, "fuelType");
+        const vKind = field(vehicle, "kind");
+        const isEv = fuel === "EV" || vKind === "EV";
+        return <article className="account stack" key={field(vehicle, "id")}>
+          <div>
+            <h3>{field(vehicle, "name")}</h3>
+            <p className="muted">
+              {[vKind, fuel, reg].filter(Boolean).join(" · ") || "Vehicle"}
+              {" · "}{Number(vehicle.odometer || 0).toLocaleString("en-IN")} km
+            </p>
+          </div>
+          <dl className="compact-details">
+            <dt>Period costs</dt><dd data-sensitive>{money(stats.periodCost)}</dd>
+            <dt>Lifetime TCO</dt><dd data-sensitive>{money(stats.tco)}{stats.linkedLoanEmiCost > 0 ? ` (incl. ${money(stats.linkedLoanEmiCost)} EMIs)` : ""}</dd>
+            {stats.avgEfficiency !== null && <><dt>Avg efficiency</dt><dd>{stats.avgEfficiency} {stats.fuelUnit}</dd></>}
+            {stats.runningCostPerKmMinor !== null && <><dt>Running cost</dt><dd data-sensitive>{money(stats.runningCostPerKmMinor)} / km</dd></>}
+            {stats.serviceKmRemaining !== null && <><dt>Next service km</dt><dd>{stats.serviceKmRemaining <= 0 ? `Overdue by ${Math.abs(stats.serviceKmRemaining)} km` : `In ${stats.serviceKmRemaining.toLocaleString("en-IN")} km`}</dd></>}
+          </dl>
+          {stats.breakdown.length > 0 && <div className="atlas-cat-pills">
+            {stats.breakdown.slice(0, 5).map(b => <span key={b.classification} className="atlas-cat-pill" data-sensitive>
+              {b.classification}: {money(b.amount)}
+            </span>)}
+          </div>}
+          <div className="stack">
+            {([["service", "Service"], ["insurance", "Insurance"], ["puc", "PUC expiry"], ["registration", "Registration"]] as const)
+              .map(([key, label]) => field(vehicle, key) && <p key={key} className="muted">{label} · {field(vehicle, key)}</p>)}
+            {field(vehicle, "insurer") && <p className="muted">Insurer · {field(vehicle, "insurer")}{field(vehicle, "policyNumber") ? ` (${field(vehicle, "policyNumber")})` : ""}</p>}
+            {field(vehicle, "loanId") && <p className="muted">Linked EMI · {field(loans.find(loan => loan.id === vehicle.loanId) ?? {}, "name")}</p>}
+          </div>
+          {stats.recentLinks.length > 0 && <details className="settings-disclosure">
+            <summary>Recent linked expenses ({stats.recentLinks.length}) <Icon name="down" /></summary>
+            <div className="atlas-security-list">
+              {stats.recentLinks.slice(0, 8).map(item => <div key={item.transaction.id} className="atlas-security-subitem">
+                <span>
+                  {item.transaction.date} · <strong>{item.transaction.note || item.classification}</strong>
+                  {Number(item.link.odometerKm) > 0 ? ` · ${Number(item.link.odometerKm).toLocaleString("en-IN")} km` : ""}
+                  {Number(item.link.quantity) > 0 ? ` · ${item.link.quantity} ${field(item.link, "unit") || (isEv ? "kWh" : "L")}` : ""}
+                </span>
+                <span data-sensitive>{money(item.signedMinor)}</span>
+              </div>)}
+            </div>
+          </details>}
+          <div className="button-row">
+            <button type="button" className="primary" disabled={busy || !spendAccounts.length} onClick={() => {setLogClass("Fuel or charging");setLogFor(vehicle);}}>
+              <Icon name="plus" /><span>Log expense</span>
+            </button>
+            <button type="button" onClick={() => setLink(vehicle)}><Icon name="transfer" /><span>Link existing</span></button>
+            <button type="button" onClick={() => setEdit(vehicle)}><Icon name="edit" /><span>Edit</span></button>
+          </div>
+        </article>;
+      })}</div>
+    </Panel>
+
+    {edit && <Editor title="Vehicle details" {...props} close={() => setEdit(null)} onSave={data => save(s => putFinancialRecord(s, "vehicles", {
+      id: edit.id || crypto.randomUUID(),
+      name: value(data, "name"),
+      kind: value(data, "kind"),
+      fuelType: value(data, "fuelType"),
+      registrationNumber: value(data, "registrationNumber").toUpperCase(),
+      odometer: Number(value(data, "odometer") || 0),
+      serviceIntervalKm: Number(value(data, "serviceIntervalKm") || 0),
+      lastServiceOdometer: Number(value(data, "lastServiceOdometer") || 0),
+      service: value(data, "service"),
+      insurance: value(data, "insurance"),
+      puc: value(data, "puc"),
+      registration: value(data, "registration"),
+      insurer: value(data, "insurer"),
+      policyNumber: value(data, "policyNumber"),
+      loanId: value(data, "loan"),
+    }))}>
+      <Input name="name" label="Vehicle name" initial={field(edit, "name")} maxLength={100} />
+      <Select name="kind" label="Vehicle type" initial={field(edit, "kind") || "Car"}
+        options={["Car", "Bike / Scooter", "EV", "Other"].map(v => ({id: v, name: v}))} />
+      <Select name="fuelType" label="Fuel / powertrain" initial={field(edit, "fuelType") || "Petrol"}
+        options={["Petrol", "Diesel", "EV", "CNG", "Hybrid"].map(v => ({id: v, name: v}))} />
+      <Input name="registrationNumber" label="Registration plate (for email/bill matching)" initial={field(edit, "registrationNumber")} required={false} maxLength={20} />
+      <Input name="odometer" label="Current odometer km" type="number" min={0} initial={Number(edit.odometer) || 0} />
+      <Input name="serviceIntervalKm" label="Service interval km (optional)" type="number" min={0} initial={Number(edit.serviceIntervalKm) || 0} required={false} />
+      <Input name="lastServiceOdometer" label="Last service odometer km" type="number" min={0} initial={Number(edit.lastServiceOdometer) || 0} required={false} />
+      <Input name="service" label="Next service date" type="date" initial={field(edit, "service")} required={false} />
+      <Input name="insurance" label="Insurance renewal" type="date" initial={field(edit, "insurance")} required={false} />
+      <Input name="puc" label="PUC expiry date" type="date" initial={field(edit, "puc")} required={false} />
+      <Input name="registration" label="Registration / RC renewal" type="date" initial={field(edit, "registration")} required={false} />
+      <Input name="insurer" label="Motor insurer (optional)" initial={field(edit, "insurer")} required={false} maxLength={80} />
+      <Input name="policyNumber" label="Insurance policy number (optional)" initial={field(edit, "policyNumber")} required={false} maxLength={60} />
+      <Select name="loan" label="Linked EMI plan" required={false} initial={field(edit, "loanId")}
+        options={loans.map(loan => ({id: field(loan, "id"), name: field(loan, "name") || "Loan"}))} />
+    </Editor>}
+
+    {logFor && (() => {
+      const isEv = field(logFor, "fuelType") === "EV" || field(logFor, "kind") === "EV";
+      const defaultCategory = logClass === "Insurance & PUC"
+        ? (ledger.categories.expense.find(c => /insurance/i.test(c)) || ledger.categories.expense[0])
+        : (ledger.categories.expense.find(c => /transport/i.test(c)) || ledger.categories.expense[0]);
+      return <Editor title={`Log expense · ${field(logFor, "name")}`} {...props} submit="Save expense & link vehicle" close={() => setLogFor(null)} onSave={data => save(s => {
+        const txId = crypto.randomUUID();
+        const classification = value(data, "classification");
+        const odo = Number(value(data, "odometerKm") || 0);
+        const qty = Number(value(data, "quantity") || 0);
+        const unit = isEv ? "kWh" : "L";
+        const ref = value(data, "transactionRef").trim().slice(0, 80);
+        const entry = {
+          id: txId,
+          type: "expense" as const,
+          date: value(data, "date"),
+          amount: amount(data, "amount"),
+          accountId: value(data, "account"),
+          category: value(data, "category"),
+          note: value(data, "note") || `${field(logFor, "name")} · ${classification}`,
+          paymentMode: value(data, "mode") || "Other",
+          ...(ref ? {transactionRef: ref} : {}),
+        };
+        const updatedLedger = saveTransaction(s, entry, asOf);
+        return linkTransactionToVehicle(updatedLedger, {
+          transactionId: txId,
+          vehicleId: field(logFor, "id"),
+          classification,
+          odometerKm: odo > 0 ? odo : undefined,
+          quantity: qty > 0 ? qty : undefined,
+          unit,
+        });
+      })}>
+        <Input name="date" label="Date" type="date" initial={asOf} max={asOf} />
+        <Select name="account" label="Paid from account / card" options={spendAccounts.map(a => ({id: a.id, name: a.name}))} />
+        <label>Vehicle expense type<select name="classification" value={logClass} onChange={e => setLogClass(e.target.value)}>
+          {vehicleExpenseClassifications.map(c => <option key={c} value={c}>{c}</option>)}
+        </select></label>
+        <Input name="amount" label="Amount ₹" />
+        <Select name="category" label="Ledger budget category" key={logClass} initial={defaultCategory}
+          options={ledger.categories.expense.map(c => ({id: c, name: c}))} />
+        {logClass === "Fuel or charging" && <Input name="quantity" label={isEv ? "Energy charged (kWh, optional)" : "Fuel quantity (Litres, optional)"} type="number" step="0.01" min={0} required={false} />}
+        <Input name="odometerKm" label="Odometer reading km (optional, enables ₹/km & mileage)" type="number" min={0} initial={Number(logFor.odometer) || 0} required={false} />
+        <Select name="mode" label="Payment mode" initial="UPI" options={["UPI", "Credit card", "Auto-debit", "Bank transfer", "Cash", "Other"].map(m => ({id: m, name: m}))} />
+        <Input name="note" label="Merchant / station / service notes" required={false} maxLength={200} placeholder="e.g. IOCL petrol, NHAI FASTag, periodic service" />
+        <Input name="transactionRef" label="Transaction ID / UTR (optional)" required={false} maxLength={80} />
+      </Editor>;
+    })()}
+
+    {link && <Editor title="Link a recorded vehicle expense" {...props} close={() => setLink(null)} onSave={data => save(s => linkTransactionToVehicle(s, {
+      transactionId: value(data, "transaction"),
+      vehicleId: field(link, "id"),
+      classification: value(data, "classification"),
+      odometerKm: Number(value(data, "odometerKm") || 0) || undefined,
+      quantity: Number(value(data, "quantity") || 0) || undefined,
+      unit: field(link, "fuelType") === "EV" || field(link, "kind") === "EV" ? "kWh" : "L",
+    }))}>
+      <Select name="transaction" label="Transaction" options={[...ledger.transactions].reverse().filter(t => ["expense", "refund"].includes(t.type)).slice(0, 250)
+        .map(t => ({id: t.id, name: t.date + " · " + (t.note || t.category || "Transaction") + " · " + money(minor(t.amount))}))} />
+      <Select name="classification" label="Ownership cost" initial="Fuel or charging" options={vehicleExpenseClassifications.map(name => ({id: name, name}))} />
+      <Input name="odometerKm" label="Odometer km at transaction (optional)" type="number" min={0} required={false} />
+      <Input name="quantity" label="Fuel / EV quantity L or kWh (optional)" type="number" step="0.01" min={0} required={false} />
+    </Editor>}
   </div>;
 }
 

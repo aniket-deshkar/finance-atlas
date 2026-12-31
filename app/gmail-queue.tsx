@@ -8,9 +8,11 @@ import {
   gmailAutoLog, gmailReviewQueue, resolveGmailQueueItem, runGmailAutopilotOnLedger,
   type GmailQueueItem
 } from "../lib/gmail-autopilot";
+import {vehicleExpenseClassifications, workspaceRows} from "../lib/assets";
 import { processSingleGmailAttachment, syncGmailAutopilot } from "../lib/gmail-sync-runner";
 import { googleWorkspaceAvailable } from "../lib/google-workspace";
-import { kinds, minor, money, row, type EntryKind } from "../lib/ledger";
+import { kinds, minor, money, row, type EntryKind, type PlaceLocation } from "../lib/ledger";
+import { PlaceLookupControl } from "./spend-map";
 import { Icon } from "./icons";
 
 export function GmailAutopilotPanel(props: FeatureProps & {scope: string; vaultKey: CryptoKey}) {
@@ -201,8 +203,12 @@ function ClarifyTransactionCard({item, ledger, asOf, save, busy, onStatus}: Feat
   const [amountVal, setAmountVal] = useState(item.amount > 0 ? String(item.amount) : "");
   const [note, setNote] = useState(item.note);
   const [transactionRef, setTransactionRef] = useState(item.transactionRef);
+  const [location, setLocation] = useState<PlaceLocation | null>(null);
+  const [vehicleId, setVehicleId] = useState(item.vehicleId || "");
+  const [vehicleClassification, setVehicleClassification] = useState(item.vehicleClassification || "Fuel or charging");
   const [rememberRule, setRememberRule] = useState(true);
 
+  const vehicles = workspaceRows(ledger, "vehicles");
   const categories = type === "income" ? ledger.categories.income : ledger.categories.expense;
   const needsDest = type === "transfer" || type === "cardPayment";
 
@@ -229,6 +235,9 @@ function ClarifyTransactionCard({item, ledger, asOf, save, busy, onStatus}: Feat
           note,
           transactionRef,
           paymentMode: item.paymentMode,
+          ...(location ? {location} : {}),
+          vehicleId: !needsDest ? vehicleId : "",
+          vehicleClassification: !needsDest && vehicleId ? vehicleClassification : "",
           rememberRule,
         },
       }));
@@ -266,7 +275,29 @@ function ClarifyTransactionCard({item, ledger, asOf, save, busy, onStatus}: Feat
       </select></label>}
       <label>Description / merchant<input maxLength={1200} value={note} disabled={busy} onChange={e => setNote(e.target.value)} /></label>
       <label>Transaction ID / Ref<input maxLength={80} value={transactionRef} disabled={busy} onChange={e => setTransactionRef(e.target.value)} placeholder="UPI Ref / UTR" /></label>
+      {!needsDest && vehicles.length > 0 && <>
+        <label>Link to vehicle (optional)<select value={vehicleId} disabled={busy} onChange={e => setVehicleId(e.target.value)}>
+          <option value="">None</option>
+          {vehicles.map(v => <option key={String(v.id)} value={String(v.id)}>{String(v.name)}</option>)}
+        </select></label>
+        {vehicleId && <label>Vehicle cost type<select value={vehicleClassification} disabled={busy} onChange={e => setVehicleClassification(e.target.value)}>
+          {vehicleExpenseClassifications.map(c => <option key={c} value={c}>{c}</option>)}
+        </select></label>}
+      </>}
     </div>
+    {!needsDest && <PlaceLookupControl
+      ledger={ledger}
+      query={note}
+      allowedCategories={categories}
+      selected={location}
+      disabled={busy}
+      onSelect={s => {
+        setLocation({placeId: s.placeId, label: s.label, ...(s.address ? {address: s.address} : {}), ...(s.city ? {city: s.city} : {}), ...(s.lat !== undefined ? {lat: s.lat} : {}), ...(s.lng !== undefined ? {lng: s.lng} : {}), ...(s.placeType ? {placeType: s.placeType} : {})});
+        setNote(s.label);
+        if (s.categorySuggestion) setCategory(s.categorySuggestion);
+      }}
+      onClear={() => setLocation(null)}
+    />}
     {!needsDest && <label className="checkbox"><input type="checkbox" checked={rememberRule} disabled={busy} onChange={e => setRememberRule(e.target.checked)} />Remember merchant &rarr; category rule for future auto-entry</label>}
     <div className="button-row">
       <button type="submit" className="primary" disabled={busy}><Icon name="check" /><span>Approve &amp; record</span></button>
