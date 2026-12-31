@@ -7,6 +7,14 @@ export type PlaceSuggestion = PlaceLocation & {
   categorySuggestion: string;
 };
 
+export type PlacePrediction = {
+  placeId: string;
+  mainText: string;
+  secondaryText: string;
+  fullText: string;
+  categorySuggestion: string;
+};
+
 export type SpendPlaceSummary = {
   key: string;
   label: string;
@@ -115,6 +123,157 @@ function extractCityFromAddress(address: string): string {
 }
 
 const sessionPlaceSearchCache = new Map<string, PlaceSuggestion[]>();
+const sessionAutocompleteCache = new Map<string, PlacePrediction[]>();
+const sessionPlaceDetailsCache = new Map<string, PlaceSuggestion>();
+
+function toPlaceSuggestion(
+  place: {
+    id?: string;
+    displayName?: {text?: string};
+    formattedAddress?: string;
+    location?: {latitude?: number; longitude?: number};
+    primaryType?: string;
+    types?: string[];
+  },
+  allowedCategories: string[],
+): PlaceSuggestion | null {
+  const placeId = (place.id || "").trim().slice(0, 160);
+  const label = (place.displayName?.text || "").trim().slice(0, 160);
+  if (!placeId || !label) return null;
+  const address = (place.formattedAddress || "").trim().slice(0, 240);
+  const city = extractCityFromAddress(address).slice(0, 80);
+  const types = [place.primaryType || "", ...(place.types ?? [])].filter(Boolean);
+  const lat = typeof place.location?.latitude === "number" && Number.isFinite(place.location.latitude) ? place.location.latitude : undefined;
+  const lng = typeof place.location?.longitude === "number" && Number.isFinite(place.location.longitude) ? place.location.longitude : undefined;
+  return {
+    placeId,
+    label,
+    ...(address ? {address} : {}),
+    ...(city ? {city} : {}),
+    ...(lat !== undefined && lng !== undefined ? {lat, lng} : {}),
+    ...(place.primaryType ? {placeType: place.primaryType.slice(0, 60)} : {}),
+    categorySuggestion: mapGooglePlaceTypeToCategory(types, allowedCategories),
+  };
+}
+
+export async function autocompletePlaces(params: {
+  input: string;
+  regionHint?: string;
+  apiKey: string;
+  sessionToken?: string;
+  allowedCategories?: string[];
+  signal?: AbortSignal;
+}): Promise<PlacePrediction[]> {
+  const textQuery = buildPlaceSearchQuery(params.input, params.regionHint);
+  if (!textQuery || !params.apiKey.trim()) return [];
+  const allowed = params.allowedCategories ?? [];
+  const cacheKey = `${textQuery.toLowerCase()}|${allowed.join(",")}`;
+  const cached = sessionAutocompleteCache.get(cacheKey);
+  if (cached) return cached;
+
+  const response = await fetch("https://places.googleapis.com/v1/places:autocomplete", {
+    method: "POST",
+    signal: params.signal,
+    cache: "no-store",
+    credentials: "omit",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": params.apiKey.trim(),
+      "X-Goog-FieldMask": "suggestions.placePrediction.placeId,suggestions.placePrediction.text.text,suggestions.placePrediction.structuredFormat.mainText.text,suggestions.placePrediction.structuredFormat.secondaryText.text,suggestions.placePrediction.types",
+    },
+    body: JSON.stringify({
+      input: textQuery,
+      ...(params.sessionToken ? {sessionToken: params.sessionToken} : {}),
+      languageCode: "en",
+    }),
+  });
+
+  const payload = await response.json().catch(() => null) as {
+    suggestions?: {
+      placePrediction?: {
+        placeId?: string;
+        text?: {text?: string};
+        structuredFormat?: {mainText?: {text?: string}; secondaryText?: {text?: string}};
+        types?: string[];
+      };
+    }[];
+    error?: {message?: string};
+  } | null;
+
+  if (!response.ok) {
+    throw new Error(payload?.error?.message || `Google Places autocomplete failed (HTTP ${response.status}).`);
+  }
+
+  const mapped = (payload?.suggestions ?? []).flatMap(item => {
+    const p = item.placePrediction;
+    const placeId = (p?.placeId || "").trim().slice(0, 160);
+    const fullText = (p?.text?.text || "").trim().slice(0, 240);
+    const mainText = (p?.structuredFormat?.mainText?.text || fullText).trim().slice(0, 160);
+    if (!placeId || !mainText) return [];
+    const secondaryText = (p?.structuredFormat?.secondaryText?.text || "").trim().slice(0, 200);
+    return [{
+      placeId,
+      mainText,
+      secondaryText,
+      fullText: fullText || mainText,
+      categorySuggestion: mapGooglePlaceTypeToCategory(p?.types ?? [], allowed),
+    }];
+  });
+  if (sessionAutocompleteCache.size > 120) sessionAutocompleteCache.clear();
+  sessionAutocompleteCache.set(cacheKey, mapped);
+  return mapped;
+}
+
+export async function fetchPlaceDetails(params: {
+  placeId: string;
+  apiKey: string;
+  sessionToken?: string;
+  allowedCategories?: string[];
+  signal?: AbortSignal;
+}): Promise<PlaceSuggestion | null> {
+  const cleanId = params.placeId.trim();
+  if (!cleanId || !params.apiKey.trim()) return null;
+  const allowed = params.allowedCategories ?? [];
+  const cacheKey = `${cleanId}|${allowed.join(",")}`;
+  const cached = sessionPlaceDetailsCache.get(cacheKey);
+  if (cached) return cached;
+
+  const qs = new URLSearchParams({languageCode: "en"});
+  if (params.sessionToken) qs.set("sessionToken", params.sessionToken);
+
+  const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(cleanId)}?${qs.toString()}`, {
+    method: "GET",
+    signal: params.signal,
+    cache: "no-store",
+    credentials: "omit",
+    headers: {
+      "X-Goog-Api-Key": params.apiKey.trim(),
+      // Only Essentials + Pro fields to avoid Enterprise/Atmosphere billing tiers.
+      "X-Goog-FieldMask": "id,displayName,formattedAddress,location,primaryType,types",
+    },
+  });
+
+  const payload = await response.json().catch(() => null) as {
+    id?: string;
+    displayName?: {text?: string};
+    formattedAddress?: string;
+    location?: {latitude?: number; longitude?: number};
+    primaryType?: string;
+    types?: string[];
+    error?: {message?: string};
+  } | null;
+
+  if (!response.ok) {
+    throw new Error(payload?.error?.message || `Google Place details failed (HTTP ${response.status}).`);
+  }
+  if (!payload) return null;
+  const mapped = toPlaceSuggestion(payload, allowed);
+  if (mapped) {
+    if (sessionPlaceDetailsCache.size > 120) sessionPlaceDetailsCache.clear();
+    sessionPlaceDetailsCache.set(cacheKey, mapped);
+  }
+  return mapped;
+}
 
 export async function searchPlacesForMerchant(params: {
   query: string;
@@ -165,23 +324,8 @@ export async function searchPlacesForMerchant(params: {
   }
 
   const mapped = (payload?.places ?? []).flatMap(place => {
-    const placeId = (place.id || "").trim().slice(0, 160);
-    const label = (place.displayName?.text || "").trim().slice(0, 160);
-    if (!placeId || !label) return [];
-    const address = (place.formattedAddress || "").trim().slice(0, 240);
-    const city = extractCityFromAddress(address).slice(0, 80);
-    const types = [place.primaryType || "", ...(place.types ?? [])].filter(Boolean);
-    const lat = typeof place.location?.latitude === "number" && Number.isFinite(place.location.latitude) ? place.location.latitude : undefined;
-    const lng = typeof place.location?.longitude === "number" && Number.isFinite(place.location.longitude) ? place.location.longitude : undefined;
-    return [{
-      placeId,
-      label,
-      ...(address ? {address} : {}),
-      ...(city ? {city} : {}),
-      ...(lat !== undefined && lng !== undefined ? {lat, lng} : {}),
-      ...(place.primaryType ? {placeType: place.primaryType.slice(0, 60)} : {}),
-      categorySuggestion: mapGooglePlaceTypeToCategory(types, allowed),
-    }];
+    const converted = toPlaceSuggestion(place, allowed);
+    return converted ? [converted] : [];
   });
   if (sessionPlaceSearchCache.size > 80) sessionPlaceSearchCache.clear();
   sessionPlaceSearchCache.set(cacheKey, mapped);

@@ -2,8 +2,8 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {blank, importLedger} from "../lib/ledger.ts";
 import {
-  buildPlaceSearchQuery, collectMappedTransactions, mapGooglePlaceTypeToCategory,
-  mapsRegionHint, resolveMapsApiKey
+  autocompletePlaces, buildPlaceSearchQuery, collectMappedTransactions, fetchPlaceDetails,
+  mapGooglePlaceTypeToCategory, mapsRegionHint, resolveMapsApiKey
 } from "../lib/google-maps.ts";
 
 test("buildPlaceSearchQuery strips amounts, refs, URLs, emails, and bank noise while appending city bias", () => {
@@ -65,4 +65,66 @@ test("collectMappedTransactions aggregates spend and collections per verified lo
   };
   assert.equal(resolveMapsApiKey(withCustomKey), "AIzaTestCustomKey123");
   assert.equal(mapsRegionHint(withCustomKey), "Mumbai");
+});
+
+test("autocompletePlaces and fetchPlaceDetails send sessionToken, field mask, and cache results", async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls += 1;
+    seen.push({url: String(url), headers: init.headers, body: init.body ? JSON.parse(String(init.body)) : null});
+    if (String(url).includes("places:autocomplete")) {
+      return new Response(JSON.stringify({
+        suggestions: [{
+          placePrediction: {
+            placeId: "place-ngp-cafe",
+            text: {text: "Corridor Seven, Dharampeth, Nagpur"},
+            structuredFormat: {mainText: {text: "Corridor Seven"}, secondaryText: {text: "Dharampeth, Nagpur"}},
+            types: ["cafe", "coffee_shop"],
+          },
+        }],
+      }), {status: 200, headers: {"content-type": "application/json"}});
+    }
+    return new Response(JSON.stringify({
+      id: "place-ngp-cafe",
+      displayName: {text: "Corridor Seven"},
+      formattedAddress: "392, Dharampeth, Nagpur, Maharashtra 440010, India",
+      location: {latitude: 21.138, longitude: 79.065},
+      primaryType: "coffee_shop",
+      types: ["cafe", "coffee_shop"],
+    }), {status: 200, headers: {"content-type": "application/json"}});
+  };
+
+  try {
+    const preds = await autocompletePlaces({
+      input: "Corridor Seven",
+      regionHint: "Nagpur",
+      apiKey: "AIzaTest",
+      sessionToken: "sess-1",
+      allowedCategories: ["Food", "Travel"],
+    });
+    assert.equal(preds.length, 1);
+    assert.equal(preds[0].mainText, "Corridor Seven");
+    assert.equal(preds[0].categorySuggestion, "Food");
+    assert.equal(seen[0].body.sessionToken, "sess-1");
+
+    // Second identical query uses session cache (0 additional fetch calls)
+    await autocompletePlaces({input: "Corridor Seven", regionHint: "Nagpur", apiKey: "AIzaTest", sessionToken: "sess-1", allowedCategories: ["Food", "Travel"]});
+    assert.equal(calls, 1);
+
+    const details = await fetchPlaceDetails({
+      placeId: "place-ngp-cafe",
+      apiKey: "AIzaTest",
+      sessionToken: "sess-1",
+      allowedCategories: ["Food", "Travel"],
+    });
+    assert.equal(details?.city, "Nagpur");
+    assert.equal(details?.lat, 21.138);
+    assert.equal(details?.categorySuggestion, "Food");
+    assert.ok(seen[1].url.includes("sessionToken=sess-1"));
+    assert.equal(seen[1].headers["X-Goog-FieldMask"], "id,displayName,formattedAddress,location,primaryType,types");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

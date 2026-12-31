@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StatusBadge } from "./components-21st";
 import {
-  cachedPlaceForMerchant, collectMappedTransactions, computeSpendRoute,
-  loadGoogleMapsJs, mapsRegionHint, resolveMapsApiKey, searchPlacesForMerchant,
-  type PlaceSuggestion, type SpendRouteResult
+  autocompletePlaces, cachedPlaceForMerchant, collectMappedTransactions, computeSpendRoute,
+  fetchPlaceDetails, loadGoogleMapsJs, mapsRegionHint, resolveMapsApiKey, searchPlacesForMerchant,
+  type PlacePrediction, type PlaceSuggestion, type SpendRouteResult
 } from "../lib/google-maps";
 import { money, row, type Entry, type Ledger, type PlaceLocation } from "../lib/ledger";
 import { Icon } from "./icons";
@@ -81,22 +81,25 @@ export function PlaceLookupControl({
   const mapsOn = Boolean(apiKey) && row(ledger.settings.integrations).mapsEnabled !== false;
   const [typedPlace, setTypedPlace] = useState("");
   const [busy, setBusy] = useState(false);
+  const [predictions, setPredictions] = useState<PlacePrediction[]>([]);
   const [results, setResults] = useState<PlaceSuggestion[]>([]);
   const [error, setError] = useState("");
   const activeAbort = useRef<AbortController | null>(null);
+  const sessionTokenRef = useRef<string>(typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : String(Date.now()));
   const lastAutoQuery = useRef("");
 
   const effectiveQuery = (typedPlace || query).trim();
 
-  const runLookup = async (override?: string, opts: {autoSelectSingle?: boolean; fromTyping?: boolean} = {}) => {
+  const runTextSearch = async (override?: string, opts: {autoSelectSingle?: boolean} = {}) => {
     const clean = (override ?? effectiveQuery).trim();
     if (!clean) {
-      if (!opts.fromTyping) setError("Type a cafe, shop, or merchant name first (e.g. Corridor Seven Nagpur).");
+      setError("Type a cafe, shop, or merchant name first (e.g. Corridor Seven Nagpur).");
       return;
     }
     const cached = cachedPlaceForMerchant(ledger, clean);
     if (cached && !override) {
       onSelect({...cached, categorySuggestion: ""});
+      setPredictions([]);
       setResults([]);
       setError("");
       return;
@@ -106,7 +109,8 @@ export function PlaceLookupControl({
     activeAbort.current = controller;
     setBusy(true);
     setError("");
-    if (!opts.fromTyping) setResults([]);
+    setPredictions([]);
+    setResults([]);
     try {
       const found = await searchPlacesForMerchant({
         query: clean,
@@ -120,7 +124,7 @@ export function PlaceLookupControl({
       if (found.length === 1 && opts.autoSelectSingle) {
         onSelect(found[0]);
         setResults([]);
-      } else if (!found.length && !opts.fromTyping) {
+      } else if (!found.length) {
         setError("No matching Google Places found for that merchant/place.");
       }
     } catch (err) {
@@ -131,11 +135,47 @@ export function PlaceLookupControl({
     }
   };
 
+  const selectPrediction = async (prediction: PlacePrediction) => {
+    activeAbort.current?.abort();
+    const controller = new AbortController();
+    activeAbort.current = controller;
+    setBusy(true);
+    setError("");
+    try {
+      const details = await fetchPlaceDetails({
+        placeId: prediction.placeId,
+        apiKey,
+        sessionToken: sessionTokenRef.current,
+        allowedCategories,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+      });
+      if (controller.signal.aborted) return;
+      // Session completed via Place Details -> start fresh session token for next lookup.
+      sessionTokenRef.current = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : String(Date.now());
+      if (details) {
+        lastAutoQuery.current = details.label;
+        setTypedPlace(details.label);
+        onSelect(details);
+        setPredictions([]);
+        setResults([]);
+      } else {
+        setError("Could not load details for that place.");
+      }
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setError(err instanceof Error ? err.message : "Could not load place details.");
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  };
+
   useEffect(() => {
     if (!mapsOn || disabled) return;
     const target = effectiveQuery;
-    if (target.length < 3) {
+    const minLen = typedPlace.trim().length > 0 ? 2 : 3;
+    if (target.length < minLen) {
       activeAbort.current?.abort();
+      setPredictions([]);
       setResults([]);
       setBusy(false);
       lastAutoQuery.current = "";
@@ -144,13 +184,42 @@ export function PlaceLookupControl({
     if (selected && target.toLowerCase() === selected.label.toLowerCase()) return;
     if (target === lastAutoQuery.current) return;
 
-    const timer = window.setTimeout(() => {
+    const cached = cachedPlaceForMerchant(ledger, target);
+    const timer = window.setTimeout(async () => {
       lastAutoQuery.current = target;
-      void runLookup(target, {autoSelectSingle: false, fromTyping: true});
-    }, 420);
+      if (cached) {
+        setResults([{...cached, categorySuggestion: ""}]);
+        setPredictions([]);
+        return;
+      }
+      activeAbort.current?.abort();
+      const controller = new AbortController();
+      activeAbort.current = controller;
+      setBusy(true);
+      setError("");
+      try {
+        const list = await autocompletePlaces({
+          input: target,
+          regionHint: region,
+          apiKey,
+          sessionToken: sessionTokenRef.current,
+          allowedCategories,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
+        });
+        if (controller.signal.aborted) return;
+        setPredictions(list);
+        setResults([]);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(err instanceof Error ? err.message : "Place autocomplete failed.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setBusy(false);
+      }
+    }, 300);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveQuery, mapsOn, disabled, selected?.label, region]);
+  }, [effectiveQuery, typedPlace, mapsOn, disabled, selected?.label, region]);
 
   useEffect(() => () => {
     activeAbort.current?.abort();
@@ -189,12 +258,12 @@ export function PlaceLookupControl({
   return <div className="stack">
     {mapsOn && <div className="filter-row">
       <label style={{flex: "1 1 220px"}}>
-        Search place on Google Maps {busy ? "· Searching…" : "(auto-searches as you type)"}
+        Search place on Google Maps {busy ? "· Searching…" : "(live Autocomplete)"}
         <input
           type="text"
           value={typedPlace}
           disabled={disabled}
-          placeholder={query ? `Auto-searching "${query}"…` : region ? `Start typing place in ${region}…` : "Start typing cafe, shop or city…"}
+          placeholder={query ? `Auto-suggesting "${query}"…` : region ? `Start typing place in ${region}…` : "Start typing cafe, shop or city…"}
           onChange={e => {
             setTypedPlace(e.target.value);
             if (selected) onClear?.();
@@ -202,15 +271,16 @@ export function PlaceLookupControl({
           onKeyDown={e => {
             if (e.key === "Enter") {
               e.preventDefault();
-              void runLookup(typedPlace || query, {autoSelectSingle: true});
+              if (predictions.length > 0) void selectPrediction(predictions[0]);
+              else void runTextSearch(typedPlace || query, {autoSelectSingle: true});
             }
           }}
         />
       </label>
     </div>}
     <div className="button-row">
-      {mapsOn && <button type="button" disabled={disabled || busy} onClick={() => void runLookup(typedPlace || query, {autoSelectSingle: true})}>
-        <Icon name="compass" /><span>{busy ? "Searching Places…" : "Find & show on map"}</span>
+      {mapsOn && <button type="button" disabled={disabled || busy} onClick={() => void runTextSearch(typedPlace || query, {autoSelectSingle: true})}>
+        <Icon name="compass" /><span>{busy ? "Searching Places…" : "Find & show on map (Text Search)"}</span>
       </button>}
       <button type="button" disabled={disabled || busy} onClick={useCurrentGps}>
         <Icon name="globe" /><span>Pin GPS</span>
@@ -220,11 +290,23 @@ export function PlaceLookupControl({
       </StatusBadge>}
       {selected && onClear && <button type="button" disabled={disabled} onClick={() => {
         setTypedPlace("");
+        setPredictions([]);
+        setResults([]);
         lastAutoQuery.current = "";
         onClear();
       }}>Clear place</button>}
     </div>
     {error && <small className="error" role="alert">{error}</small>}
+    {predictions.length > 0 && <div className="atlas-security-list" role="listbox" aria-label="Google Places autocomplete">
+      {predictions.map(item => <div key={item.placeId} className="atlas-security-subitem">
+        <span>
+          <strong>{item.mainText}</strong>
+          {item.secondaryText ? ` · ${item.secondaryText}` : ""}
+          {item.categorySuggestion ? ` · Suggests ${item.categorySuggestion}` : ""}
+        </span>
+        <button type="button" disabled={disabled || busy} onClick={() => void selectPrediction(item)}>Select &amp; pin</button>
+      </div>)}
+    </div>}
     {results.length > 0 && <div className="atlas-security-list" role="listbox" aria-label="Google Places suggestions">
       {results.map(item => <div key={item.placeId || item.label} className="atlas-security-subitem">
         <span>
