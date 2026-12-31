@@ -1,6 +1,6 @@
 import type {Auth} from "firebase/auth";
-import {desktopInvoke, isDesktop} from "./desktop";
-import {base64} from "./files";
+import {desktopInvoke, isDesktop} from "./desktop.ts";
+import {base64} from "./files.ts";
 
 export type CloudIdentity = {
   uid: string;

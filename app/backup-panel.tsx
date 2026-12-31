@@ -8,6 +8,7 @@ import {
   deviceBackupLimit, exportDeviceRecords, openEncryptedBackup, restoreDeviceRecords,
   serializeEnvelope, snapshots, type Envelope
 } from "../lib/vault";
+import {downloadDriveBackup, googleWorkspaceAvailable, listDriveBackups, uploadDriveBackup, type DriveBackupFile} from "../lib/google-workspace";
 import {Icon} from "./icons";
 
 type Props = {
@@ -26,6 +27,7 @@ export function BackupPanel({envelope, vaultKey, busy, asOf, replace, focusResto
   const [problem, setProblem] = useState("");
   const [working, setWorking] = useState(false);
   const [library, setLibrary] = useState(false);
+  const [driveFiles, setDriveFiles] = useState<DriveBackupFile[]>([]);
   const request = useRef<AbortController | null>(null);
   const restoreForm = useRef<HTMLFormElement>(null);
   useEffect(() => () => { request.current?.abort(); }, []);
@@ -129,6 +131,38 @@ export function BackupPanel({envelope, vaultKey, busy, asOf, replace, focusResto
         <Icon name="download" />{day}
       </button>)}
     </details>
+    {googleWorkspaceAvailable() && <details className="settings-disclosure">
+      <summary>Google Drive encrypted backup (appDataFolder) <Icon name="down" /></summary>
+      <p className="muted">Stores AES-256-GCM encrypted snapshots inside your hidden Google Drive app folder. You still need your vault passphrase to restore them.</p>
+      <div className="button-row">
+        <button type="button" disabled={disabled} onClick={() => void run(async signal => {
+          const uploaded = await uploadDriveBackup("Atlas-ledger-" + asOf + ".atlasenc", serializeEnvelope(envelope), signal);
+          let libraryUploaded = false;
+          try {
+            const devData = await exportDeviceRecords(envelope.salt, vaultKey);
+            await uploadDriveBackup("Atlas-library-" + asOf + ".atlasdevice", devData, signal);
+            libraryUploaded = true;
+          } catch { /* Empty device library is expected when no documents/chat exist yet. */ }
+          const listed = await listDriveBackups(signal);
+          setDriveFiles(listed.files);
+          setStatus(`Saved encrypted ledger${libraryUploaded ? " + device library" : ""} to Google Drive (${uploaded.email || "Google"}).`);
+        })}><Icon name="shield" /><span>Back up to Google Drive</span></button>
+        <button type="button" disabled={disabled} onClick={() => void run(async signal => {
+          const listed = await listDriveBackups(signal);
+          setDriveFiles(listed.files);
+          setStatus(listed.files.length ? `Found ${listed.files.length} Drive backups (${listed.email || "Google"}).` : "No backups in Google Drive appDataFolder yet.");
+        })}><Icon name="refresh" /><span>List Drive backups</span></button>
+      </div>
+      {driveFiles.length > 0 && <div className="atlas-security-list">
+        {driveFiles.map(file => <div className="atlas-security-subitem" key={file.id}>
+          <span><strong>{file.name}</strong> · {new Date(file.modifiedTime).toLocaleDateString("en-IN")}</span>
+          <button type="button" disabled={disabled} onClick={() => void run(async signal => {
+            const text = await downloadDriveBackup(file.id, signal);
+            download(file.name, text);
+          })}><Icon name="download" /><span>Download</span></button>
+        </div>)}
+      </div>}
+    </details>}
     {problem && <p className="error" role="alert">{problem}</p>}
     {(status || working) && <p role="status">{working ? "Working…" : status}</p>}
   </section>;

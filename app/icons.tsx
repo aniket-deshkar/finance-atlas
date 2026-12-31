@@ -233,6 +233,18 @@ const paths = {
     <circle cx="12" cy="5" r="1.2" />
     <circle cx="12" cy="12" r="1.2" />
     <circle cx="12" cy="19" r="1.2" />
+  </>,
+  mail: <>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="m3 7 9 6 9-6" />
+  </>,
+  mic: <>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 10a7 7 0 0 0 14 0M12 17v4m-3 0h6" />
+  </>,
+  sidebar: <>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M9 4v16" />
   </>
 } satisfies Record<string, ReactNode>;
 

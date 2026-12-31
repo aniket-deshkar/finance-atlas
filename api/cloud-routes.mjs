@@ -50,13 +50,13 @@ export function filterAnalysis(result, input) {
   });
 }
 
-export function registerCloudRoutes(app, owner, {sync, pairing, analyze, reserveAnalysis}) {
+export function registerCloudRoutes(app, owner, {sync, pairing, recovery, analyze, reserveAnalysis}) {
   app.addContentTypeParser("application/octet-stream", {parseAs: "buffer"}, (_request, body, done) => done(null, body));
-  app.get("/v1/sync/head", {onRequest: owner}, async () => ({head: await sync.head()}));
+  app.get("/v1/sync/head", {onRequest: owner}, async request => ({head: await sync.head(request.userUid)}));
   app.get("/v1/sync/snapshots/:revision", {onRequest: owner}, async (request, reply) => {
     const id = request.params.revision;
     if (!revision.test(id)) return reply.code(400).send({error: "Invalid revision."});
-    const snapshot = await sync.read(id);
+    const snapshot = await sync.read(id, request.userUid);
     if (!snapshot) return reply.code(404).send({error: "Snapshot unavailable."});
     return reply.type("application/octet-stream").send(snapshot);
   });
@@ -67,7 +67,7 @@ export function registerCloudRoutes(app, owner, {sync, pairing, analyze, reserve
     if (!revision.test(id) || (expected !== "none" && (typeof expected !== "string" || !revision.test(expected))) ||
         !base64(salt, 16) || !base64(iv, 12) || !Buffer.isBuffer(bytes) || bytes.length < 17 || bytes.length > maxBytes)
       return reply.code(400).send({error: "Invalid encrypted snapshot."});
-    const result = await sync.put({revision: id, salt, iv, digest: digest(bytes).toString("hex"), size: bytes.length}, bytes, expected === "none" ? null : expected);
+    const result = await sync.put({revision: id, salt, iv, digest: digest(bytes).toString("hex"), size: bytes.length}, bytes, expected === "none" ? null : expected, request.userUid);
     return reply.code(result.status === "conflict" ? 409 : 200).send(result);
   });
 
@@ -76,7 +76,7 @@ export function registerCloudRoutes(app, owner, {sync, pairing, analyze, reserve
       const {challenge} = request.body || {};
       if (typeof challenge !== "string" || !secret.test(challenge)) return reply.code(400).send({error: "Invalid pairing request."});
       const code = randomBytes(32).toString("base64url");
-      await pairing.store(digest(code).toString("hex"), challenge, Date.now() + 120_000);
+      await pairing.store(digest(code).toString("hex"), challenge, Date.now() + 120_000, request.userUid);
       return {code};
     });
     app.post("/v1/auth/desktop/exchange", {bodyLimit: 1024, config: {rateLimit: {max: 10, timeWindow: "1 minute"}}}, async (request, reply) => {
@@ -87,7 +87,52 @@ export function registerCloudRoutes(app, owner, {sync, pairing, analyze, reserve
         typeof challenge === "string" && secret.test(challenge) && expiresAt > Date.now() &&
         timingSafeEqual(digest(verifier), Buffer.from(challenge, "base64url")));
       if (!consumed) return reply.code(401).send({error: "Pairing code expired or invalid."});
-      return {token: await pairing.token()};
+      const uid = typeof consumed === "object" && consumed?.uid ? consumed.uid : undefined;
+      return {token: await pairing.token(uid)};
+    });
+  }
+
+  if (recovery) {
+    app.get("/v1/recovery/slot", {onRequest: owner}, async request => {
+      const slot = await recovery.read(request.userUid);
+      return {
+        slot: slot ? {
+          salt: slot.salt,
+          createdAt: slot.createdAt,
+          attemptsRemaining: Math.max(0, (slot.maxAttempts ?? 5) - (slot.attempts ?? 0)),
+        } : null
+      };
+    });
+    app.put("/v1/recovery/slot", {onRequest: owner, bodyLimit: 4096}, async (request, reply) => {
+      const slot = request.body;
+      if (!slot || typeof slot !== "object" || Array.isArray(slot) || slot.version !== 1 ||
+          !base64(slot.salt, 16) || !base64(slot.iv, 12) ||
+          typeof slot.wrappedKey !== "string" || slot.wrappedKey.length < 32 || slot.wrappedKey.length > 256 ||
+          typeof slot.serverSecret !== "string" || slot.serverSecret.length < 32 || slot.serverSecret.length > 128 ||
+          typeof slot.createdAt !== "string" || !slot.createdAt || slot.createdAt.length > 40) {
+        return reply.code(400).send({error: "Invalid cloud recovery slot."});
+      }
+      await recovery.save({
+        version: 1,
+        salt: slot.salt,
+        iv: slot.iv,
+        wrappedKey: slot.wrappedKey,
+        serverSecret: slot.serverSecret,
+        createdAt: slot.createdAt,
+        attempts: 0,
+        maxAttempts: 5,
+      }, request.userUid);
+      return {ok: true, createdAt: slot.createdAt};
+    });
+    app.post("/v1/recovery/claim", {onRequest: owner, bodyLimit: 1024, config: {rateLimit: {max: 10, timeWindow: "1 minute"}}}, async (request, reply) => {
+      const result = await recovery.claim(request.userUid);
+      if (result.status === "missing") return reply.code(404).send({error: "No cloud recovery slot is configured for this account."});
+      if (result.status === "locked") return reply.code(410).send({error: "Cloud recovery slot was removed after too many attempts."});
+      return {slot: result.slot, attemptsRemaining: result.attemptsRemaining};
+    });
+    app.delete("/v1/recovery/slot", {onRequest: owner}, async request => {
+      await recovery.remove(request.userUid);
+      return {ok: true};
     });
   }
 
@@ -97,11 +142,11 @@ export function registerCloudRoutes(app, owner, {sync, pairing, analyze, reserve
     if ((runId !== undefined && (typeof runId !== "string" || !revision.test(runId))) || !validateAnalysis(summary))
       return reply.code(400).send({error: "Invalid analysis summary."});
     if (!request.body.spending.length && !request.body.obligations.length) return {results: filterAnalysis({spending: [], obligations: []}, request.body)};
-    const reserved = await reserveAnalysis(runId);
+    const reserved = await reserveAnalysis(runId, request.userUid);
     if (reserved === null) return reply.code(409).send({error: "This analysis was already submitted."});
     if (!reserved) return reply.code(429).send({error: "The five-analysis daily limit has been reached."});
     try {
-      const result = await withWorkerSignal(reply, signal => analyze(summary, runId, signal));
+      const result = await withWorkerSignal(reply, signal => analyze(summary, runId, signal, request.userUid));
       return {results: filterAnalysis(result, summary)};
     } catch (error) {
       if (error?.code === "ATLAS_AI_REPLAY") return reply.code(409).send({error: "This analysis was already submitted."});

@@ -74,17 +74,19 @@ export function estimateRun(body) {
   return usdMicros((Buffer.byteLength(JSON.stringify([body.question, body.context, body.history])) + 1200) * 3, maximum * 3, body.model);
 }
 
-export function createUsage(db, uid, monthlyLimit) {
-  const root = db.collection("atlasAiUsage").doc(uid);
+export function createUsage(db, defaultUid, monthlyLimit, {perUser = false} = {}) {
+  const userRoot = uid => db.collection("atlasAiUsage").doc(perUser && uid ? uid : defaultUid);
   const monthId = () => new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit"}).format(new Date());
   return {
-    read: async () => {
+    read: async uid => {
+      const root = userRoot(uid);
       const month = monthId(), budget = await root.collection("months").doc(month).get();
       const records = await root.collection("runs").where("month", "==", month).limit(500).get();
       return {month, limit: monthlyLimit, used: budget.get("total") ?? 0, runs: records.docs.map(doc => doc.data()).sort((a, b) => b.at.localeCompare(a.at))};
     },
-    reserve(data) {
+    reserve(data, uid) {
       return db.runTransaction(async tx => {
+        const root = userRoot(uid);
         const month = monthId(), budget = root.collection("months").doc(month), run = root.collection("runs").doc(data.id);
         const [prior, totals] = await Promise.all([tx.get(run), tx.get(budget)]);
         if (prior.exists) return null;
@@ -95,8 +97,9 @@ export function createUsage(db, uid, monthlyLimit) {
         return month;
       });
     },
-    finish(data, month, result) {
+    finish(data, month, result, uid) {
       return db.runTransaction(async tx => {
+        const root = userRoot(uid);
         const budget = root.collection("months").doc(month), run = root.collection("runs").doc(data.id);
         const [prior, totals] = await Promise.all([tx.get(run), tx.get(budget)]);
         if (prior.get("status") !== "pending") return;
@@ -118,13 +121,13 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
   registerAgUi(app, owner, catalog, runChat);
   const searchModel = catalog.find(model => model.id === publicSearch?.model && model.enabled && model.provider === "Vertex AI");
   app.get("/v1/ai/models", {onRequest: owner}, async () => ({enabled: true, models: catalog, maxOutput: maximum, research: Boolean(research), publicSearch: Boolean(searchModel)}));
-  app.get("/v1/ai/usage", {onRequest: owner}, async () => usage.read());
+  app.get("/v1/ai/usage", {onRequest: owner}, async request => usage.read(request.userUid));
   app.post("/v1/ai/chat", {onRequest: owner, bodyLimit: 18_000}, async (request, reply) => {
-    const result = await withWorkerSignal(reply, signal => runChat(request.body, signal));
+    const result = await withWorkerSignal(reply, signal => runChat(request.body, signal, request.userUid));
     return reply.code(result.status).send(result.body);
   });
 
-  async function runChat(body, signal) {
+  async function runChat(body, signal, uid) {
     const fail = (status, error) => ({status, body: {error}});
     if (signal.aborted) return fail(499, "Request cancelled.");
     const validated = validateChat(body, catalog);
@@ -140,7 +143,7 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
     const input = selected && validated && {...validated, model: selected, reasoning};
     if (!input) return fail(400, "Check the selected model, reasoning level and context.");
     const metadata = {id: input.id, model: input.model.id, reasoning: input.reasoning, estimate: estimateRun(input), kind: "chat"};
-    const month = await usage.reserve(metadata);
+    const month = await usage.reserve(metadata, uid);
     if (month === null) return fail(409, "This request was already submitted.");
     if (!month) return fail(429, "The AI budget limit has been reached.");
     let outcome = {status: "failed", cost: null};
@@ -167,7 +170,7 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
         ? error.response.data.detail : "";
       const suffix = detail ? ` (${detail})` : Number.isInteger(status) ? ` (Worker HTTP ${status})` : "";
       return fail(502, `The cloud assistant could not answer${suffix}.`);
-    } finally {await usage.finish(metadata, month, outcome);}
+    } finally {await usage.finish(metadata, month, outcome, uid);}
   }
 
   if (searchModel) app.post("/v1/ai/public-search", {onRequest: owner, bodyLimit: 512}, async (request, reply) => {
@@ -176,7 +179,7 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
       return reply.code(400).send({error: "Choose a supported public research topic."});
     const metadata = {id: body.id, model: searchModel.id, reasoning: searchModel.fallback,
       estimate: usdMicros(2500, maximum, searchModel) + 70_000, kind: "public-search"};
-    return runResearch(reply, metadata, searchModel, publicSearch.invoke, {topic: body.topic}, 8);
+    return runResearch(reply, metadata, searchModel, publicSearch.invoke, {topic: body.topic}, 8, request.userUid);
   });
 
   if (research) app.post("/v1/ai/policy", {onRequest: owner, bodyLimit: 1200}, async (request, reply) => {
@@ -188,11 +191,11 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
         typeof uin !== "string" || (uin && !/^\d{3}[A-Z]\d{3}V\d{2}\d{4}$/i.test(uin)))
       return reply.code(400).send({error: "Enter the public insurer and product name and the IRDAI UIN if available."});
     const metadata = {id, model: model.id, reasoning: model.fallback, estimate: usdMicros(2500, maximum, model) + 70_000, kind: "policy"};
-    return runResearch(reply, metadata, model, research.invoke, {insurer, product, uin}, 12);
+    return runResearch(reply, metadata, model, research.invoke, {insurer, product, uin}, 12, request.userUid);
   });
 
-  async function runResearch(reply, metadata, model, invoke, input, sourceLimit) {
-    const month = await usage.reserve(metadata);
+  async function runResearch(reply, metadata, model, invoke, input, sourceLimit, uid) {
+    const month = await usage.reserve(metadata, uid);
     if (month === null) return reply.code(409).send({error: "This request was already submitted."});
     if (!month) return reply.code(429).send({error: "The AI budget limit has been reached."});
     let outcome = {status: "failed", cost: null};
@@ -222,6 +225,6 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, research,
       const error = metadata.kind === "policy" ? "Policy research could not find verified sources for that product."
         : "Public search could not verify sources. Your on-device results remain available.";
       return reply.code(502).send({error});
-    } finally {await usage.finish(metadata, month, outcome);}
+    } finally {await usage.finish(metadata, month, outcome, uid);}
   }
 }

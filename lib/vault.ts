@@ -378,7 +378,7 @@ export async function preference<T>(name: string, update?: T): Promise<T | undef
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction("preferences", update === undefined ? "readonly" : "readwrite"), store = tx.objectStore("preferences");
-      const request = update === undefined ? store.get(name) : store.put(update, name);
+      const request = update === undefined ? store.get(name) : update === null ? store.delete(name) : store.put(update, name);
       let result: T | undefined;
       request.onsuccess = () => {result = update === undefined ? request.result as T : update;};
       tx.oncomplete = () => resolve(result);
@@ -426,6 +426,7 @@ export async function snapshots(): Promise<{day: string; envelope: Envelope}[]> 
 }
 
 const recoveryPrefix = "recovery/";
+const pinPrefix = "pin/";
 const unlockGuardKey = "unlock-guard";
 const passphraseChars = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#%";
 const recoveryChars = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -437,6 +438,31 @@ export type RecoverySlot = {
   salt: string;
   createdAt: string;
 };
+
+export type PinSlot = {
+  version: 1;
+  salt: string;
+  pinSalt: string;
+  wrappedKey: string;
+  iv: string;
+  failures: number;
+  maxAttempts: number;
+  createdAt: string;
+};
+
+export type RecoverySharePayload = {
+  version: 1;
+  salt: string;
+  iv: string;
+  wrappedKey: string;
+  serverSecret: string;
+  createdAt: string;
+};
+
+export type RekeyCredential =
+  | string
+  | {recoveryKey: string}
+  | {unlockedKey: CryptoKey};
 
 export type UnlockGuard = {
   failures: number;
@@ -522,20 +548,180 @@ export async function removeRecoverySlot(scope: string): Promise<void> {
   await preference<RecoverySlot | null>(recoveryPrefix + scope, null);
 }
 
-/**
- * Generates a one-time Recovery Key Kit wrapping the current vault key after verifying ownership.
- */
-export async function createRecoverySlot(envelope: Envelope, passphrase: string): Promise<{recoveryKey: string; createdAt: string}> {
-  const scope = base64(envelope.salt);
-  const vaultKey = await deriveKey(passphrase, envelope.salt, true);
+export async function verifyVaultPassphrase(envelope: Envelope, passphrase: string, extractable = false): Promise<CryptoKey> {
+  const vaultKey = await deriveKey(passphrase, envelope.salt, extractable);
   try {
     await decryptVault(envelope, vaultKey);
+    return vaultKey;
   } catch (error) {
     if (error instanceof DOMException && error.name === "OperationError") {
       throw new Error("Could not verify your vault passphrase.");
     }
     throw error;
   }
+}
+
+async function derivePinWrapKey(pin: string, pinSalt: Uint8Array<ArrayBuffer>, vaultSalt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  if (!/^\d{4,8}$/.test(pin)) throw new Error("Enter a 4 to 8 digit numeric PIN.");
+  const fullSalt = new Uint8Array(12 + pinSalt.length + vaultSalt.length);
+  fullSalt.set(encoder.encode("atlas-pin-1:"), 0);
+  fullSalt.set(pinSalt, 12);
+  fullSalt.set(vaultSalt, 12 + pinSalt.length);
+  const bytes = encoder.encode(pin);
+  try {
+    const material = await crypto.subtle.importKey("raw", bytes, "PBKDF2", false, ["deriveKey"]);
+    return await crypto.subtle.deriveKey(
+      {name: "PBKDF2", salt: fullSalt, iterations: 250000, hash: "SHA-256"},
+      material, {name: "AES-GCM", length: 256}, false, ["wrapKey", "unwrapKey"]
+    );
+  } finally {
+    bytes.fill(0);
+    fullSalt.fill(0);
+  }
+}
+
+export async function hasPinSlot(scope: string): Promise<{createdAt: string; remainingAttempts: number} | undefined> {
+  if (!scope) return undefined;
+  const slot = await preference<PinSlot>(pinPrefix + scope);
+  if (!slot || slot.version !== 1 || slot.salt !== scope) return undefined;
+  const maxAttempts = Number(slot.maxAttempts) || 5;
+  const remainingAttempts = Math.max(0, maxAttempts - (Number(slot.failures) || 0));
+  if (!remainingAttempts) return undefined;
+  return {createdAt: slot.createdAt, remainingAttempts};
+}
+
+export async function removePinSlot(scope: string): Promise<void> {
+  await preference<PinSlot | null>(pinPrefix + scope, null);
+}
+
+/**
+ * Enrolls a 4-8 digit quick-unlock PIN that wraps the local vault key and auto-wipes after 5 wrong guesses.
+ */
+export async function enrollPinSlot(envelope: Envelope, passphrase: string, pin: string): Promise<{createdAt: string; remainingAttempts: number}> {
+  const scope = base64(envelope.salt);
+  const vaultKey = await verifyVaultPassphrase(envelope, passphrase, true);
+  const pinSalt = crypto.getRandomValues(new Uint8Array(16));
+  const wrapKey = await derivePinWrapKey(pin, pinSalt, envelope.salt);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const wrapped = await crypto.subtle.wrapKey("raw", vaultKey, wrapKey, {name: "AES-GCM", iv, additionalData: envelope.salt});
+  const createdAt = new Date().toISOString();
+  const slot: PinSlot = {
+    version: 1,
+    salt: scope,
+    pinSalt: base64(pinSalt),
+    wrappedKey: base64(new Uint8Array(wrapped)),
+    iv: base64(iv),
+    failures: 0,
+    maxAttempts: 5,
+    createdAt,
+  };
+  await preference(pinPrefix + scope, slot);
+  return {createdAt, remainingAttempts: 5};
+}
+
+export async function unlockWithPin(envelope: Envelope, pin: string, extractable = false): Promise<CryptoKey> {
+  const scope = base64(envelope.salt);
+  const slot = await preference<PinSlot>(pinPrefix + scope);
+  if (!slot || slot.version !== 1 || slot.salt !== scope) {
+    throw new Error("No quick PIN is set for this vault on this device.");
+  }
+  const maxAttempts = Number(slot.maxAttempts) || 5;
+  if ((Number(slot.failures) || 0) >= maxAttempts) {
+    await removePinSlot(scope);
+    throw new Error("Quick PIN was removed after too many failed attempts. Use your passphrase or recovery option.");
+  }
+  const nextFailures = (Number(slot.failures) || 0) + 1;
+  await preference(pinPrefix + scope, {...slot, failures: nextFailures});
+  let wrapKey: CryptoKey;
+  try {
+    wrapKey = await derivePinWrapKey(pin, unbase64(slot.pinSalt), envelope.salt);
+  } catch (error) {
+    if (nextFailures >= maxAttempts) {
+      await removePinSlot(scope);
+      throw new Error("Quick PIN was removed after 5 failed attempts. Use your passphrase or recovery option.");
+    }
+    throw error;
+  }
+  try {
+    const key = await crypto.subtle.unwrapKey(
+      "raw", unbase64(slot.wrappedKey), wrapKey,
+      {name: "AES-GCM", iv: unbase64(slot.iv), additionalData: envelope.salt},
+      "AES-GCM", extractable, ["encrypt", "decrypt"]
+    );
+    await preference(pinPrefix + scope, {...slot, failures: 0});
+    return key;
+  } catch {
+    if (nextFailures >= maxAttempts) {
+      await removePinSlot(scope);
+      throw new Error("Incorrect PIN. Quick PIN removed after 5 failed attempts.");
+    }
+    const left = maxAttempts - nextFailures;
+    throw new Error(`Incorrect PIN (${left} attempt${left === 1 ? "" : "s"} left before quick PIN resets).`);
+  }
+}
+
+async function deriveShareWrapKey(serverSecret: string, recoveryPin: string, vaultSalt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+  if (!serverSecret || serverSecret.length < 16) throw new Error("Recovery share data is incomplete.");
+  if (!/^\d{4,8}$/.test(recoveryPin)) throw new Error("Enter your 4 to 8 digit recovery PIN.");
+  const shareSalt = new Uint8Array(14 + vaultSalt.length);
+  shareSalt.set(encoder.encode("atlas-share-1:"), 0);
+  shareSalt.set(vaultSalt, 14);
+  const bytes = encoder.encode(serverSecret + ":" + recoveryPin);
+  try {
+    const material = await crypto.subtle.importKey("raw", bytes, "PBKDF2", false, ["deriveKey"]);
+    return await crypto.subtle.deriveKey(
+      {name: "PBKDF2", salt: shareSalt, iterations: 250000, hash: "SHA-256"},
+      material, {name: "AES-GCM", length: 256}, false, ["wrapKey", "unwrapKey"]
+    );
+  } finally {
+    bytes.fill(0);
+    shareSalt.fill(0);
+  }
+}
+
+/**
+ * Wraps the vault key using a server/script-held secret combined with a user recovery PIN.
+ */
+export async function createRecoveryShare(envelope: Envelope, passphrase: string, recoveryPin: string): Promise<RecoverySharePayload> {
+  if (!/^\d{4,8}$/.test(recoveryPin)) throw new Error("Choose a 4 to 8 digit recovery PIN.");
+  const vaultKey = await verifyVaultPassphrase(envelope, passphrase, true);
+  const serverSecret = base64(crypto.getRandomValues(new Uint8Array(32)));
+  const wrapKey = await deriveShareWrapKey(serverSecret, recoveryPin, envelope.salt);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const wrapped = await crypto.subtle.wrapKey("raw", vaultKey, wrapKey, {name: "AES-GCM", iv, additionalData: envelope.salt});
+  return {
+    version: 1,
+    salt: base64(envelope.salt),
+    iv: base64(iv),
+    wrappedKey: base64(new Uint8Array(wrapped)),
+    serverSecret,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export async function unwrapRecoveryShare(envelope: Envelope, share: RecoverySharePayload, recoveryPin: string, extractable = false): Promise<CryptoKey> {
+  const scope = base64(envelope.salt);
+  if (!share || share.version !== 1 || share.salt !== scope) {
+    throw new Error("The recovery slot does not match this vault.");
+  }
+  const wrapKey = await deriveShareWrapKey(share.serverSecret, recoveryPin, envelope.salt);
+  try {
+    return await crypto.subtle.unwrapKey(
+      "raw", unbase64(share.wrappedKey), wrapKey,
+      {name: "AES-GCM", iv: unbase64(share.iv), additionalData: envelope.salt},
+      "AES-GCM", extractable, ["encrypt", "decrypt"]
+    );
+  } catch {
+    throw new Error("Recovery PIN did not match this vault.");
+  }
+}
+
+/**
+ * Generates a one-time Recovery Key Kit wrapping the current vault key after verifying ownership.
+ */
+export async function createRecoverySlot(envelope: Envelope, passphrase: string): Promise<{recoveryKey: string; createdAt: string}> {
+  const scope = base64(envelope.salt);
+  const vaultKey = await verifyVaultPassphrase(envelope, passphrase, true);
   const secret = randomString(recoveryChars, 24);
   const formatted = "ATLAS-" + [0, 4, 8, 12, 16, 20].map(i => secret.slice(i, i + 4)).join("-");
   const wrapKey = await deriveRecoveryWrapKey(formatted, envelope.salt);
@@ -570,14 +756,16 @@ export async function unlockWithRecoveryKey(envelope: Envelope, recoveryInput: s
  */
 export async function rekeyVaultPassphrase(
   envelope: Envelope,
-  credential: string | {recoveryKey: string},
+  credential: RekeyCredential,
   nextPassphrase: string,
   extractable = false
 ): Promise<{envelope: Envelope; key: CryptoKey; ledger: Ledger}> {
   if (nextPassphrase.length < 12) throw new Error("Choose a new passphrase of at least 12 characters.");
   const oldKey = typeof credential === "string"
     ? await deriveKey(credential, envelope.salt, false)
-    : await unlockWithRecoveryKey(envelope, credential.recoveryKey);
+    : "recoveryKey" in credential
+      ? await unlockWithRecoveryKey(envelope, credential.recoveryKey)
+      : credential.unlockedKey;
   let ledger: Ledger;
   try {
     ledger = await decryptVault(envelope, oldKey);
@@ -680,6 +868,7 @@ export async function rekeyVaultPassphrase(
           }
           prefStore.delete("passkey/" + oldScope);
           prefStore.delete(recoveryPrefix + oldScope);
+          prefStore.delete(pinPrefix + oldScope);
         };
       };
     });

@@ -12,8 +12,12 @@ import {canonicalMerchantName} from "../lib/quick-add";
 import {buildCalendarIcs, defaultUpiVpa} from "../lib/ics";
 import { attachReceipt, base64, decodeStatementFile, detectStatementAccount, download, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, receiptArchive, reviewStatement, statementColumns, statementMatchIndex, statementMatches, unbase64, type Staged, type StatementColumns } from "../lib/files";
 import { accountName, amount, Check, dateText, DateField, Editor, Input, Panel, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
-import { createRecoverySlot, forgetSession, generateStrongPassphrase, hasRecoverySlot, removeRecoverySlot, type Envelope } from "../lib/vault";
-import { enrollPasskey, getEnrolledPasskey, passkeySupported, removePasskey, type PasskeySlot } from "../lib/passkey";
+import { createRecoveryShare, createRecoverySlot, enrollPinSlot, forgetSession, generateStrongPassphrase, hasPinSlot, hasRecoverySlot, removePinSlot, removeRecoverySlot, type Envelope } from "../lib/vault";
+import { enrollPasskey, getEnrolledPasskeys, passkeySupported, removePasskey, type PasskeySlot } from "../lib/passkey";
+import { cloudConfigured, cloudConnected } from "../lib/cloud";
+import { deleteCloudRecoverySlot, readCloudRecoveryStatus, saveCloudRecoverySlot, type CloudRecoveryStatus } from "../lib/cloud-sync";
+import { appsScriptOtpTemplate, enrollAppsScriptRecovery, readAppsScriptConfig, removeAppsScriptConfig, revokeAppsScriptRecovery, type AppsScriptRecoveryConfig } from "../lib/apps-script-otp";
+import { googleWorkspaceAvailable, syncLedgerToGoogleCalendar } from "../lib/google-workspace";
 import { documentDigest, prepareDocument } from "./document-index";
 import { readPdf, rowKey, statementCsvFromText } from "../lib/documents";
 import {
@@ -565,14 +569,18 @@ export function SettingsExtras(props: FeatureProps & {
   const order = [...savedOrder.filter(id => Object.values(viewIds).includes(id)), ...Object.values(viewIds).filter(id => !savedOrder.includes(id))];
   const [category, setCategory] = useState(false), [template, setTemplate] = useState(false);
   const [notificationMessage, setNotificationMessage] = useState("");
-  const [passkeySlot, setPasskeySlot] = useState<PasskeySlot | null>(null);
+  const [passkeySlots, setPasskeySlots] = useState<PasskeySlot[]>([]);
+  const [pinStatus, setPinStatus] = useState<{createdAt: string; remainingAttempts: number} | null>(null);
   const [recoveryCreatedAt, setRecoveryCreatedAt] = useState<string | null>(null);
-  const [securityModal, setSecurityModal] = useState<"passkey" | "recovery" | "rekey" | null>(null);
+  const [cloudRecovery, setCloudRecovery] = useState<CloudRecoveryStatus>(null);
+  const [appsScriptCfg, setAppsScriptCfg] = useState<AppsScriptRecoveryConfig | null>(null);
+  const [securityModal, setSecurityModal] = useState<"passkey" | "pin" | "recovery" | "cloudRecovery" | "appsScript" | "rekey" | null>(null);
   const [securityBusy, setSecurityBusy] = useState(false);
   const [securityError, setSecurityError] = useState("");
   const [securityNotice, setSecurityNotice] = useState("");
   const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState("");
   const [copiedRecovery, setCopiedRecovery] = useState(false);
+  const [copiedScript, setCopiedScript] = useState(false);
   const [rekeyDraft, setRekeyDraft] = useState("");
   const [useRecovery, setUseRecovery] = useState(false);
   const [salaryCycle, setSalaryCycle] = useState(row(ledger.settings.reportingPeriod).mode === "salary");
@@ -581,10 +589,19 @@ export function SettingsExtras(props: FeatureProps & {
     if (section !== "security") return;
     const scope = base64(envelope.salt);
     let active = true;
-    void Promise.all([getEnrolledPasskey(scope), hasRecoverySlot(scope)]).then(([pk, rec]) => {
+    void Promise.all([
+      getEnrolledPasskeys(scope),
+      hasPinSlot(scope),
+      hasRecoverySlot(scope),
+      readAppsScriptConfig(scope),
+      cloudConfigured && cloudConnected() ? readCloudRecoveryStatus(AbortSignal.timeout(15_000)).catch(() => null) : Promise.resolve(null),
+    ]).then(([pks, pin, rec, script, cloudSlot]) => {
       if (!active) return;
-      setPasskeySlot(pk ?? null);
+      setPasskeySlots(pks);
+      setPinStatus(pin ?? null);
       setRecoveryCreatedAt(rec ?? null);
+      setAppsScriptCfg(script ?? null);
+      setCloudRecovery(cloudSlot && cloudSlot.salt === scope ? cloudSlot : null);
     }).catch(() => {});
     return () => {active = false;};
   }, [section, envelope.salt, envelope.revision]);
@@ -641,18 +658,43 @@ export function SettingsExtras(props: FeatureProps & {
       <div className="atlas-security-grid">
         <div className="atlas-security-item">
           <div className="atlas-security-lead">
-            <span className="atlas-settings-icon" data-tone="cyan"><Icon name="fingerprint" /></span>
+            <span className="atlas-settings-icon" data-tone="emerald"><Icon name="lock" /></span>
             <div>
-              <strong>Passkey</strong>
-              <p className="muted">{!passkeySupported() ? "WebAuthn passkeys require HTTPS or localhost." : passkeySlot ? `Enrolled (${new Date(passkeySlot.createdAt).toLocaleDateString("en-IN")}) · Touch ID / Face ID / Windows Hello.` : "Add a hardware-backed passkey for fast unlock after signing in."}</p>
+              <strong>Quick PIN</strong>
+              <p className="muted">{pinStatus ? `Active (${new Date(pinStatus.createdAt).toLocaleDateString("en-IN")}) · ${pinStatus.remainingAttempts} tries before auto-wipe.` : "Add a 4–8 digit numeric PIN for fast unlock on this device (auto-wipes after 5 wrong tries)."}</p>
             </div>
           </div>
           <div className="button-row">
-            {passkeySupported() && <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("passkey");}}>
-              <Icon name="fingerprint" /><span>{passkeySlot ? "Replace passkey" : "Enroll passkey"}</span>
-            </button>}
-            {passkeySlot && <button type="button" disabled={busy || securityBusy} onClick={() => window.confirm("Remove passkey access on this device?") && void removePasskey(base64(envelope.salt)).then(() => {setPasskeySlot(null);setSecurityNotice("Passkey removed from this device.");})}>
+            <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("pin");}}>
+              <Icon name="lock" /><span>{pinStatus ? "Change PIN" : "Set quick PIN"}</span>
+            </button>
+            {pinStatus && <button type="button" disabled={busy || securityBusy} onClick={() => window.confirm("Remove quick PIN on this device?") && void removePinSlot(base64(envelope.salt)).then(() => {setPinStatus(null);setSecurityNotice("Quick PIN removed from this device.");})}>
               <Icon name="trash" /><span>Remove</span>
+            </button>}
+          </div>
+        </div>
+        <div className="atlas-security-item">
+          <div className="atlas-security-lead">
+            <span className="atlas-settings-icon" data-tone="cyan"><Icon name="fingerprint" /></span>
+            <div>
+              <strong>Passkeys ({passkeySlots.length}/5)</strong>
+              <p className="muted">{!passkeySupported() ? "WebAuthn passkeys require HTTPS or localhost." : passkeySlots.length ? `${passkeySlots.length} biometric ${passkeySlots.length === 1 ? "passkey" : "passkeys"} enrolled for fast unlock & recovery.` : "Add hardware-backed passkeys (Touch ID, Face ID, Windows Hello) for unlock & reset."}</p>
+              {passkeySlots.length > 0 && <div className="atlas-security-list">
+                {passkeySlots.map(slot => (
+                  <div className="atlas-security-subitem" key={slot.credentialId}>
+                    <span><strong>{slot.label}</strong> · {new Date(slot.createdAt).toLocaleDateString("en-IN")}</span>
+                    <button type="button" disabled={busy || securityBusy} onClick={() => window.confirm(`Remove passkey "${slot.label}" from this device?`) && void removePasskey(base64(envelope.salt), slot.credentialId).then(async () => {
+                      setPasskeySlots(await getEnrolledPasskeys(base64(envelope.salt)));
+                      setSecurityNotice("Passkey removed from this device.");
+                    })}><Icon name="trash" /><span>Remove</span></button>
+                  </div>
+                ))}
+              </div>}
+            </div>
+          </div>
+          <div className="button-row">
+            {passkeySupported() && passkeySlots.length < 5 && <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("passkey");}}>
+              <Icon name="fingerprint" /><span>{passkeySlots.length ? "Add passkey" : "Enroll passkey"}</span>
             </button>}
           </div>
         </div>
@@ -669,6 +711,44 @@ export function SettingsExtras(props: FeatureProps & {
               <Icon name="key" /><span>{recoveryCreatedAt ? "Rotate recovery key" : "Create recovery key"}</span>
             </button>
             {recoveryCreatedAt && <button type="button" disabled={busy || securityBusy} onClick={() => window.confirm("Remove this device’s recovery key? The saved code will stop working.") && void removeRecoverySlot(base64(envelope.salt)).then(() => {setRecoveryCreatedAt(null);setGeneratedRecoveryKey("");setSecurityNotice("Recovery key removed from this device.");})}>
+              <Icon name="trash" /><span>Remove</span>
+            </button>}
+          </div>
+        </div>
+        {cloudConfigured && <div className="atlas-security-item">
+          <div className="atlas-security-lead">
+            <span className="atlas-settings-icon" data-tone="sky"><Icon name="shield" /></span>
+            <div>
+              <strong>Cloud recovery (Google + PIN)</strong>
+              <p className="muted">{!cloudConnected() ? "Sign in with Google to enable cross-device recovery protected by a 4–8 digit PIN." : cloudRecovery ? `Active (${new Date(cloudRecovery.createdAt).toLocaleDateString("en-IN")}) · ${cloudRecovery.attemptsRemaining} claim tries remaining.` : "Store a PIN-protected recovery share in your Google Cloud account for cross-device reset."}</p>
+            </div>
+          </div>
+          <div className="button-row">
+            {cloudConnected() && <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("cloudRecovery");}}>
+              <Icon name="shield" /><span>{cloudRecovery ? "Update cloud recovery" : "Set up cloud recovery"}</span>
+            </button>}
+            {cloudConnected() && cloudRecovery && <button type="button" disabled={busy || securityBusy} onClick={() => window.confirm("Remove cloud recovery for this vault?") && void deleteCloudRecoverySlot().then(() => {setCloudRecovery(null);setSecurityNotice("Cloud recovery slot removed.");}).catch(err => setSecurityError(err instanceof Error ? err.message : "Could not remove cloud recovery."))}>
+              <Icon name="trash" /><span>Remove</span>
+            </button>}
+          </div>
+        </div>}
+        <div className="atlas-security-item">
+          <div className="atlas-security-lead">
+            <span className="atlas-settings-icon" data-tone="rose"><Icon name="mail" /></span>
+            <div>
+              <strong>Email OTP recovery (Apps Script)</strong>
+              <p className="muted">{appsScriptCfg ? `Active (${appsScriptCfg.emailHint}) · Uses your personal Google Apps Script + Recovery PIN.` : "Connect a personal Google Apps Script Web App to reset your passphrase via a 6-digit email OTP + PIN."}</p>
+            </div>
+          </div>
+          <div className="button-row">
+            <button type="button" disabled={busy || securityBusy} onClick={() => {setSecurityError("");setSecurityNotice("");setSecurityModal("appsScript");}}>
+              <Icon name="mail" /><span>{appsScriptCfg ? "Update Email OTP" : "Set up Email OTP"}</span>
+            </button>
+            {appsScriptCfg && <button type="button" disabled={busy || securityBusy} onClick={() => window.confirm("Disconnect Email OTP recovery?") && void revokeAppsScriptRecovery(appsScriptCfg.scriptUrl, base64(envelope.salt)).catch(() => {}).then(async () => {
+              await removeAppsScriptConfig(base64(envelope.salt));
+              setAppsScriptCfg(null);
+              setSecurityNotice("Email OTP recovery removed.");
+            })}>
               <Icon name="trash" /><span>Remove</span>
             </button>}
           </div>
@@ -764,6 +844,15 @@ export function SettingsExtras(props: FeatureProps & {
       }}><Icon name="bell" /><span>Enable system reminders</span></button>
         <button type="button" onClick={() => download(`Finance_Atlas_Calendar_${asOf}.ics`, buildCalendarIcs(ledger, asOf, {hideAmounts: false}))}><Icon name="download" /><span>Export .ics (with ₹)</span></button>
         <button type="button" onClick={() => download(`Finance_Atlas_Calendar_Private_${asOf}.ics`, buildCalendarIcs(ledger, asOf, {hideAmounts: true}))}><Icon name="shield" /><span>Export .ics (private)</span></button>
+        {googleWorkspaceAvailable() && <button type="button" disabled={busy || securityBusy} onClick={async () => {
+          setSecurityBusy(true);setNotificationMessage("");
+          try {
+            const res = await syncLedgerToGoogleCalendar(ledger, asOf, {hideAmounts: true}, AbortSignal.timeout(45_000));
+            setNotificationMessage(`Synced ${res.created} new, ${res.updated} updated reminders to Finance Atlas calendar (${res.email || "Google"}).`);
+          } catch (error) {
+            setNotificationMessage(error instanceof Error ? error.message : "Google Calendar sync failed.");
+          } finally {setSecurityBusy(false);}
+        }}><Icon name="schedule" /><span>Sync Google Calendar (private)</span></button>}
         <button disabled={busy || !cfg.notifications} onClick={() => save(s => ({...s, settings: {...s.settings, dailyV6: {...settingsV6(s), notifications: false}}}))}><Icon name="eyeOff" /><span>Pause system reminders</span></button></div>
       {notificationMessage && <p className="muted">{notificationMessage}</p>}
     </Panel>}
@@ -902,13 +991,36 @@ export function SettingsExtras(props: FeatureProps & {
       <Input name="amount" label="Usual amount ₹" initial={0} /><Select name="account" label="Account" options={ledger.accounts.map(a => ({id: a.id, name: a.name}))} />
       <Select name="category" label="Category" options={[...new Set([...ledger.categories.expense, ...ledger.categories.income])].map(c => ({id: c, name: c}))} /><Input name="note" label="Notes / tags" required={false} />
     </Editor>}
+    {securityModal === "pin" && <Editor title={pinStatus ? "Change quick PIN" : "Set quick PIN"} {...props} busy={busy || securityBusy}
+      close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Save quick PIN" onSave={async data => {
+        const pin = String(data.get("pin") ?? "").trim();
+        const confirmPin = String(data.get("confirmPin") ?? "").trim();
+        if (!/^\d{4,8}$/.test(pin) || pin !== confirmPin) throw new Error("Enter matching 4 to 8 digit numeric PINs.");
+        setSecurityBusy(true);setSecurityError("");
+        try {
+          const result = await enrollPinSlot(envelope, String(data.get("passphrase") ?? ""), pin);
+          setPinStatus(result);
+          setSecurityNotice("Quick PIN saved on this device. 5 wrong guesses will wipe the PIN.");
+          setSecurityModal(null);
+          return true;
+        } finally {
+          setSecurityBusy(false);
+        }
+      }}>
+      <p>Verify your passphrase and choose a 4 to 8 digit numeric PIN for quick unlock on this device.</p>
+      <Input name="passphrase" label="Current vault passphrase" type="password" maxLength={128} />
+      <label>Quick PIN (4–8 digits)<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8} required autoComplete="off" /></label>
+      <label>Confirm PIN<input name="confirmPin" type="password" inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8} required autoComplete="off" /></label>
+      {securityError && <p className="error" role="alert">{securityError}</p>}
+    </Editor>}
     {securityModal === "passkey" && <Editor title="Enroll biometric passkey" {...props} busy={busy || securityBusy}
       close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Enroll passkey" onSave={async data => {
         setSecurityBusy(true);setSecurityError("");
         try {
-          const slot = await enrollPasskey(envelope, String(data.get("passphrase") ?? ""), "Finance Atlas Vault");
-          setPasskeySlot(slot);
-          setSecurityNotice("Biometric passkey registered for fast unlock on this device.");
+          const label = String(data.get("label") ?? "").trim() || "Device biometric passkey";
+          await enrollPasskey(envelope, String(data.get("passphrase") ?? ""), "Finance Atlas Vault", label);
+          setPasskeySlots(await getEnrolledPasskeys(base64(envelope.salt)));
+          setSecurityNotice("Biometric passkey registered for fast unlock & recovery on this device.");
           setSecurityModal(null);
           return true;
         } finally {
@@ -916,6 +1028,74 @@ export function SettingsExtras(props: FeatureProps & {
         }
       }}>
       <p>Verify your current vault passphrase to bind a device biometric passkey (Touch ID, Face ID, or Windows Hello). Your passphrase stays on-device.</p>
+      <Input name="label" label="Device / passkey name" initial={passkeySlots.length ? `Passkey ${passkeySlots.length + 1}` : "Windows Hello / Biometrics"} maxLength={60} />
+      <Input name="passphrase" label="Current vault passphrase" type="password" maxLength={128} />
+      {securityError && <p className="error" role="alert">{securityError}</p>}
+    </Editor>}
+    {securityModal === "cloudRecovery" && <Editor title="Set up cloud recovery" {...props} busy={busy || securityBusy}
+      close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Save cloud recovery" onSave={async data => {
+        const pin = String(data.get("recoveryPin") ?? "").trim();
+        const confirmPin = String(data.get("confirmRecoveryPin") ?? "").trim();
+        if (!/^\d{4,8}$/.test(pin) || pin !== confirmPin) throw new Error("Enter matching 4 to 8 digit recovery PINs.");
+        setSecurityBusy(true);setSecurityError("");
+        try {
+          const share = await createRecoveryShare(envelope, String(data.get("passphrase") ?? ""), pin);
+          await saveCloudRecoverySlot(share, AbortSignal.timeout(25_000));
+          setCloudRecovery({salt: share.salt, createdAt: share.createdAt, attemptsRemaining: 5});
+          setSecurityNotice("Cloud recovery slot saved. Google sign-in + this PIN can now reset your passphrase on any device.");
+          setSecurityModal(null);
+          return true;
+        } finally {
+          setSecurityBusy(false);
+        }
+      }}>
+      <p>Wraps your vault key with a server-held secret plus a 4–8 digit Recovery PIN you memorize. Google alone cannot decrypt your vault, and 5 failed claims delete the slot.</p>
+      <Input name="passphrase" label="Current vault passphrase" type="password" maxLength={128} />
+      <label>Recovery PIN (4–8 digits)<input name="recoveryPin" type="password" inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8} required autoComplete="off" /></label>
+      <label>Confirm recovery PIN<input name="confirmRecoveryPin" type="password" inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8} required autoComplete="off" /></label>
+      {securityError && <p className="error" role="alert">{securityError}</p>}
+    </Editor>}
+    {securityModal === "appsScript" && <Editor title="Set up Email OTP recovery (Apps Script)" {...props} busy={busy || securityBusy}
+      close={() => {if (!securityBusy) setSecurityModal(null);}} submit="Save Email OTP recovery" onSave={async data => {
+        const scriptUrl = String(data.get("scriptUrl") ?? "").trim();
+        const email = String(data.get("email") ?? "").trim();
+        const pin = String(data.get("recoveryPin") ?? "").trim();
+        const confirmPin = String(data.get("confirmRecoveryPin") ?? "").trim();
+        if (!/^\d{4,8}$/.test(pin) || pin !== confirmPin) throw new Error("Enter matching 4 to 8 digit recovery PINs.");
+        setSecurityBusy(true);setSecurityError("");
+        try {
+          const share = await createRecoveryShare(envelope, String(data.get("passphrase") ?? ""), pin);
+          const {maskedEmail} = await enrollAppsScriptRecovery(scriptUrl, email, share);
+          setAppsScriptCfg({scriptUrl, emailHint: maskedEmail, scope: share.salt, createdAt: share.createdAt});
+          setSecurityNotice(`Email OTP recovery linked to ${maskedEmail}.`);
+          setSecurityModal(null);
+          return true;
+        } finally {
+          setSecurityBusy(false);
+        }
+      }}>
+      <p>Deploy a personal Google Apps Script Web App to email 6-digit recovery codes. Your Recovery PIN ensures even someone with email access cannot decrypt your vault alone.</p>
+      <details className="settings-disclosure">
+        <summary>Apps Script setup guide &amp; Code.gs <Icon name="down" /></summary>
+        <p className="muted">1. Open script.google.com → New project → paste <code>Code.gs</code>.<br />2. Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).<br />3. Copy the <code>/exec</code> URL below.</p>
+        <div className="button-row">
+          <button type="button" onClick={() => {
+            if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+              void navigator.clipboard.writeText(appsScriptOtpTemplate).then(() => {
+                setCopiedScript(true);window.setTimeout(() => setCopiedScript(false), 2000);
+              }).catch(() => {});
+            }
+          }}><Icon name={copiedScript ? "check" : "copy"} /><span>{copiedScript ? "Copied Code.gs" : "Copy Code.gs"}</span></button>
+          <button type="button" onClick={() => download("Finance_Atlas_OTP_Recovery_Code.gs", appsScriptOtpTemplate)}>
+            <Icon name="download" /><span>Download Code.gs</span>
+          </button>
+        </div>
+        <pre className="atlas-script-code">{appsScriptOtpTemplate}</pre>
+      </details>
+      <label>Apps Script Web App URL<input name="scriptUrl" type="url" required defaultValue={appsScriptCfg?.scriptUrl ?? ""} placeholder="https://script.google.com/macros/s/.../exec" /></label>
+      <label>Recovery email address<input name="email" type="email" required placeholder="you@gmail.com" /></label>
+      <label>Recovery PIN (4–8 digits)<input name="recoveryPin" type="password" inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8} required autoComplete="off" /></label>
+      <label>Confirm recovery PIN<input name="confirmRecoveryPin" type="password" inputMode="numeric" pattern="[0-9]{4,8}" minLength={4} maxLength={8} required autoComplete="off" /></label>
       <Input name="passphrase" label="Current vault passphrase" type="password" maxLength={128} />
       {securityError && <p className="error" role="alert">{securityError}</p>}
     </Editor>}
@@ -950,10 +1130,13 @@ export function SettingsExtras(props: FeatureProps & {
         try {
           await rekeyPassphrase(currentPass, nextPass, useRecovery);
           setRekeyDraft("");
-          setPasskeySlot(null);
+          setPasskeySlots([]);
+          setPinStatus(null);
           setRecoveryCreatedAt(null);
+          setCloudRecovery(null);
+          setAppsScriptCfg(null);
           setGeneratedRecoveryKey("");
-          setSecurityNotice("Passphrase changed and local records re-encrypted. Re-enroll passkey or recovery key if used.");
+          setSecurityNotice("Passphrase changed and local records re-encrypted. Re-enroll PIN, passkey, or recovery methods if used.");
           setSecurityModal(null);
           return true;
         } finally {

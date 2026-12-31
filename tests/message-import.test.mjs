@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {blank} from "../lib/ledger.ts";
 import {mapTransactionMessage, matchingMessageAccount, recordMessage, recordedMessageFingerprints} from "../lib/message-import.ts";
+import {extractGmailMessageText} from "../lib/google-workspace.ts";
 
 test("maps synthetic Indian account and card alerts, excludes balances and distinguishes refunds", async () => {
   const hdfc = await mapTransactionMessage({body:"Rs. 1,240.00 spent on HDFC Bank Card XX0427 at Example Cafe on 26-Nov-26. Avl limit INR 9,400.20."});
@@ -43,4 +44,17 @@ test("stores only a replay fingerprint after a successful ledger update", async 
   assert.deepEqual(recordedMessageFingerprints(saved), [first.fingerprint]);
   assert.ok(!JSON.stringify(saved).includes("2591"));
   assert.throws(() => recordMessage(saved,copy.fingerprint,() => saved),/already linked/);
+});
+
+test("extracts base64url Gmail alert text for transaction parsing", async () => {
+  const sample = "HDFC Bank Card XX1234 spent Rs. 450.00 on 26-Nov-26 via UPI.";
+  const b64url = Buffer.from(sample, "utf8").toString("base64url");
+  const text = extractGmailMessageText({
+    mimeType: "multipart/alternative",
+    parts: [{mimeType: "text/plain", body: {data: b64url}}],
+  });
+  assert.equal(text, sample);
+  const parsed = await mapTransactionMessage({body: text});
+  assert.equal(parsed?.amount, "450.00");
+  assert.equal(parsed?.accountHint, "1234");
 });

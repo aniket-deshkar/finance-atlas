@@ -4,9 +4,12 @@ import { blank } from "../lib/ledger.ts";
 import { base64 } from "../lib/files.ts";
 import {
   clearUnlockGuard,
+  createRecoveryShare,
   createRecoverySlot,
   commitDeviceUpdate,
+  enrollPinSlot,
   exportDeviceRecords,
+  hasPinSlot,
   prepareDeviceUpdate,
   readDeviceState,
   restoreDeviceRecords,
@@ -18,8 +21,11 @@ import {
   recordUnlockFailure,
   rekeyVaultPassphrase,
   saveVault,
+  unlockWithPin,
   unlockWithRecoveryKey,
+  unwrapRecoveryShare,
 } from "../lib/vault.ts";
+import { getEnrolledPasskeys, removePasskey } from "../lib/passkey.ts";
 
 function installMemoryIndexedDb() {
   const originalDb = globalThis.indexedDB;
@@ -220,6 +226,83 @@ test("recovery key wraps/unwraps vault key and rekeyVaultPassphrase rotates ledg
     assert.equal((await decryptVault(reset.envelope, restoredKey)).accounts[0].name, "Checking");
     assert.equal((await deviceRecord(base64(reset.envelope.salt), "assistant-history", restoredKey)).threadId, "t1");
     assert.equal(mem.stores.preferences.has("recovery/" + newScope), false);
+  } finally {
+    mem.restore();
+  }
+});
+
+test("quick PIN unlocks vault and auto-wipes after 5 wrong attempts", async () => {
+  const mem = installMemoryIndexedDb();
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const pass = "fictional-pin-vault-secret-123";
+    const key = await deriveKey(pass, salt);
+    const ledger = blank();
+    ledger.accounts.push({ id: "acc-pin", name: "Savings", type: "bank", openingDate: "2026-01-01", opening: 5000 });
+    const env = await saveVault(ledger, key, salt, null);
+    const scope = base64(salt);
+
+    await enrollPinSlot(env, pass, "482910");
+    assert.equal((await hasPinSlot(scope))?.remainingAttempts, 5);
+    const unlocked = await unlockWithPin(env, "482910");
+    assert.equal((await decryptVault(env, unlocked)).accounts[0].name, "Savings");
+
+    for (let i = 1; i <= 4; i++) {
+      await assert.rejects(unlockWithPin(env, "000000"), /attempts? left/);
+      assert.equal((await hasPinSlot(scope))?.remainingAttempts, 5 - i);
+    }
+    await assert.rejects(unlockWithPin(env, "000000"), /removed after 5 failed attempts/);
+    assert.equal(await hasPinSlot(scope), undefined);
+    assert.equal(mem.stores.preferences.has("pin/" + scope), false);
+  } finally {
+    mem.restore();
+  }
+});
+
+test("recovery share unwraps with recovery PIN and rekeys via unlockedKey", async () => {
+  const mem = installMemoryIndexedDb();
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const pass1 = "fictional-share-vault-123";
+    const key1 = await deriveKey(pass1, salt);
+    const ledger = blank();
+    ledger.accounts.push({ id: "acc-share", name: "Wallet", type: "cash", openingDate: "2026-01-01", opening: 100 });
+    const env1 = await saveVault(ledger, key1, salt, null);
+    const oldScope = base64(salt);
+    await enrollPinSlot(env1, pass1, "1357");
+
+    const share = await createRecoveryShare(env1, pass1, "246810");
+    await assert.rejects(unwrapRecoveryShare(env1, share, "999999", true), /Recovery PIN did not match/);
+    const recoveredKey = await unwrapRecoveryShare(env1, share, "246810", true);
+
+    const rotated = await rekeyVaultPassphrase(env1, { unlockedKey: recoveredKey }, "fictional-new-passphrase-789");
+    assert.notEqual(base64(rotated.envelope.salt), oldScope);
+    assert.equal(mem.stores.preferences.has("pin/" + oldScope), false);
+    assert.equal((await decryptVault(rotated.envelope, rotated.key)).accounts[0].name, "Wallet");
+  } finally {
+    mem.restore();
+  }
+});
+
+test("multi-passkey list supports legacy single slot and selective removal", async () => {
+  const mem = installMemoryIndexedDb();
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const scope = base64(salt);
+    mem.stores.preferences.set("passkey/" + scope, {
+      version: 1, credentialId: "cred-1", wrappedKey: "k1", iv: "iv1", salt: scope, createdAt: "2026-01-01T00:00:00Z", label: "Laptop"
+    });
+    assert.equal((await getEnrolledPasskeys(scope)).length, 1);
+
+    mem.stores.preferences.set("passkey/" + scope, [
+      { version: 1, credentialId: "cred-1", wrappedKey: "k1", iv: "iv1", salt: scope, createdAt: "2026-01-01T00:00:00Z", label: "Laptop" },
+      { version: 1, credentialId: "cred-2", wrappedKey: "k2", iv: "iv2", salt: scope, createdAt: "2026-01-02T00:00:00Z", label: "Phone" },
+    ]);
+    assert.equal((await getEnrolledPasskeys(scope)).length, 2);
+    await removePasskey(scope, "cred-1");
+    const remaining = await getEnrolledPasskeys(scope);
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].label, "Phone");
   } finally {
     mem.restore();
   }

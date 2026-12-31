@@ -562,6 +562,41 @@ button.atlas-upload-action:hover { background: var(--green); color: var(--white)
 .atlas-passkey-btn .icon { width: 1.05rem; height: 1.05rem; }
 .atlas-passkey-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--green) 17%, transparent); }
 .atlas-welcome-mode-switch { justify-self: center; font-size: .78rem; padding: .2rem .4rem; }
+.atlas-unlock-tabs {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: .35rem;
+  padding: .25rem; border-radius: .7rem; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent); margin-bottom: .7rem;
+}
+.atlas-unlock-tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
+  min-height: 34px; padding: .25rem .5rem; border-radius: .5rem; border: 0;
+  background: transparent; color: var(--muted); font-size: .78rem; font-weight: 600;
+}
+.atlas-unlock-tab[aria-selected="true"] {
+  background: var(--paper); color: var(--ink);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.atlas-unlock-tab .icon { width: .85rem; height: .85rem; flex: none; }
+.atlas-recovery-panel { display: grid; gap: .75rem; margin-top: .4rem; }
+.atlas-recovery-panel form { display: grid; gap: .65rem; }
+.atlas-recovery-check {
+  display: flex; align-items: center; gap: .5rem; font-size: .82rem; font-weight: 560; cursor: pointer;
+}
+.atlas-recovery-check input { width: auto; min-height: 18px; accent-color: var(--green); }
+.atlas-otp-send-row { display: flex; justify-content: flex-start; }
+.atlas-otp-send-row button { gap: .4rem; min-height: 36px; font-size: .82rem; }
+.atlas-recovery-note, .atlas-recovery-hint { font-size: .82rem; line-height: 1.45; }
+.atlas-security-list { display: grid; gap: .45rem; margin-top: .5rem; }
+.atlas-security-subitem {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap;
+  padding: .45rem .65rem; border-radius: .55rem; border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent); font-size: .82rem;
+}
+.atlas-script-code {
+  max-height: 11rem; overflow: auto; padding: .65rem; border-radius: .55rem;
+  border: 1px solid var(--line); background: color-mix(in srgb, var(--ink) 4%, transparent);
+  font-size: .72rem; line-height: 1.45; white-space: pre;
+}
 .atlas-welcome-card button.atlas-welcome-submit { display: flex; align-items: center; justify-content: space-between; min-height: 46px; padding: .55rem .9rem; border-radius: .6rem; font-weight: 620; }
 .atlas-welcome-cloud {
   border-bottom: 1px solid var(--line); margin-top: .95rem; padding-bottom: .95rem;

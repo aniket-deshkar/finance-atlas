@@ -4,10 +4,13 @@ import {cashMetrics, categoryActual, netWorthMetrics, settingsV6} from "../lib/f
 import {csvEncode, download} from "../lib/files";
 import {auditWorkbook} from "../lib/reports";
 import {accountName, Panel, Stats, Table, type FeatureProps} from "./feature-ui";
+import {exportLedgerToGoogleSheet, googleWorkspaceAvailable} from "../lib/google-workspace";
 import {Icon} from "./icons";
 
 export function ReportView({ledger, month, asOf}: FeatureProps) {
   const [exportMessage, setExportMessage] = useState("");
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetUrl, setSheetUrl] = useState("");
   const cfg = settingsV6(ledger);
   const metrics = cashMetrics(ledger, month, asOf);
   const {position, worth, unpriced} = netWorthMetrics(ledger, asOf);
@@ -47,8 +50,18 @@ export function ReportView({ledger, month, asOf}: FeatureProps) {
           <span className="atlas-settings-icon" data-tone="amber"><Icon name="download" /></span><div><strong>Export transactions CSV</strong><small>All periods, including scheduled entries</small></div></button>
         <button type="button" className="atlas-export-card" onClick={() => download("Finance_Atlas_Audit.csv", new Blob([csvEncode([["When", "Change", "Revision"], ...rows(cfg.auditTrail).map(item => [item.at, item.changes, item.to])])], {type: "text/csv"}))}>
           <span className="atlas-settings-icon" data-tone="pink"><Icon name="shield" /></span><div><strong>Export audit log</strong><small>Revision history CSV</small></div></button>
+        {googleWorkspaceAvailable() && <button type="button" className="atlas-export-card" disabled={sheetBusy} onClick={async () => {
+          setSheetBusy(true);setExportMessage("");setSheetUrl("");
+          try {
+            const res = await exportLedgerToGoogleSheet(ledger, month, asOf, AbortSignal.timeout(45_000));
+            setSheetUrl(res.spreadsheetUrl);
+            setExportMessage(`Exported to Google Sheets (${res.email || "Google"}).`);
+          } catch (error) {
+            setExportMessage(error instanceof Error ? error.message : "Could not export to Google Sheets.");
+          } finally {setSheetBusy(false);}
+        }}><span className="atlas-settings-icon" data-tone="emerald"><Icon name="external" /></span><div><strong>{sheetBusy ? "Creating Sheet…" : "Export to Google Sheets"}</strong><small>Summary, transactions &amp; GOOGLEFINANCE</small></div></button>}
       </div>
-      {exportMessage && <p className="muted">{exportMessage}</p>}
+      {exportMessage && <p className="muted" role="status">{exportMessage} {sheetUrl && <a href={sheetUrl} target="_blank" rel="noopener noreferrer">Open Google Sheet</a>}</p>}
       <Table headers={["When", "Change"]}>{rows(cfg.auditTrail).slice(-15).reverse().map((item, i) => <tr key={field(item, "id") || i}><td>{field(item, "at")}</td><td>{field(item, "changes")}</td></tr>)}</Table>
     </Panel>
     </div>

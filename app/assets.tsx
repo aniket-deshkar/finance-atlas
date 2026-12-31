@@ -6,6 +6,7 @@ import {checkedJson, cloudConfigured, cloudConnected, cloudFetch, json} from "..
 import {desktopInvoke,isDesktop} from "../lib/desktop";
 import {dayShift, displayPeriod, field, minor, money, row, validDate, type Row} from "../lib/ledger";
 import {deviceRecord} from "../lib/vault";
+import {exportLedgerToGoogleSheet, googleWorkspaceAvailable} from "../lib/google-workspace";
 import {documentHints} from "../lib/documents";
 import {useDocumentIndex} from "./document-index";
 import {amount, Editor, Input, Panel, Select, Table, value, type FeatureProps} from "./feature-ui";
@@ -106,9 +107,10 @@ export function TaxView(props: FeatureProps & {openDocuments: () => void; scope:
 }
 
 export function InvestmentsView(props: FeatureProps & {openDocuments: () => void}) {
-  const {ledger, asOf, save, busy, openDocuments} = props;
+  const {ledger, month, asOf, save, busy, openDocuments} = props;
   const [edit, setEdit] = useState<{type: "holding" | "event" | "price"; item?: Row} | null>(null);
   const [priceMessage, setPriceMessage] = useState("");
+  const [sheetUrl, setSheetUrl] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const summary = portfolio(ledger,asOf);
   const analytics = portfolioAnalytics(ledger, asOf);
@@ -172,7 +174,17 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
       <div>Priced positions <strong>{summary.valuedCount} of {summary.positions.filter(pos => pos.quantity > 0).length}</strong></div></div>
     <p className="muted">Prices are dated. AMFI and optional Dhan data refresh shares only public instrument IDs. Dhan requires its own active data entitlement.</p>
     <div className="button-row"><button disabled={!cloudConfigured || refreshing || busy} onClick={() => void refresh()}><Icon name="refresh" /><span>Refresh market prices</span></button>
-      <span role="status">{priceMessage || (!cloudConfigured ? "Market refresh requires a cloud deployment." : "")}</span></div>
+      {googleWorkspaceAvailable() && <button type="button" disabled={refreshing || busy} onClick={async () => {
+        setRefreshing(true);setPriceMessage("");setSheetUrl("");
+        try {
+          const res = await exportLedgerToGoogleSheet(ledger, month, asOf, AbortSignal.timeout(45_000));
+          setSheetUrl(res.spreadsheetUrl);
+          setPriceMessage(`Portfolio exported to Google Sheets with GOOGLEFINANCE formulas (${res.email || "Google"}).`);
+        } catch (error) {
+          setPriceMessage(error instanceof Error ? error.message : "Could not export Google Sheet.");
+        } finally {setRefreshing(false);}
+      }}><Icon name="external" /><span>GOOGLEFINANCE Sheet</span></button>}
+      <span role="status">{priceMessage || (!cloudConfigured ? "Market refresh requires a cloud deployment." : "")} {sheetUrl && <a href={sheetUrl} target="_blank" rel="noopener noreferrer">Open Sheet</a>}</span></div>
     <label className="checkbox"><input type="checkbox" disabled={busy || !cloudConfigured} checked={autoQuote}
       onChange={event => {const enabled = event.target.checked;
         void save(s => ({...s,settings:{...s.settings,marketQuotes:{...row(s.settings.marketQuotes),auto:enabled}}}));
@@ -218,7 +230,7 @@ export function InvestmentsView(props: FeatureProps & {openDocuments: () => void
       <Input name="name" label="Instrument name" initial={field(edit.item ?? {},"name")} maxLength={100} />
       <Select name="kind" label="Asset type" initial={field(edit.item ?? {},"kind") || "Mutual fund"}
         options={["Mutual fund","Equity","ETF","Other"].map(name => ({id:name,name}))} />
-      <Input name="symbol" label="AMFI scheme code or Dhan instrument ID" initial={field(edit.item ?? {},"symbol")} required={false} maxLength={12} />
+      <Input name="symbol" label="AMFI, Dhan, or GOOGLEFINANCE ticker (e.g. NSE:HDFCBANK)" initial={field(edit.item ?? {},"symbol")} required={false} maxLength={24} />
     </> : <>
       <Input type="date" name="date" label="Date" initial={asOf} max={asOf} />
       {edit.type === "event" && <>

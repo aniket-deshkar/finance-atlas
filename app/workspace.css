@@ -1917,3 +1917,295 @@
   background: linear-gradient(155deg, color-mix(in srgb, var(--green) 5%, var(--white)), var(--white) 68%);
   box-shadow: 0 8px 22px -14px rgba(8, 25, 22, .18);
 }
+
+/* Gemini-inspired Assistant Shell, Thread Rail, Greeting & Rich Markdown */
+:is(.workspace, .assistant-sheet) .atlas-chat.assistant-workspace.atlas-gemini-shell[data-mode="page"] {
+  flex-direction: row;
+  max-width: min(100%, 66rem);
+  gap: 0;
+}
+:is(.workspace, .assistant-sheet) .atlas-gemini-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.atlas-gemini-sidebar {
+  flex: none;
+  width: 15.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: .65rem;
+  padding: .65rem .75rem .75rem 0;
+  border-inline-end: 1px solid var(--line);
+  min-height: 0;
+  overflow: hidden;
+}
+.atlas-gemini-new-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: .48rem;
+  justify-content: flex-start;
+  min-height: 40px;
+  padding: .42rem .85rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  font-weight: 600;
+  font-size: .84rem;
+}
+.atlas-gemini-new-chat:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--green) 42%, var(--line));
+  background: color-mix(in srgb, var(--green) 6%, var(--white));
+}
+.atlas-gemini-thread-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: .25rem;
+}
+.atlas-gemini-thread-row {
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+  border-radius: 10px;
+  padding-inline-end: .2rem;
+}
+.atlas-gemini-thread-row[data-active="true"] {
+  background: color-mix(in srgb, var(--green) 11%, transparent);
+}
+.atlas-gemini-thread-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  justify-content: flex-start;
+  min-height: 36px;
+  padding: .35rem .55rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: .8rem;
+  color: var(--ink);
+  text-align: left;
+}
+.atlas-gemini-thread-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-gemini-thread-btn .icon { width: .9rem; height: .9rem; flex: none; color: var(--muted); }
+.atlas-gemini-thread-del {
+  flex: none;
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  opacity: .55;
+}
+.atlas-gemini-thread-row:hover .atlas-gemini-thread-del,
+.atlas-gemini-thread-del:focus-visible { opacity: 1; }
+.atlas-gemini-brand-row {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.atlas-gemini-model-pill {
+  min-height: 28px;
+  padding: .15rem .58rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink);
+  font-size: .75rem;
+  font-weight: 600;
+}
+:is(.workspace, .assistant-sheet) .atlas-chat-history {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.atlas-gemini-stream {
+  width: min(100%, 48rem);
+  margin-inline: auto;
+  display: grid;
+  gap: .85rem;
+  padding: .35rem 0 .65rem;
+}
+.atlas-gemini-greeting {
+  display: grid;
+  gap: .5rem;
+  padding: 1.35rem .35rem .45rem;
+}
+.atlas-gemini-spark {
+  width: fit-content;
+}
+.atlas-gemini-headline {
+  margin: 0;
+  display: grid;
+  gap: .15rem;
+  font-size: clamp(1.55rem, 2.8vw, 2.15rem);
+  line-height: 1.15;
+  letter-spacing: -.035em;
+  font-weight: 650;
+}
+.atlas-gemini-headline > span {
+  background: linear-gradient(120deg, var(--green) 0%, #0ea5e9 55%, #6366f1 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.atlas-gemini-headline > small {
+  font-size: clamp(1.1rem, 1.8vw, 1.45rem);
+  font-weight: 560;
+  color: var(--muted);
+}
+.atlas-gemini-reply {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding-inline: 0 !important;
+}
+.atlas-message-actions {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  flex-wrap: wrap;
+  margin-top: .55rem;
+}
+.atlas-msg-action {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  min-height: 30px;
+  padding: .18rem .58rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 560;
+}
+.atlas-msg-action:hover:not(:disabled) {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink);
+}
+.atlas-msg-action .icon { width: .82rem; height: .82rem; }
+.atlas-md-heading {
+  margin: .35rem 0 .2rem;
+  font-size: .98rem;
+  font-weight: 660;
+}
+.atlas-inline-code {
+  padding: .08rem .32rem;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  font-size: .84em;
+}
+.atlas-md-code {
+  margin: .35rem 0;
+  padding: .65rem .8rem;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  overflow-x: auto;
+  font-size: .8rem;
+}
+.atlas-md-table-wrap {
+  margin: .35rem 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.atlas-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .84rem;
+}
+.atlas-md-table :is(th, td) {
+  padding: .45rem .65rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.atlas-md-table tr:last-child td { border-bottom: 0; }
+:is(.workspace, .assistant-sheet) .atlas-gemini-main > form.assistant-composer.atlas-gemini-composer {
+  flex: none;
+  width: min(100%, 48rem);
+  margin: .35rem auto .35rem;
+  padding: .45rem .55rem .45rem .72rem;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  display: grid;
+  gap: .38rem;
+}
+.assistant-sheet .atlas-gemini-main > form.assistant-composer.atlas-gemini-composer {
+  width: calc(100% - 1.7rem);
+  margin: .3rem .85rem .85rem;
+}
+:is(:root[data-theme="dark"], html:has(.workspace[data-theme="dark"])) :is(.workspace, .assistant-sheet) .atlas-gemini-main > form.assistant-composer.atlas-gemini-composer {
+  background: #141a20;
+  border-color: #27313a;
+}
+:is(.workspace, .assistant-sheet) .atlas-gemini-main > form.assistant-composer.atlas-gemini-composer:focus-within {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 20%, transparent);
+}
+:is(.workspace, .assistant-sheet) .atlas-gemini-main > form.assistant-composer.atlas-gemini-composer textarea {
+  border: 0;
+  background: transparent;
+  padding: .28rem .2rem;
+  min-height: 24px;
+  max-height: 112px;
+  field-sizing: content;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: .92rem;
+  line-height: 1.45;
+  outline: none;
+  resize: none;
+  width: 100%;
+}
+.atlas-mic-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.atlas-mic-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+.atlas-mic-btn[data-listening="true"] {
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--red);
+}
+@media (max-width: 900px) {
+  :is(.workspace, .assistant-sheet) .atlas-chat.assistant-workspace.atlas-gemini-shell[data-mode="page"] {
+    position: relative;
+  }
+  .atlas-gemini-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 15;
+    width: min(17rem, 84vw);
+    padding: .75rem;
+    background: var(--paper);
+    box-shadow: 8px 0 28px rgba(0, 0, 0, .18);
+  }
+}

@@ -32,7 +32,7 @@ export function registerAgUi(app, owner, catalog, runChat) {
       const emit = event => "data: " + JSON.stringify(event) + "\n\n";
       yield emit({type:"RUN_STARTED",threadId:input.threadId,runId:input.runId});
       try {
-        const response = await runChat(payload, controller.signal);
+        const response = await runChat(payload, controller.signal, request.userUid);
         if (controller.signal.aborted) return;
         if (response.status !== 200) {
           yield emit({type:"RUN_ERROR",message:response.body.error,code:String(response.status)});

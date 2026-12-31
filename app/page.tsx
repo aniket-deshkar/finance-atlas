@@ -7,10 +7,11 @@ import {
   kinds, money, monthLabel, monthShift, reportPeriod, row, rows, statementAmounts, today, validDate,
   type Account, type EntryKind, type Ledger
 } from "../lib/ledger";
-import { clearUnlockGuard, decryptVault, deriveKey, forgetSession, hasRecoverySlot, installVault, preference, readUnlockGuard, readVault, recordUnlockFailure, rekeyVaultPassphrase, rememberSession, rememberSessionKey, resumeSession, saveSnapshot, saveVault, unlockWithRecoveryKey, type Envelope } from "../lib/vault";
+import { clearUnlockGuard, decryptVault, deriveKey, forgetSession, hasPinSlot, hasRecoverySlot, installVault, preference, readUnlockGuard, readVault, recordUnlockFailure, rekeyVaultPassphrase, rememberSession, rememberSessionKey, resumeSession, saveSnapshot, saveVault, unlockWithPin, unlockWithRecoveryKey, unwrapRecoveryShare, type Envelope } from "../lib/vault";
 import { cloudConfigured, connectCloud, disconnectCloud, getCloudUser, restoreCloudConnection, resumeWebCloudSignIn, watchCloudConnection, type CloudIdentity } from "../lib/cloud";
-import { getEnrolledPasskey, unlockWithPasskey } from "../lib/passkey";
-import { fetchSnapshot, readHead, type CloudHead } from "../lib/cloud-sync";
+import { getEnrolledPasskeys, unlockWithPasskey } from "../lib/passkey";
+import { claimCloudRecoverySlot, deleteCloudRecoverySlot, fetchSnapshot, readCloudRecoveryStatus, readHead, type CloudHead } from "../lib/cloud-sync";
+import { readAppsScriptConfig, readLatestAppsScriptConfig, removeAppsScriptConfig, requestAppsScriptOtp, revokeAppsScriptRecovery, verifyAppsScriptOtp, type AppsScriptRecoveryConfig } from "../lib/apps-script-otp";
 import { AttentionPanel } from "./attention";
 import { useVaultLock } from "./use-vault-lock";
 import {addReminder, personalReminders, snoozedAttention} from "../lib/attention";
@@ -334,9 +335,13 @@ export default function Page() {
   const [welcomeHead, setWelcomeHead] = useState<CloudHead | null>(null);
   const [welcomeConnected, setWelcomeConnected] = useState<boolean | null>(() => cloudConfigured ? null : false);
   const [cloudIdentity, setCloudIdentity] = useState<CloudIdentity | null>(null);
-  const [hasPasskey, setHasPasskey] = useState(false);
+  const [passkeyCount, setPasskeyCount] = useState(0);
+  const [pinInfo, setPinInfo] = useState<{createdAt: string; remainingAttempts: number} | null>(null);
   const [hasRecovery, setHasRecovery] = useState(false);
+  const [hasCloudRecovery, setHasCloudRecovery] = useState(false);
+  const [appsScriptConfig, setAppsScriptConfig] = useState<AppsScriptRecoveryConfig | null>(null);
   const [lockoutUntil, setLockoutUntil] = useState(0);
+  const hasPasskey = passkeyCount > 0;
   const [session, setSession] = useState<Session | null>(null);
   const [systemDark, setSystemDark] = useState(false);
   useEffect(() => {
@@ -561,19 +566,33 @@ export default function Page() {
   useEffect(() => {
     if (demoMode) return;
     const scope = existing ? base64(existing.salt) : welcomeHead?.salt ?? "";
-    if (!scope) {
-      setHasPasskey(false);setHasRecovery(false);
-      return;
-    }
     let active = true;
-    void Promise.all([getEnrolledPasskey(scope), hasRecoverySlot(scope), readUnlockGuard()]).then(([pk, rec, guard]) => {
+    void (async () => {
+      if (!scope) {
+        const latestScript = await readLatestAppsScriptConfig().catch(() => undefined);
+        if (!active) return;
+        setPasskeyCount(0);setPinInfo(null);setHasRecovery(false);setHasCloudRecovery(false);
+        setAppsScriptConfig(latestScript ?? null);
+        return;
+      }
+      const [pks, pin, rec, guard, scriptCfg, cloudSlot] = await Promise.all([
+        getEnrolledPasskeys(scope),
+        hasPinSlot(scope),
+        hasRecoverySlot(scope),
+        readUnlockGuard(),
+        readAppsScriptConfig(scope).then(found => found ?? readLatestAppsScriptConfig()),
+        welcomeConnected && cloudConfigured ? readCloudRecoveryStatus(AbortSignal.timeout(15_000)).catch(() => null) : Promise.resolve(null),
+      ]);
       if (!active) return;
-      setHasPasskey(Boolean(pk));
+      setPasskeyCount(pks.length);
+      setPinInfo(pin ?? null);
       setHasRecovery(Boolean(rec));
+      setHasCloudRecovery(Boolean(cloudSlot && cloudSlot.salt === scope));
+      setAppsScriptConfig(scriptCfg ?? null);
       setLockoutUntil(guard.lockedUntil > Date.now() ? guard.lockedUntil : 0);
-    }).catch(() => {});
+    })().catch(() => {});
     return () => {active = false;};
-  }, [demoMode, existing, welcomeHead, session]);
+  }, [demoMode, existing, welcomeHead, welcomeConnected, session]);
 
   useEffect(() => {
     let live = true;
@@ -774,7 +793,54 @@ export default function Page() {
     }
   }
 
-  async function unlockRecoveryAction(code: string) {
+  async function unlockPinAction(pin: string) {
+    if (busyRef.current || existing === undefined) return;
+    const guard = await readUnlockGuard().catch(() => ({failures: 0, lockedUntil: 0}));
+    if (guard.lockedUntil > Date.now()) {
+      setLockoutUntil(guard.lockedUntil);
+      return;
+    }
+    setError("");
+    busyRef.current = true;
+    setBusy(true);
+    let snapshot: Envelope | null = null;
+    try {
+      snapshot = existing ?? (welcomeHead ? await fetchSnapshot(welcomeHead, AbortSignal.timeout(45_000)) : null);
+      if (!snapshot) throw new Error("No encrypted vault found.");
+      const key = await unlockWithPin(snapshot, pin, true);
+      const ledger = validateFinance(await decryptVault(snapshot, key), today());
+      if (snapshot && !existing) await installVault(snapshot, null);
+      await activateUnlocked(key, ledger, snapshot);
+    } catch (problem) {
+      if (snapshot) {
+        const refreshed = await hasPinSlot(base64(snapshot.salt)).catch(() => undefined);
+        setPinInfo(refreshed ?? null);
+      }
+      const nextGuard = await recordUnlockFailure().catch(() => ({failures: 0, lockedUntil: 0}));
+      if (nextGuard.lockedUntil > Date.now()) setLockoutUntil(nextGuard.lockedUntil);
+      setError(describe(problem));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function completeLoginRekey(snapshot: Envelope, unlockedKey: CryptoKey, nextPassphrase: string, successNotice: string) {
+    if (!existing) await installVault(snapshot, null);
+    const oldScope = base64(snapshot.salt);
+    const rotated = await rekeyVaultPassphrase(snapshot, {unlockedKey}, nextPassphrase);
+    const ledger = validateFinance(rotated.ledger, today());
+    await removeAppsScriptConfig(oldScope).catch(() => {});
+    if (welcomeConnected && cloudConfigured) await deleteCloudRecoverySlot().catch(() => {});
+    setPasskeyCount(0);
+    setPinInfo(null);
+    setHasRecovery(false);
+    setHasCloudRecovery(false);
+    setAppsScriptConfig(null);
+    await activateUnlocked(rotated.key, ledger, rotated.envelope, nextPassphrase, successNotice);
+  }
+
+  async function unlockRecoveryAction(code: string, nextPassphrase?: string) {
     if (busyRef.current || existing === undefined) return;
     const guard = await readUnlockGuard().catch(() => ({failures: 0, lockedUntil: 0}));
     if (guard.lockedUntil > Date.now()) {
@@ -789,6 +855,10 @@ export default function Page() {
       if (!snapshot) throw new Error("No encrypted vault found.");
       const key = await unlockWithRecoveryKey(snapshot, code, true);
       const ledger = validateFinance(await decryptVault(snapshot, key), today());
+      if (nextPassphrase) {
+        await completeLoginRekey(snapshot, key, nextPassphrase, "Passphrase reset with your recovery key. Create a fresh backup method in Settings.");
+        return;
+      }
       if (snapshot && !existing) await installVault(snapshot, null);
       await activateUnlocked(key, ledger, snapshot, undefined, "Unlocked with your recovery key. Choose Change passphrase and select Use recovery key instead.");
       navigate("Data & settings", "security");
@@ -797,6 +867,92 @@ export default function Page() {
       const nextGuard = await recordUnlockFailure().catch(() => ({failures: 0, lockedUntil: 0}));
       if (nextGuard.lockedUntil > Date.now()) setLockoutUntil(nextGuard.lockedUntil);
       setError(problem instanceof DOMException && problem.name === "OperationError" ? "Recovery key did not match this vault." : describe(problem));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function resetWithPasskeyAction(nextPassphrase: string) {
+    if (busyRef.current || existing === undefined) return;
+    const guard = await readUnlockGuard().catch(() => ({failures: 0, lockedUntil: 0}));
+    if (guard.lockedUntil > Date.now()) {
+      setLockoutUntil(guard.lockedUntil);
+      return;
+    }
+    setError("");
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const snapshot = existing ?? (welcomeHead ? await fetchSnapshot(welcomeHead, AbortSignal.timeout(45_000)) : null);
+      if (!snapshot) throw new Error("No encrypted vault found.");
+      const key = await unlockWithPasskey(snapshot, true);
+      validateFinance(await decryptVault(snapshot, key), today());
+      await completeLoginRekey(snapshot, key, nextPassphrase, "Passphrase reset using your passkey. Re-enroll passkeys and recovery methods in Settings.");
+    } catch (problem) {
+      setError(describe(problem));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function resetWithCloudPinAction(recoveryPin: string, nextPassphrase: string) {
+    if (busyRef.current || existing === undefined) return;
+    const guard = await readUnlockGuard().catch(() => ({failures: 0, lockedUntil: 0}));
+    if (guard.lockedUntil > Date.now()) {
+      setLockoutUntil(guard.lockedUntil);
+      return;
+    }
+    setError("");
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const snapshot = existing ?? (welcomeHead ? await fetchSnapshot(welcomeHead, AbortSignal.timeout(45_000)) : null);
+      if (!snapshot) throw new Error("No encrypted vault found.");
+      const claim = await claimCloudRecoverySlot(AbortSignal.timeout(25_000));
+      if (claim.attemptsRemaining === 0) setHasCloudRecovery(false);
+      const key = await unwrapRecoveryShare(snapshot, claim.slot, recoveryPin, true);
+      validateFinance(await decryptVault(snapshot, key), today());
+      await completeLoginRekey(snapshot, key, nextPassphrase, "Passphrase reset using Google Cloud recovery. Re-enroll recovery methods in Settings.");
+    } catch (problem) {
+      const nextGuard = await recordUnlockFailure().catch(() => ({failures: 0, lockedUntil: 0}));
+      if (nextGuard.lockedUntil > Date.now()) setLockoutUntil(nextGuard.lockedUntil);
+      setError(describe(problem));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function sendAppsScriptOtpAction(scriptUrl: string) {
+    const scopeHint = existing ? base64(existing.salt) : welcomeHead?.salt;
+    return requestAppsScriptOtp(scriptUrl, scopeHint);
+  }
+
+  async function resetWithAppsScriptOtpAction(scriptUrl: string, otp: string, recoveryPin: string, nextPassphrase: string) {
+    if (busyRef.current || existing === undefined) return;
+    const guard = await readUnlockGuard().catch(() => ({failures: 0, lockedUntil: 0}));
+    if (guard.lockedUntil > Date.now()) {
+      setLockoutUntil(guard.lockedUntil);
+      return;
+    }
+    setError("");
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const snapshot = existing ?? (welcomeHead ? await fetchSnapshot(welcomeHead, AbortSignal.timeout(45_000)) : null);
+      if (!snapshot) throw new Error("No encrypted vault found.");
+      const scopeHint = base64(snapshot.salt);
+      const verified = await verifyAppsScriptOtp(scriptUrl, otp, scopeHint);
+      const key = await unwrapRecoveryShare(snapshot, verified.slot, recoveryPin, true);
+      validateFinance(await decryptVault(snapshot, key), today());
+      await revokeAppsScriptRecovery(scriptUrl, scopeHint).catch(() => {});
+      await completeLoginRekey(snapshot, key, nextPassphrase, "Passphrase reset with Email OTP. Re-enroll recovery methods in Settings.");
+    } catch (problem) {
+      const nextGuard = await recordUnlockFailure().catch(() => ({failures: 0, lockedUntil: 0}));
+      if (nextGuard.lockedUntil > Date.now()) setLockoutUntil(nextGuard.lockedUntil);
+      setError(describe(problem));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -812,6 +968,7 @@ export default function Page() {
     setNotice("");
     try {
       const keepSession = settingsV6(current.ledger).keepTabSession !== false;
+      const oldScope = base64(current.envelope.salt);
       const rotated = await rekeyVaultPassphrase(current.envelope, recovery ? {recoveryKey:currentPassphrase} : currentPassphrase, nextPassphrase);
       if (activeSession.current !== current) {setExisting(rotated.envelope); return;}
       const ledger = validateFinance(rotated.ledger, today());
@@ -821,6 +978,8 @@ export default function Page() {
         await preference("appearance/" + nextScope, deviceTheme.theme).catch(() => {});
         if (activeSession.current === current) setDeviceTheme({scope: nextScope, theme: deviceTheme.theme});
       }
+      await removeAppsScriptConfig(oldScope).catch(() => {});
+      if (cloudConfigured && welcomeConnected) await deleteCloudRecoverySlot().catch(() => {});
       if (keepSession) await rememberSession(nextPassphrase, rotated.envelope.salt, Number(settingsV6(ledger).idleLockMinutes)).catch(() => {});
       if (activeSession.current !== current) {await forgetSession();setExisting(rotated.envelope);return;}
       lockChannel.current?.postMessage({type: "lock"});
@@ -828,8 +987,11 @@ export default function Page() {
       activeSession.current = updated;
       setSession(updated);
       setExisting(rotated.envelope);
-      setHasPasskey(false);
+      setPasskeyCount(0);
+      setPinInfo(null);
       setHasRecovery(false);
+      setHasCloudRecovery(false);
+      setAppsScriptConfig(null);
       setNotice("Vault passphrase rotated and local records re-encrypted.");
     } finally {
       busyRef.current = false;
@@ -1023,9 +1185,16 @@ export default function Page() {
   if (!session) return <Welcome checking={existing === undefined} existing={Boolean(existing)}
     remoteVault={Boolean(welcomeHead)} connected={welcomeConnected === true} cloudEmail={cloudIdentity?.email} cloudAvailable={cloudConfigured}
     checkingCloud={welcomeConnected === null}
-    desktop={desktop} busy={busy} error={error} hasPasskey={hasPasskey} hasRecovery={hasRecovery} lockoutUntil={lockoutUntil}
+    desktop={desktop} busy={busy} error={error} hasPasskey={hasPasskey} passkeyCount={passkeyCount}
+    hasPin={Boolean(pinInfo)} pinRemainingAttempts={pinInfo?.remainingAttempts ?? 5}
+    hasRecovery={hasRecovery} hasCloudRecovery={hasCloudRecovery}
+    appsScriptUrl={appsScriptConfig?.scriptUrl ?? ""} appsScriptEmail={appsScriptConfig?.emailHint ?? ""}
+    lockoutUntil={lockoutUntil}
     connect={() => void connectWelcome()} disconnect={() => void disconnectWelcome()}
-    unlockPasskey={() => void unlockPasskeyAction()} unlockRecovery={unlockRecoveryAction} submit={unlock} />;
+    unlockPasskey={() => void unlockPasskeyAction()} unlockPin={unlockPinAction}
+    unlockRecovery={unlockRecoveryAction} resetWithPasskey={resetWithPasskeyAction}
+    resetWithCloudPin={resetWithCloudPinAction} sendAppsScriptOtp={sendAppsScriptOtpAction}
+    resetWithAppsScriptOtp={resetWithAppsScriptOtpAction} submit={unlock} />;
 
   const { ledger } = session;
   const asOf = clockDay;

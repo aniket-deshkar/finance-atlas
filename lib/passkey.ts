@@ -1,5 +1,5 @@
 import { base64, unbase64 } from "./files.ts";
-import { decryptVault, deriveKey, preference, type Envelope } from "./vault.ts";
+import { decryptVault, preference, verifyVaultPassphrase, type Envelope } from "./vault.ts";
 
 export type PasskeySlot = {
   version: 1;
@@ -61,37 +61,47 @@ export function passkeySupported(): boolean {
   );
 }
 
-export async function getEnrolledPasskey(scope: string): Promise<PasskeySlot | undefined> {
-  if (!scope) return undefined;
-  const slot = await preference<PasskeySlot>(passkeyPrefix + scope);
-  return slot?.version === 1 && slot.salt === scope ? slot : undefined;
+export async function getEnrolledPasskeys(scope: string): Promise<PasskeySlot[]> {
+  if (!scope) return [];
+  const raw = await preference<PasskeySlot | PasskeySlot[]>(passkeyPrefix + scope);
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return list.filter(slot => Boolean(slot && slot.version === 1 && slot.salt === scope && typeof slot.credentialId === "string"));
 }
 
-export async function removePasskey(scope: string): Promise<void> {
-  await preference<PasskeySlot | null>(passkeyPrefix + scope, null);
+export async function getEnrolledPasskey(scope: string): Promise<PasskeySlot | undefined> {
+  return (await getEnrolledPasskeys(scope))[0];
+}
+
+export async function removePasskey(scope: string, credentialId?: string): Promise<void> {
+  if (!credentialId) {
+    await preference<PasskeySlot[] | null>(passkeyPrefix + scope, null);
+    return;
+  }
+  const remaining = (await getEnrolledPasskeys(scope)).filter(slot => slot.credentialId !== credentialId);
+  await preference<PasskeySlot[] | null>(passkeyPrefix + scope, remaining.length ? remaining : null);
 }
 
 /**
  * Enroll a device passkey (WebAuthn PRF) that can unwrap the local vault key
- * after verifying ownership with the current vault passphrase.
+ * after verifying ownership with the current vault passphrase or unlocked key.
  */
 export async function enrollPasskey(
   envelope: Envelope,
-  passphrase: string,
+  credential: string | CryptoKey,
   accountHint = "Finance Atlas Vault",
   label = "Device biometric passkey"
 ): Promise<PasskeySlot> {
   if (!passkeySupported()) throw new Error("Passkeys require a modern browser on HTTPS or localhost.");
   const scope = base64(envelope.salt);
-  const vaultKey = await deriveKey(passphrase, envelope.salt, true);
-  try {
-    await decryptVault(envelope, vaultKey);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "OperationError") {
-      throw new Error("Could not verify your vault passphrase.");
-    }
-    throw error;
+  let vaultKey: CryptoKey;
+  if (typeof credential === "string") {
+    vaultKey = await verifyVaultPassphrase(envelope, credential, true);
+  } else {
+    await decryptVault(envelope, credential);
+    vaultKey = credential;
   }
+  const existing = await getEnrolledPasskeys(scope);
+  if (existing.length >= 5) throw new Error("Up to 5 passkeys can be enrolled for this vault.");
 
   const userId = crypto.getRandomValues(new Uint8Array(16));
   const createChallenge = crypto.getRandomValues(new Uint8Array(32));
@@ -110,6 +120,7 @@ export async function enrollPasskey(
         { type: "public-key", alg: -7 },
         { type: "public-key", alg: -257 },
       ],
+      excludeCredentials: existing.map(slot => ({ id: unbase64(slot.credentialId), type: "public-key" as const })),
       authenticatorSelection: {
         residentKey: "preferred",
         userVerification: "required",
@@ -152,34 +163,37 @@ export async function enrollPasskey(
     additionalData: envelope.salt,
   });
 
+  const credentialId = base64(new Uint8Array(created.rawId));
   const slot: PasskeySlot = {
     version: 1,
-    credentialId: base64(new Uint8Array(created.rawId)),
+    credentialId,
     wrappedKey: base64(new Uint8Array(wrapped)),
     iv: base64(iv),
     salt: scope,
     createdAt: new Date().toISOString(),
-    label,
+    label: label.trim() || "Device biometric passkey",
   };
-  await preference(passkeyPrefix + scope, slot);
+  const nextSlots = [...existing.filter(item => item.credentialId !== credentialId), slot];
+  await preference(passkeyPrefix + scope, nextSlots);
   return slot;
 }
 
 /**
  * Unwrap the local AES-256-GCM vault key using an enrolled WebAuthn PRF passkey.
  */
-export async function unlockWithPasskey(envelope: Envelope, extractable = false): Promise<CryptoKey> {
+export async function unlockWithPasskey(envelope: Envelope, extractable = false, credentialId?: string): Promise<CryptoKey> {
   if (!passkeySupported()) throw new Error("Passkey unlock is unavailable on this browser.");
   const scope = base64(envelope.salt);
-  const slot = await getEnrolledPasskey(scope);
-  if (!slot) throw new Error("No passkey is registered for this workspace.");
+  const slots = await getEnrolledPasskeys(scope);
+  const candidates = credentialId ? slots.filter(slot => slot.credentialId === credentialId) : slots;
+  if (!candidates.length) throw new Error("No passkey is registered for this workspace.");
 
   const prfEvalInput = prfInputForSalt(envelope.salt);
   const assertion = (await navigator.credentials.get({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       rpId: window.location.hostname,
-      allowCredentials: [{ id: unbase64(slot.credentialId), type: "public-key" }],
+      allowCredentials: candidates.map(slot => ({ id: unbase64(slot.credentialId), type: "public-key" as const })),
       userVerification: "required",
       timeout: 60_000,
       extensions: { prf: { eval: { first: prfEvalInput } } } as AuthenticationExtensionsClientInputs,
@@ -187,6 +201,9 @@ export async function unlockWithPasskey(envelope: Envelope, extractable = false)
   })) as PublicKeyCredential | null;
 
   if (!assertion) throw new Error("Passkey sign-in was cancelled.");
+  const usedId = base64(new Uint8Array(assertion.rawId));
+  const slot = candidates.find(item => item.credentialId === usedId) ?? (candidates.length === 1 ? candidates[0] : undefined);
+  if (!slot) throw new Error("Presented passkey is not enrolled for this vault.");
   const prfSecret = (assertion.getClientExtensionResults() as PrfResults).prf?.results?.first;
   if (!prfSecret) throw new Error("Could not read encrypted key material from this passkey.");
 

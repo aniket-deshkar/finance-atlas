@@ -12,7 +12,8 @@ export type SyncOptions = {
 };
 
 type Conflict = {head: CloudHead; localRevision: string};
-const syncPref = "cloud-sync-base:" + process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT + ":" + process.env.NEXT_PUBLIC_ATLAS_ORIGIN;
+const syncPrefBase = "cloud-sync-base:" + process.env.NEXT_PUBLIC_ATLAS_FIREBASE_PROJECT + ":" + process.env.NEXT_PUBLIC_ATLAS_ORIGIN;
+const syncPrefKey = (uid?: string | null) => uid ? `${syncPrefBase}:${uid}` : syncPrefBase;
 export const message = (problem: unknown) => problem instanceof Error ? problem.message : typeof problem === "string" ? problem : "The operation could not be completed.";
 
 export function useLedgerSync({envelope, busy, restore, reissue}: SyncOptions) {
@@ -72,6 +73,7 @@ export function useLedgerSync({envelope, busy, restore, reissue}: SyncOptions) {
     let acknowledged = local.revision;
     const head = await readHead(signal);
     signal.throwIfAborted();
+    const syncPref = syncPrefKey(cloudUser?.uid);
     const base = await preference<string>(syncPref) || null;
     signal.throwIfAborted();
     const decision = syncDecision(local.revision, base, head?.revision ?? null);
@@ -148,7 +150,7 @@ export function useLedgerSync({envelope, busy, restore, reissue}: SyncOptions) {
     signal.throwIfAborted();
     if (useRemote) {
       await restore(remote, localRevision, passphrase, signal);
-      await preference(syncPref, remote.revision);
+      await preference(syncPrefKey(cloudUser?.uid), remote.revision);
     } else {
       const updated = await reissue(localRevision);
       if (!await publishSnapshot(updated, remote.revision, signal)) {
@@ -156,7 +158,7 @@ export function useLedgerSync({envelope, busy, restore, reissue}: SyncOptions) {
         if (head) setConflict({head, localRevision: updated.revision});
         throw Error("The cloud changed again. Both copies remain recoverable.");
       }
-      await preference(syncPref, updated.revision);
+      await preference(syncPrefKey(cloudUser?.uid), updated.revision);
     }
     setConflict(null);setSyncFailure("");autoAttempted.current = "";setNotice("Vault version selected. Earlier copies are in recovery history.");
   }

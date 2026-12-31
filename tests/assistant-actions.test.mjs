@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parseAssistantAction} from "../lib/assistant-actions.ts";
+import {conversationMemory, removeThread, selectThread, startNewThread, withActiveTurns} from "../lib/conversation-memory.ts";
 import {blank} from "../lib/ledger.ts";
 
 const asOf = "2026-12-16";
@@ -50,4 +51,32 @@ test("drafts dated personal reminders and leaves missing dates for the editor", 
   assert.equal(parseAssistantAction("Remind me to check rent", ledger, asOf).date, "");
   assert.equal(parseAssistantAction("Remind me to pay rent every month", ledger, asOf)?.kind, "help");
   assert.equal(ledger.settings.personalReminders, undefined);
+});
+
+test("multi-thread conversation memory migrates legacy threads and switches/removes threads cleanly", () => {
+  const legacyId = "11111111-1111-4111-8111-111111111111";
+  const migrated = conversationMemory({
+    version: 1,
+    threadId: legacyId,
+    turns: [{role: "user", text: "What are my savings?"}, {role: "assistant", text: "Net savings ₹28,000.00"}]
+  });
+  assert.equal(migrated.threadId, legacyId);
+  assert.equal(migrated.threads?.length, 1);
+  assert.equal(migrated.threads?.[0].title, "What are my savings?");
+
+  const second = startNewThread(migrated);
+  assert.notEqual(second.threadId, legacyId);
+  assert.equal(second.turns.length, 0);
+  assert.equal(second.threads?.length, 2);
+
+  const populated = withActiveTurns(second, [{role: "user", text: "Plan trip budget"}, {role: "assistant", text: "You can save ₹20,000."}]);
+  assert.equal(populated.threads?.[0].title, "Plan trip budget");
+
+  const switched = selectThread(populated, legacyId);
+  assert.equal(switched.threadId, legacyId);
+  assert.equal(switched.turns[0].text, "What are my savings?");
+
+  const afterRemove = removeThread(switched, legacyId);
+  assert.equal(afterRemove.threads?.length, 1);
+  assert.equal(afterRemove.turns[0].text, "Plan trip budget");
 });

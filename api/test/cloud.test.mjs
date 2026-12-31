@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {createHash, randomBytes, randomUUID} from "node:crypto";
 import {test} from "node:test";
 import {createApi} from "../app.mjs";
+import {createUsage} from "../assistant.mjs";
 
 const owner = {authorization: "Bearer " + "a".repeat(24)};
 const other = {authorization: "Bearer " + "b".repeat(24)};
@@ -9,7 +10,7 @@ const other = {authorization: "Bearer " + "b".repeat(24)};
 async function fixture(t, analyze) {
   const reserved = new Set();
   const snapshots = new Map(), pairings = new Map();
-  let head = null, spent = 0;
+  let head = null, spent = 0, recoverySlot = null;
   const app = await createApi({
     ownerUid: "owner", verifyToken: async token => ({uid: token.startsWith("a") ? "owner" : "other"}), rateLimitEnabled: false,
     storage: {read: async () => null},
@@ -18,6 +19,27 @@ async function fixture(t, analyze) {
         if (runId && reserved.has(runId)) return null;
         if (runId) reserved.add(runId);
         return spent++ < 5;
+      },
+      recovery: {
+        read: async () => recoverySlot,
+        save: async slot => { recoverySlot = slot; },
+        remove: async () => { recoverySlot = null; },
+        claim: async () => {
+          if (!recoverySlot) return {status: "missing"};
+          const maxAttempts = recoverySlot.maxAttempts ?? 5;
+          if ((recoverySlot.attempts ?? 0) >= maxAttempts) {
+            recoverySlot = null;
+            return {status: "locked"};
+          }
+          recoverySlot.attempts = (recoverySlot.attempts ?? 0) + 1;
+          const remaining = Math.max(0, maxAttempts - recoverySlot.attempts);
+          const slot = {
+            version: recoverySlot.version, salt: recoverySlot.salt, iv: recoverySlot.iv,
+            wrappedKey: recoverySlot.wrappedKey, serverSecret: recoverySlot.serverSecret, createdAt: recoverySlot.createdAt,
+          };
+          if (recoverySlot.attempts >= maxAttempts) recoverySlot = null;
+          return {status: "ok", attemptsRemaining: remaining, slot};
+        },
       },
       pairing: {
         store: async (hash, challenge, expiry) => pairings.set(hash, [challenge, expiry]),
@@ -152,4 +174,156 @@ test("API grants CORS preflight only to explicitly allowlisted web origins", asy
   t.after(() => marketApp.close());
   assert.equal((await marketApp.inject({method: "OPTIONS", url: "/v1/market/quotes", headers: {origin: "https://evil.example"}})).statusCode, 403);
   assert.equal((await marketApp.inject({method: "OPTIONS", url: "/v1/market/quotes", headers: {origin: "https://finance-atlas.web.app"}})).statusCode, 204);
+});
+
+test("cloud recovery slot enforces owner auth and 5-claim wipe limit", async t => {
+  const app = await fixture(t);
+  const payload = {
+    version: 1,
+    salt: Buffer.alloc(16, 1).toString("base64"),
+    iv: Buffer.alloc(12, 2).toString("base64"),
+    wrappedKey: Buffer.alloc(40, 3).toString("base64"),
+    serverSecret: Buffer.alloc(32, 4).toString("base64"),
+    createdAt: "2026-12-31T00:00:00.000Z",
+  };
+  assert.equal((await app.inject({method: "PUT", url: "/v1/recovery/slot", headers: other, payload})).statusCode, 403);
+  assert.equal((await app.inject({method: "PUT", url: "/v1/recovery/slot", headers: owner, payload: {...payload, salt: "bad"}})).statusCode, 400);
+  assert.equal((await app.inject({method: "PUT", url: "/v1/recovery/slot", headers: owner, payload})).statusCode, 200);
+
+  const status = await app.inject({method: "GET", url: "/v1/recovery/slot", headers: owner});
+  assert.equal(status.statusCode, 200);
+  assert.equal(status.json().slot.attemptsRemaining, 5);
+  assert.equal(status.json().slot.serverSecret, undefined);
+
+  for (let i = 1; i <= 5; i++) {
+    const claimed = await app.inject({method: "POST", url: "/v1/recovery/claim", headers: owner, payload: {}});
+    assert.equal(claimed.statusCode, 200);
+    assert.equal(claimed.json().attemptsRemaining, 5 - i);
+    assert.equal(claimed.json().slot.serverSecret, payload.serverSecret);
+  }
+  assert.equal((await app.inject({method: "POST", url: "/v1/recovery/claim", headers: owner, payload: {}})).statusCode, 404);
+});
+
+test("multi-user mode isolates sync heads and recovery slots by authenticated UID", async t => {
+  const heads = new Map();
+  const recoveryByUid = new Map();
+  const app = await createApi({
+    ownerUid: "*",
+    allowAnyUser: true,
+    verifyToken: async token => ({uid: token.startsWith("a") ? "user-a" : "user-b"}),
+    storage: {read: async () => null},
+    rateLimitEnabled: false,
+    cloud: {
+      sync: {
+        head: async uid => heads.get(uid) ?? null,
+        read: async () => null,
+        put: async (meta, _bytes, _expected, uid) => {
+          heads.set(uid, meta);
+          return {status: "saved", revision: meta.revision};
+        },
+      },
+      recovery: {
+        read: async uid => recoveryByUid.get(uid) ?? null,
+        save: async (slot, uid) => { recoveryByUid.set(uid, slot); },
+        remove: async uid => { recoveryByUid.delete(uid); },
+        claim: async () => ({status: "missing"}),
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const revA = randomUUID(), revB = randomUUID();
+  const bytes = Buffer.alloc(64, 9);
+  const putHeaders = authHeader => ({
+    ...authHeader,
+    "content-type": "application/octet-stream",
+    "x-atlas-base": "none",
+    "x-atlas-salt": Buffer.alloc(16, 1).toString("base64"),
+    "x-atlas-iv": Buffer.alloc(12, 2).toString("base64"),
+  });
+
+  assert.equal((await app.inject({method: "PUT", url: "/v1/sync/snapshots/" + revA, headers: putHeaders(owner), payload: bytes})).statusCode, 200);
+  assert.equal((await app.inject({method: "PUT", url: "/v1/sync/snapshots/" + revB, headers: putHeaders(other), payload: bytes})).statusCode, 200);
+  assert.equal((await app.inject({url: "/v1/sync/head", headers: owner})).json().head.revision, revA);
+  assert.equal((await app.inject({url: "/v1/sync/head", headers: other})).json().head.revision, revB);
+});
+
+test("allowedEmails permits verified whitelisted Gmail and rejects unverified or unlisted emails", async t => {
+  const app = await createApi({
+    ownerUid: "owner-1",
+    allowedEmails: new Set(["aniketdeshkarofficial@gmail.com"]),
+    verifyToken: async token => {
+      if (token.startsWith("a")) return {uid: "uid-gmail-verified", email: "aniketdeshkarofficial@gmail.com", email_verified: true};
+      if (token.startsWith("b")) return {uid: "uid-gmail-unverified", email: "aniketdeshkarofficial@gmail.com", email_verified: false};
+      return {uid: "uid-stranger", email: "stranger@example.com", email_verified: true};
+    },
+    storage: {read: async () => null},
+    rateLimitEnabled: false,
+    cloud: {sync: {head: async uid => ({uid}), read: async () => null, put: async () => ({status: "saved"})}},
+  });
+  t.after(() => app.close());
+
+  const verifiedRes = await app.inject({url: "/v1/sync/head", headers: owner});
+  assert.equal(verifiedRes.statusCode, 200);
+  assert.equal(verifiedRes.json().head.uid, "uid-gmail-verified");
+
+  const unverifiedRes = await app.inject({url: "/v1/sync/head", headers: other});
+  assert.equal(unverifiedRes.statusCode, 403);
+
+  const strangerRes = await app.inject({url: "/v1/sync/head", headers: {authorization: "Bearer " + "c".repeat(24)}});
+  assert.equal(strangerRes.statusCode, 403);
+});
+
+test("createUsage scopes AI budget and runs to the GCP project deployment across signed-in users", async () => {
+  const docs = new Map();
+  const makeDoc = key => ({
+    async get() {
+      const data = docs.get(key);
+      return {exists: Boolean(data), get: field => data?.[field]};
+    },
+    collection(sub) {
+      return {
+        doc: id => ({
+          _key: `${key}/${sub}/${id}`,
+          async get() {
+            const data = docs.get(`${key}/${sub}/${id}`);
+            return {exists: Boolean(data), get: field => data?.[field]};
+          },
+        }),
+        where: (_field, _op, val) => ({
+          limit: () => ({
+            async get() {
+              const prefix = `${key}/${sub}/`;
+              const matched = [...docs.entries()]
+                .filter(([k, v]) => k.startsWith(prefix) && v?.month === val)
+                .map(([, v]) => ({data: () => v}));
+              return {docs: matched};
+            },
+          }),
+        }),
+      };
+    },
+  });
+  const db = {
+    collection: name => ({doc: id => makeDoc(`${name}/${id}`)}),
+    async runTransaction(fn) {
+      const tx = {
+        async get(ref) { return ref.get(); },
+        set(ref, val) { docs.set(ref._key, val); },
+        create(ref, val) { docs.set(ref._key, val); },
+        update(ref, val) { docs.set(ref._key, {...docs.get(ref._key), ...val}); },
+      };
+      return fn(tx);
+    },
+  };
+
+  const usage = createUsage(db, "project-demo", 10_000);
+  const monthA = await usage.reserve({id: "run-a", model: "gemini-3.1-flash-lite", estimate: 4000, kind: "chat"}, "uid-user-a");
+  await usage.finish({id: "run-a", estimate: 4000}, monthA, {status: "complete", cost: 3500}, "uid-user-a");
+  const monthB = await usage.reserve({id: "run-b", model: "gemini-3.1-flash-lite", estimate: 4000, kind: "chat"}, "uid-user-b");
+  await usage.finish({id: "run-b", estimate: 4000}, monthB, {status: "complete", cost: 2500}, "uid-user-b");
+
+  const summary = await usage.read("uid-user-a");
+  assert.equal(summary.used, 6000);
+  assert.equal(summary.runs.length, 2);
 });

@@ -25,8 +25,8 @@ function parseUpdate(body) {
   return { expectedRevision, envelope: {version, revision, salt, iv, ciphertext} };
 }
 
-export async function createApi({ ownerUid, verifyToken, storage, cloud, assistant, market, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision, allowedOrigins = [] }) {
-  if (!ownerUid || !verifyToken || !storage) throw new Error("Configure the owner identity and encrypted vault store.");
+export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAnyUser = false, verifyToken, storage, cloud, assistant, market, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision, allowedOrigins = [] }) {
+  if ((!allowAnyUser && !ownerUid && !allowedUids?.size && !allowedEmails?.size) || !verifyToken || !storage) throw new Error("Configure the owner identity and encrypted vault store.");
   if (rateLimitEnabled && !rateLimitStore) throw new Error("Configure the shared API rate-limit store.");
   const app = Fastify({bodyLimit: 710_000, requestTimeout: 40_000, logger: false, requestIdHeader: false, genReqId: () => randomUUID()});
   if (rateLimitEnabled) await app.register(rateLimit, {
@@ -50,7 +50,7 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
     if ((cloud || assistant || market) && origin && corsOrigins.has(origin)) {
       reply.header("Access-Control-Allow-Origin", origin).header("Vary", "Origin");
       if (request.method === "OPTIONS") {
-        return reply.header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
+        return reply.header("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS")
           .header("Access-Control-Allow-Headers", "authorization, content-type, x-atlas-base, x-atlas-salt, x-atlas-iv")
           .code(204).send();
       }
@@ -74,10 +74,27 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
     let identity;
     try { identity = await verifyToken(match[1]); }
     catch { return reply.code(401).send({error: "Sign in again to access the vault."}); }
-    if (ownerUid === "unassigned") {
+    if (!allowAnyUser && !allowedUids?.size && !allowedEmails?.size && ownerUid === "unassigned") {
       return reply.code(403).send({code: "owner_not_configured", error: "Vault access is restricted."});
     }
-    if (identity?.uid !== ownerUid) return reply.code(403).send({error: "Vault access is restricted."});
+    const uid = typeof identity?.uid === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(identity.uid) ? identity.uid : "";
+    if (!uid) return reply.code(403).send({error: "Vault access is restricted."});
+    if (!allowAnyUser) {
+      const emailAllowed = Boolean(
+        allowedEmails?.size &&
+        identity?.email_verified === true &&
+        typeof identity?.email === "string" &&
+        allowedEmails.has(identity.email.trim().toLowerCase())
+      );
+      const uidAllowed = Boolean(allowedUids?.size && allowedUids.has(uid));
+      const ownerMatches = ownerUid !== "*" && ownerUid !== "unassigned" && uid === ownerUid;
+      if (allowedUids?.size || allowedEmails?.size) {
+        if (!uidAllowed && !emailAllowed && !ownerMatches) return reply.code(403).send({error: "Vault access is restricted."});
+      } else if (!ownerMatches) {
+        return reply.code(403).send({error: "Vault access is restricted."});
+      }
+    }
+    request.userUid = uid;
   }
 
   if (assistant) registerAssistant(app, owner, assistant);
@@ -85,8 +102,8 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
   if (market) registerMarket(app, owner, market);
   if (cloud) registerCloudRoutes(app, owner, cloud);
   else {
-    app.get("/v1/vault", {onRequest: owner}, async (_request, reply) => {
-      const envelope = await storage.read();
+    app.get("/v1/vault", {onRequest: owner}, async (request, reply) => {
+      const envelope = await storage.read(request.userUid);
       if (!envelope) return reply.code(404).send({error: "No encrypted snapshot has been uploaded."});
       return envelope;
     });
@@ -94,7 +111,7 @@ export async function createApi({ ownerUid, verifyToken, storage, cloud, assista
     app.put("/v1/vault", {onRequest: owner}, async (request, reply) => {
       const update = parseUpdate(request.body);
       if (!update) return reply.code(400).send({error: "Upload a valid encrypted snapshot within the size limit."});
-      const result = await storage.put(update);
+      const result = await storage.put(update, request.userUid);
       if (result.status === "conflict") return reply.code(409).send({error: "The cloud snapshot changed.", revision: result.revision});
       return {revision: result.revision, replayed: result.status === "replay"};
     });

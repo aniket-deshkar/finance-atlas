@@ -13,6 +13,7 @@ import {
 } from "../lib/finance";
 import { accountName, amount, Check, dateText, Editor, Input, Panel, PaymentEditor, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
 import {buildCalendarIcs, buildUpiIntentUri, defaultUpiVpa} from "../lib/ics";
+import {googleWorkspaceAvailable, syncLedgerToGoogleCalendar} from "../lib/google-workspace";
 import {deriveBudgetPlan, evaluateScenario, expiryRadar, safeToSpendSummary, sinkingFundMonthly, subscriptionInsights, variableIncomeSummary, weeklyRecapSummary, type ScenarioInput} from "../lib/intelligence";
 import {download} from "../lib/files";
 import { InstitutionMark } from "./accounts";
@@ -401,6 +402,8 @@ export function CalendarView(props: FeatureProps) {
   const [kind, setKind] = useState(""), [status, setStatus] = useState("due"), [selected, setSelected] = useState("");
   const [layoutMode, setLayoutMode] = useState<"calendar" | "timeline">("calendar");
   const [hideIcsAmounts, setHideIcsAmounts] = useState(false);
+  const [calendarSyncing, setCalendarSyncing] = useState(false);
+  const [calendarSyncStatus, setCalendarSyncStatus] = useState("");
   const [payment, setPayment] = useState<Obligation | null>(null);
   const period = displayPeriod(ledger, month, asOf);
   const {expected: due, posted} = periodActivity(ledger, period, asOf);
@@ -429,7 +432,16 @@ export function CalendarView(props: FeatureProps) {
         />
         <label className="checkbox"><input type="checkbox" checked={hideIcsAmounts} onChange={e => setHideIcsAmounts(e.target.checked)} /><span>Mask ₹ in .ics</span></label>
         <button type="button" onClick={() => download("Finance_Atlas_Reminders_" + asOf + ".ics", buildCalendarIcs(ledger, asOf, {hideAmounts: hideIcsAmounts}))}><Icon name="download" /><span>Export .ics calendar</span></button>
-      </div>}><div className="atlas-explore-toolbar"><SlidingTabs
+        {googleWorkspaceAvailable() && <button type="button" disabled={calendarSyncing} onClick={async () => {
+          setCalendarSyncing(true);setCalendarSyncStatus("");
+          try {
+            const res = await syncLedgerToGoogleCalendar(ledger, asOf, {hideAmounts: hideIcsAmounts}, AbortSignal.timeout(45_000));
+            setCalendarSyncStatus(`Synced ${res.created} new, ${res.updated} updated to Finance Atlas calendar (${res.email || "Google"}).`);
+          } catch (err) {
+            setCalendarSyncStatus(err instanceof Error ? err.message : "Google Calendar sync failed.");
+          } finally {setCalendarSyncing(false);}
+        }}><Icon name="schedule" /><span>{calendarSyncing ? "Syncing…" : "Sync Google Calendar"}</span></button>}
+      </div>}>{calendarSyncStatus && <p className="muted" role="status">{calendarSyncStatus}</p>}<div className="atlas-explore-toolbar"><SlidingTabs
         variant="capsule"
         label="Calendar event status"
         value={status}

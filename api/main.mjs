@@ -10,23 +10,37 @@ import { createCloud } from "./cloud-store.mjs";
 import {workerFailure} from "./worker-request.mjs";
 import { assistantCatalog, createUsage } from "./assistant.mjs";
 
-const ownerUid = process.env.ATLAS_OWNER_UID;
+const ownerUid = process.env.ATLAS_OWNER_UID || "*";
+const allowAnyUser = process.env.ATLAS_MULTI_USER === "true" || ownerUid === "*";
+const allowedUidList = (process.env.ATLAS_ALLOWED_UIDS || "")
+  .split(",")
+  .map(s => s.trim())
+  .filter(uid => /^[A-Za-z0-9_-]{1,128}$/.test(uid));
+const allowedUids = allowedUidList.length ? new Set(allowedUidList) : null;
+const configuredEmails = (process.env.ATLAS_ALLOWED_EMAILS || "")
+  .split(",")
+  .map(s => s.trim().toLowerCase())
+  .filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+const allowedEmails = configuredEmails.length ? new Set(configuredEmails) : null;
 const projectId = process.env.ATLAS_FIREBASE_PROJECT;
-if (!ownerUid || !/^[A-Za-z0-9_-]{1,128}$/.test(ownerUid) || !projectId)
-  throw new Error("A valid ATLAS_OWNER_UID and ATLAS_FIREBASE_PROJECT are required.");
+if (!allowAnyUser && !allowedUids && !allowedEmails && !/^[A-Za-z0-9_-]{1,128}$/.test(ownerUid))
+  throw new Error("Configure ATLAS_OWNER_UID, ATLAS_ALLOWED_UIDS, ATLAS_ALLOWED_EMAILS, or ATLAS_MULTI_USER=true.");
+if (!projectId)
+  throw new Error("ATLAS_FIREBASE_PROJECT is required.");
 if (process.env.K_SERVICE && (process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST))
   throw new Error("Firebase emulators are only supported outside Cloud Run.");
 
 const firebase = initializeApp({projectId});
 const db = getFirestore(firebase);
 const rateLimitStore = createFirestoreRateLimitStore({db, secret: process.env.ATLAS_RATE_LIMIT_SECRET});
-const ref = db.collection("atlasVaults").doc(ownerUid);
+const vaultRef = uid => db.collection("atlasVaults").doc(uid || ownerUid);
 const storage = {
-  async read() {
-    const document = await ref.get();
+  async read(uid) {
+    const document = await vaultRef(uid).get();
     return document.exists ? document.get("envelope") : null;
   },
-  put(update) {
+  put(update, uid) {
+    const ref = vaultRef(uid);
     return db.runTransaction(async tx => {
       const document = await tx.get(ref);
       const result = resolveUpdate(document.get("envelope"), update);
@@ -45,16 +59,17 @@ const client = worker ? await new GoogleAuth().getIdTokenClient(worker) : null;
 const catalog = assistantCatalog(JSON.parse(process.env.ATLAS_CHAT_MODELS || "{}"));
 const maxSpend = Number(process.env.ATLAS_AI_MONTHLY_USD_MICROS || "5000000");
 if (!Number.isSafeInteger(maxSpend) || maxSpend < 0) throw Error("Invalid AI monthly budget.");
-const usage = createUsage(db, ownerUid, maxSpend);
+const projectScope = "project-" + projectId;
+const usage = createUsage(db, projectScope, maxSpend);
 const cloudAi = process.env.ATLAS_ENABLE_AI === "true" && client;
 const analysisModel = catalog.find(model => model.enabled && model.provider === "Vertex AI" && model.id === process.env.ATLAS_ANALYSIS_MODEL);
 const cloud = process.env.ATLAS_SYNC_BUCKET ? createCloud({
-  db, ownerUid, bucket: new Storage({projectId}).bucket(process.env.ATLAS_SYNC_BUCKET),
-  mintToken: () => auth.createCustomToken(ownerUid),
-  analyze: cloudAi && analysisModel ? async (summary, runId, signal) => {
+  db, ownerUid, projectScope, bucket: new Storage({projectId}).bucket(process.env.ATLAS_SYNC_BUCKET),
+  mintToken: uid => auth.createCustomToken(uid || ownerUid),
+  analyze: cloudAi && analysisModel ? async (summary, runId, signal, uid) => {
     const estimate = Math.ceil((Buffer.byteLength(JSON.stringify(summary)) + 4000) * 2 * analysisModel.input + 1500 * analysisModel.output);
     const run = {id: runId ?? randomUUID(), model: analysisModel.id, reasoning: "Worker default", estimate, kind: "analysis"};
-    const month = await usage.reserve(run);
+    const month = await usage.reserve(run, uid);
     if (month === null) throw Object.assign(Error("Duplicate analysis."), {code: "ATLAS_AI_REPLAY"});
     if (!month) throw Object.assign(Error("AI budget limit reached."), {code: "ATLAS_AI_LIMIT"});
     let status = "failed";
@@ -71,7 +86,7 @@ const cloud = process.env.ATLAS_SYNC_BUCKET ? createCloud({
       if (status === "timeout") throw Object.assign(Error("Analysis timed out."), {code: "ATLAS_AI_TIMEOUT"});
       throw error;
     } finally {
-      await usage.finish(run, month, {status, cost: null});
+      await usage.finish(run, month, {status, cost: null}, uid);
     }
   } : null
 }) : undefined;
@@ -91,7 +106,7 @@ const allowedOrigins = [
   ...(process.env.ATLAS_ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean)
 ];
 const app = await createApi({
-  ownerUid, verifyToken: token => auth.verifyIdToken(token, true), storage, cloud, assistant, market,
+  ownerUid, allowedUids, allowedEmails, allowAnyUser, verifyToken: token => auth.verifyIdToken(token, true), storage, cloud, assistant, market,
   rateLimitStore,
   releaseRevision: release,
   allowedOrigins,
