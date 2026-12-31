@@ -3,6 +3,8 @@
 import {useState} from "react";
 import {useReducedMotion} from "motion/react";
 import type {TransactionDraft} from "../lib/assistant-actions";
+import {cloudConfigured} from "../lib/cloud";
+import {analyzeTextWithCloudNl, ocrReceiptWithCloudVision} from "../lib/cloud-intelligence";
 import {field, money, row, rows, validDate, type Ledger} from "../lib/ledger";
 import {parseQuickAdd, parseReceiptText} from "../lib/quick-add";
 import {SlidingTabs, StatusBadge} from "./components-21st";
@@ -24,16 +26,54 @@ export function QuickAddDrawer({
   const [text, setText] = useState("");
   const [receiptText, setReceiptText] = useState("");
   const [receiptName, setReceiptName] = useState("");
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [ocrStatus, setOcrStatus] = useState("");
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [nlHint, setNlHint] = useState<{merchant: string; city: string; person: string} | null>(null);
 
   const parsedNl = text.trim().length >= 3 ? parseQuickAdd(text, ledger, asOf) : null;
-  const parsedReceipt = receiptText.trim() || receiptName
-    ? parseReceiptText(receiptText, receiptName || "Receipt", ledger, asOf)
+    const parsedReceipt = receiptText.trim() || receiptName
+    ? (() => {
+        const base = parseReceiptText(receiptText, receiptName || "Receipt", ledger, asOf);
+        if (nlHint?.merchant && (!base.draft.note || base.draft.note === receiptName)) {
+          base.draft.note = nlHint.city ? `${nlHint.merchant} (${nlHint.city})` : nlHint.merchant;
+        }
+        return base;
+      })()
     : null;
+
+  async function scanWithVision(targetFile: File) {
+    setCloudBusy(true);
+    setOcrStatus("Scanning receipt via Cloud Vision API…");
+    try {
+      const res = await ocrReceiptWithCloudVision(targetFile, AbortSignal.timeout(25_000));
+      if (!res.text) {
+        setOcrStatus("Cloud Vision found no readable text. Type or paste receipt lines below.");
+        return;
+      }
+      setReceiptText(res.text);
+      const unitsMsg = res.remainingFreeUnits !== undefined ? ` · ${res.remainingFreeUnits} free Vision scans left this month` : "";
+      setOcrStatus(`Cloud Vision extracted receipt text${res.confidence ? ` (${Math.round(res.confidence * 100)}% conf)` : ""}${unitsMsg}.`);
+      try {
+        const nl = await analyzeTextWithCloudNl(res.text, AbortSignal.timeout(15_000));
+        if (nl.suggestedMerchant || nl.suggestedCity || nl.suggestedPerson) {
+          setNlHint({merchant: nl.suggestedMerchant, city: nl.suggestedCity, person: nl.suggestedPerson});
+        }
+      } catch {
+        // Cloud NL enrichment is optional; Vision text still populates draft.
+      }
+    } catch (err) {
+      setOcrStatus(err instanceof Error ? err.message : "Cloud Vision OCR failed.");
+    } finally {
+      setCloudBusy(false);
+    }
+  }
 
   async function handleReceiptFile(file: File | undefined) {
     if (!file) return;
     setReceiptName(file.name);
+    setReceiptFile(file);
+    setNlHint(null);
     setOcrStatus("");
     try {
       if (file.type === "text/plain" || file.name.endsWith(".txt") || file.name.endsWith(".csv")) {
@@ -59,8 +99,12 @@ export function QuickAddDrawer({
             bitmap.close();
           }
         }
+        if (cloudConfigured) {
+          await scanWithVision(file);
+          return;
+        }
       }
-      setOcrStatus("Image attached. Paste or type the receipt lines/total below to extract draft fields (OCR depends on browser TextDetector support).");
+      setOcrStatus("Image attached. Paste or type the receipt lines/total below to extract draft fields (or sign in to Cloud to use Cloud Vision OCR).");
     } catch {
       setOcrStatus("Could not auto-read file text; paste receipt lines below to draft.");
     }
@@ -141,6 +185,34 @@ export function QuickAddDrawer({
               />
             </label>
             {ocrStatus && <p className="muted" role="status">{ocrStatus}</p>}
+            {cloudConfigured && (receiptFile?.type.startsWith("image/") || receiptText.trim().length > 10) && (
+              <div className="button-row">
+                {receiptFile?.type.startsWith("image/") && (
+                  <button type="button" disabled={cloudBusy} onClick={() => void scanWithVision(receiptFile)}>
+                    <Icon name="camera" /><span>{cloudBusy ? "Scanning…" : "Scan with Cloud Vision (free tier)"}</span>
+                  </button>
+                )}
+                {receiptText.trim().length > 10 && (
+                  <button type="button" disabled={cloudBusy} onClick={async () => {
+                    setCloudBusy(true);
+                    try {
+                      const nl = await analyzeTextWithCloudNl(receiptText, AbortSignal.timeout(15_000));
+                      setNlHint({merchant: nl.suggestedMerchant, city: nl.suggestedCity, person: nl.suggestedPerson});
+                      setOcrStatus(`Cloud Natural Language found: ${[nl.suggestedMerchant && `Merchant "${nl.suggestedMerchant}"`, nl.suggestedCity && `City "${nl.suggestedCity}"`, nl.suggestedPerson && `Person "${nl.suggestedPerson}"`].filter(Boolean).join(", ") || "no extra entities"} (${nl.remainingFreeUnits ?? "?"} free units left).`);
+                    } catch (err) {
+                      setOcrStatus(err instanceof Error ? err.message : "Cloud NL analysis failed.");
+                    } finally {
+                      setCloudBusy(false);
+                    }
+                  }}>
+                    <Icon name="sparkle" /><span>Detect merchant &amp; city (Cloud NL)</span>
+                  </button>
+                )}
+              </div>
+            )}
+            {nlHint && (nlHint.merchant || nlHint.city || nlHint.person) && (
+              <small className="muted">NL Entities: {[nlHint.merchant, nlHint.city, nlHint.person].filter(Boolean).join(" · ")}</small>
+            )}
             <label>
               Receipt text / OCR lines (never auto-posts)
               <textarea

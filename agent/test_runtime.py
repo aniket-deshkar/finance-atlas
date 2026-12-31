@@ -221,3 +221,33 @@ class WorkerRoutes(TestCase):
         self.assertEqual(cls["accountId"], "")
         self.assertEqual(cls["referenceId"], "UTR998877")
         self.assertEqual(response.json()["usage"]["input"], 30)
+
+    def test_web_research_uses_google_search_and_url_context(self):
+        class WebResearchModel(BaseLlm):
+            async def generate_content_async(self, llm_request, stream=False):
+                tools = llm_request.config.tools or []
+                assert any(tool.google_search is not None for tool in tools)
+                assert any(tool.url_context is not None for tool in tools)
+                yield LlmResponse(
+                    content=types.Content(role="model", parts=[types.Part(text="Forex markup is 3.5% per issuer T&C.")]),
+                    grounding_metadata=types.GroundingMetadata(
+                        grounding_chunks=[types.GroundingChunk(
+                            web=types.GroundingChunkWeb(title="Public wording", uri="https://example.test/policy"),
+                        )],
+                        web_search_queries=["card forex markup"],
+                    ),
+                    usage_metadata=types.GenerateContentResponseUsageMetadata(prompt_token_count=25, candidates_token_count=12),
+                )
+
+        model = "gemini-3.1-flash-lite"
+        with patch("assistant.vertex_model", return_value=WebResearchModel(model=model)):
+            response = TestClient(app).post("/web-research", json={
+                "model": model, "location": "global", "reasoning": "low", "maxOutput": 512,
+                "question": "Check card forex markup",
+                "urls": ["https://example.test/forex-terms"],
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(any(s["url"] == "https://example.test/policy" for s in body["sources"]))
+        self.assertTrue(any(s["url"] == "https://example.test/forex-terms" for s in body["sources"]))
+        self.assertEqual(body["usage"]["search"], 1)

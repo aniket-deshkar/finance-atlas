@@ -10,12 +10,13 @@ import { gmailReviewQueue } from "../lib/gmail-autopilot";
 import { syncGmailAutopilot } from "../lib/gmail-sync-runner";
 import { serializeEnvelope, type Envelope } from "../lib/vault";
 import {
-  authorizeGoogleWorkspace, calendarScope, disconnectGoogleWorkspace, driveAppDataScope,
-  exportLedgerToGoogleSheet, exportReportToGoogleDoc,
+  authorizeGoogleWorkspace, calendarScope, contactsReadonlyScope, disconnectGoogleWorkspace, driveAppDataScope,
+  exportLedgerToGoogleSheet, exportReportToGoogleDoc, fetchGoogleContacts,
   googleWorkspaceAvailable, googleWorkspaceStatus, preferredWorkspaceEmail,
   sheetsScope, syncFollowupsToGoogleTasks, syncLedgerToGoogleCalendar, tasksScope, uploadDriveBackup,
   type DriveBackupLocation
 } from "../lib/google-workspace";
+import {defaultMapsApiKey, mapsRegionHint, resolveMapsApiKey} from "../lib/google-maps";
 import { Icon } from "./icons";
 
 const offsetChoices = [
@@ -63,6 +64,12 @@ export function IntegrationSettings({
   const clarifyCount = gmailReviewQueue(ledger).filter(i => i.status === "clarify").length;
   const reportsEnabled = cfg.workspaceReports !== false;
   const assistantActions = cfg.assistantActions !== false;
+  const mapsEnabled = cfg.mapsEnabled !== false;
+  const mapsRegion = mapsRegionHint(ledger);
+  const customMapsKey = typeof cfg.mapsApiKey === "string" ? cfg.mapsApiKey : "";
+  const hasResolvedMapsKey = Boolean(resolveMapsApiKey(ledger));
+  const cachedPlaceCount = Array.isArray(cfg.placeCache) ? cfg.placeCache.length : 0;
+  const peopleCount = Array.isArray(cfg.peopleNames) ? cfg.peopleNames.length : 0;
   const driveLocation: DriveBackupLocation = cfg.driveLocation === "folder" ? "folder" : "appdata";
   const hideAmounts = Boolean(dailyCfg.hideIcsAmounts);
 
@@ -308,6 +315,73 @@ export function IntegrationSettings({
           })}>
           <Icon name="file" /><span>{working === "docs" ? "Exporting Doc…" : "Export Google Doc"}</span>
         </button>
+      </div>
+    </Panel>
+
+    <Panel
+      title="Maps, Places, Routes, People & Free-Tier AI APIs"
+      subtitle="Free-tier Maps JS (Essentials), Places Text Search (Pro field-masked), Routes API (Essentials), Google People contacts, plus Cloud Vision (900/mo cap) & Natural Language (4,500/mo cap)."
+      action={<StatusBadge dot tone={hasResolvedMapsKey && mapsEnabled ? "success" : "neutral"}>
+        {hasResolvedMapsKey && mapsEnabled ? "Maps active" : mapsEnabled ? "Set Maps key" : "Maps paused"}
+      </StatusBadge>}
+    >
+      <Switch.Root unstyled className="atlas-setting-switch" checked={mapsEnabled} disabled={busy}
+        onCheckedChange={({checked}) => void updateIntegrations({mapsEnabled: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="sky"><Icon name="compass" /></span><span>Google Maps JS + Places Text Search + Routes API</span></span></Switch.Label>
+          <small className="muted">Pins cafes/merchants as you add transactions, caches repeat places locally (₹0), and draws chronological trip routes.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <div className="filter-row">
+        <label>Default city / region bias (for local places)
+          <input
+            type="text"
+            defaultValue={mapsRegion}
+            maxLength={80}
+            placeholder="e.g. Nagpur, Maharashtra"
+            disabled={busy}
+            onBlur={e => {
+              const nextVal = e.target.value.trim().slice(0, 80);
+              if (nextVal !== mapsRegion) void updateIntegrations({mapsRegion: nextVal});
+            }}
+          />
+        </label>
+        <label>Custom Google Maps browser key {defaultMapsApiKey ? "(built-in key active)" : "(optional)"}
+          <input
+            type="password"
+            defaultValue={customMapsKey}
+            maxLength={120}
+            placeholder={defaultMapsApiKey ? "Using deployment browser key" : "AIza..."}
+            disabled={busy}
+            onBlur={e => {
+              const nextVal = e.target.value.trim().slice(0, 120);
+              if (nextVal !== customMapsKey) void updateIntegrations({mapsApiKey: nextVal});
+            }}
+          />
+        </label>
+      </div>
+
+      <p className="muted">
+        Cached local places: <strong>{cachedPlaceCount}</strong> · Synced People contacts: <strong>{peopleCount}</strong> · Cloud Vision free-tier cap: <strong>900 receipts/mo</strong> · Natural Language cap: <strong>4,500 units/mo</strong>.
+      </p>
+
+      <div className="button-row">
+        <button type="button" disabled={!available || busy || Boolean(working)}
+          onClick={() => void runAction("people", async () => {
+            const res = await fetchGoogleContacts({pageSize: 80}, AbortSignal.timeout(30_000));
+            const names = res.contacts.map(c => c.name);
+            await save(s => ({...s, settings: {...s.settings, integrations: {...row(s.settings.integrations), peopleNames: names, peopleSyncedAt: new Date().toISOString()}}}));
+            return `Loaded ${names.length} contact name(s) from Google People (${res.email || "Google"}) for split & person autocomplete.`;
+          })}>
+          <Icon name="globe" /><span>{working === "people" ? "Loading Contacts…" : `Sync Google Contacts (${contactsReadonlyScope.split("/").pop()})`}</span>
+        </button>
+        {cachedPlaceCount > 0 && <button type="button" disabled={busy || Boolean(working)}
+          onClick={() => void updateIntegrations({placeCache: []})}>
+          <Icon name="refresh" /><span>Clear cached places ({cachedPlaceCount})</span>
+        </button>}
       </div>
     </Panel>
   </div>;

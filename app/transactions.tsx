@@ -12,7 +12,9 @@ import {accountName, amount, dateText, Editor, Input, Panel, Select, Table, valu
 import {canonicalMerchantName} from "../lib/quick-add";
 import {InstitutionMark} from "./accounts";
 import { institutionFor } from "../lib/brands";
-import { SpendMapPanel } from "./spend-map";
+import { SpendMapPanel, PlaceLookupControl } from "./spend-map";
+import { withRememberedPlace } from "../lib/google-maps";
+import type { PlaceLocation } from "../lib/ledger";
 import { Icon } from "./icons";
 
 export function LedgerHistory(props: FeatureProps & {search: string; clearSearch: () => void; openReceipts: () => void}) {
@@ -22,6 +24,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [allDates, setAllDates] = useState(Boolean(search));
   const [selected, setSelected] = useState<Entry | null>(null), [operation, setOperation] = useState(""), [split, setSplit] = useState(false);
+  const [editPlace, setEditPlace] = useState<PlaceLocation | null | undefined>(undefined);
   const period = reportPeriod(ledger, month);
   const start = allDates ? "0001-01-01" : period.start, end = allDates ? "9999-12-31" : period.end;
   const actual = postedRows(ledger, start, end, asOf);
@@ -81,7 +84,7 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
         {(entry.person || entry.collection || field(entry, "transactionRef") || entry.location?.label) && <small>{[entry.person, entry.collection && "#" + entry.collection, entry.location?.label, field(entry, "transactionRef") && "Ref " + field(entry, "transactionRef")].filter(Boolean).join(" · ")}</small>}</div></div></td><td>{kinds[entry.type]}<small>{entry.category}</small></td>
         <td><span className="atlas-tx-account-cell">{txAccount && institutionFor(txAccount) && <InstitutionMark account={txAccount} size="sm" />}<span>{accountName(ledger, entry.accountId)}</span></span>{entry.toId && <small>→ {accountName(ledger, entry.toId)}</small>}</td><td className={"number" + (isInflow ? " atlas-amt-pos" : "")}>{amountText}</td>
         <td><StatusBadge tone={badgeTone} dot>{statusText}</StatusBadge></td>
-        <td>{!entry.reversal && !entry.statementBacked && <button onClick={() => {setSelected(entry);setOperation("");}}><span>Details</span><Icon name="right" /></button>}</td></tr>;
+        <td>{!entry.reversal && !entry.statementBacked && <button onClick={() => {setSelected(entry);setOperation("");setEditPlace(undefined);}}><span>Details</span><Icon name="right" /></button>}</td></tr>;
     })}</Table>
     : <div className="atlas-explore-empty"><strong>Nothing to show yet</strong><p>{allDates ? "No entries match these filters." : "No matching entries in this reporting period."}</p>{filtersActive && <button type="button" onClick={resetFilters}><Icon name="refresh" /><span>Clear filters</span></button>}</div>}
     {pages > 1 && <div className="pagination"><span>{entries.length} matching entries · page {current + 1} of {pages}</span>
@@ -111,11 +114,19 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
       if (operation === "reverse") return reverseEntry(s, detail.id, value(data, "date"), value(data, "reason"), asOf);
       if (operation === "confirm") return confirmScheduled(s, detail.id, value(data, "date"), asOf);
       if (operation === "link") return linkExistingBill(s, detail.id, value(data, "bill"), asOf);
-      const updated = {...s, transactions: s.transactions.map(t => t.id === detail.id ? {...t, note: value(data, "note"), category: value(data, "category") || t.category,
-        person: value(data, "person"), collection: collectionTag(value(data, "collection")),
-        transactionRef: value(data, "transactionRef").trim().slice(0, 80)} : t)};
-      if (!["expense", "refund"].includes(detail.type) || !vehicles.length) return updated;
-      return linkTransactionToVehicle(updated, {
+      const resolvedPlace = editPlace !== undefined ? editPlace : detail.location;
+      const updated = {...s, transactions: s.transactions.map(t => {
+        if (t.id !== detail.id) return t;
+        const copy = {...t, note: value(data, "note"), category: value(data, "category") || t.category,
+          person: value(data, "person"), collection: collectionTag(value(data, "collection")),
+          transactionRef: value(data, "transactionRef").trim().slice(0, 80)};
+        if (resolvedPlace) copy.location = resolvedPlace;
+        else delete copy.location;
+        return copy;
+      })};
+      const withPlaceCache = resolvedPlace ? withRememberedPlace(updated, value(data, "note") || resolvedPlace.label, resolvedPlace) : updated;
+      if (!["expense", "refund"].includes(detail.type) || !vehicles.length) return withPlaceCache;
+      return linkTransactionToVehicle(withPlaceCache, {
         transactionId: detail.id,
         vehicleId: value(data, "vehicleId"),
         classification: value(data, "vehicleClassification"),
@@ -129,6 +140,15 @@ export function LedgerHistory(props: FeatureProps & {search: string; clearSearch
       <Input name="transactionRef" label="Transaction ID / UTR / Ref" initial={field(detail, "transactionRef")} required={false} maxLength={80} />
       <Input name="person" label="Person" initial={detail.person} required={false} maxLength={80} />
       <Input name="collection" label="Collection" initial={detail.collection} required={false} maxLength={60} />
+      {detail.type !== "transfer" && detail.type !== "cardPayment" && <PlaceLookupControl
+        ledger={ledger}
+        query={detail.note || ""}
+        allowedCategories={detail.type === "income" ? ledger.categories.income : ledger.categories.expense}
+        selected={editPlace !== undefined ? editPlace : (detail.location ?? null)}
+        disabled={busy}
+        onSelect={s => setEditPlace({placeId: s.placeId, label: s.label, ...(s.address ? {address: s.address} : {}), ...(s.city ? {city: s.city} : {}), ...(s.lat !== undefined ? {lat: s.lat} : {}), ...(s.lng !== undefined ? {lng: s.lng} : {}), ...(s.placeType ? {placeType: s.placeType} : {})})}
+        onClear={() => setEditPlace(null)}
+      />}
       {!detail.loanId && !detail.receivableLoanId && !detail.serviceId && !detail.billId && (detail.type === "income" || detail.type === "expense" || detail.type === "refund") &&
         <Select name="category" label="Category" initial={detail.category} options={(detail.type === "income" ? ledger.categories.income : ledger.categories.expense).map(c => ({id: c, name: c}))} />}
       {["expense", "refund"].includes(detail.type) && vehicles.length > 0 && <>

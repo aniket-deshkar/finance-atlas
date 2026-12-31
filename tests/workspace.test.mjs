@@ -5,6 +5,8 @@ import {detectVehicleForText, estimateTax, linkTransactionToVehicle, portfolio, 
 import {statementDraft, verifiedStatement, documentHints, statementCsvFromText} from "../lib/documents.ts";
 import {decodeStatementFile, detectStatementAccount, importStatement, inferStatementDateOrder, inferStatementRowSuggestion, parseStatement, reviewStatement, statementColumns, statementMatches, suggestStatementCategory} from "../lib/files.ts";
 import {assistantFact, localAnswer} from "../lib/assistant.ts";
+import {detectWebResearchRequest, planAssistantWidget} from "../lib/assistant-widgets.ts";
+import {cachedPlaceForMerchant, decodeEncodedPolyline, withRememberedPlace} from "../lib/google-maps.ts";
 
 const date = "2026-11-04";
 const empty = () => addAccount(blank(),{id:"bank",name:"Fictional bank",type:"bank",opening:100,openingDate:"2026-04-01"});
@@ -300,4 +302,47 @@ test("vehicle analytics computes fuel efficiency, cost per km, service remaining
 
   const unlinked = linkTransactionToVehicle(ledger, {transactionId: "tolls-1", vehicleId: ""});
   assert.equal(vehicleAnalytics(unlinked, "veh-car", "2026-11-01", "2026-11-30", "2026-11-15").periodCost, 500000);
+});
+
+test("AG-UI query planner builds Europe dynamic timeline, place cache, polyline decode, and URL research detection", () => {
+  let ledger = empty();
+  const parisCafe = {placeId: "paris-1", label: "Cafe de Flore", city: "Paris", address: "Paris, France", lat: 48.854, lng: 2.332};
+  const romeHotel = {placeId: "rome-1", label: "Hotel Artemide", city: "Rome", address: "Rome, Italy", lat: 41.901, lng: 12.492};
+  const nagpurCafe = {placeId: "nag-1", label: "Corridor Seven Coffee", city: "Nagpur", address: "Dharampeth, Nagpur", lat: 21.142, lng: 79.062};
+
+  ledger.transactions.push(
+    {id: "eu-1", type: "expense", amount: 1850, date: "2026-10-12", accountId: "bank", category: "Food", note: "Espresso & lunch", collection: "europe", location: parisCafe},
+    {id: "eu-2", type: "expense", amount: 14200, date: "2026-10-14", accountId: "bank", category: "Travel", note: "Stay in Rome", location: romeHotel},
+    {id: "in-1", type: "expense", amount: 420, date: "2026-11-01", accountId: "bank", category: "Food", note: "Corridor Seven Coffee", location: nagpurCafe},
+  );
+
+  const europeTimeline = planAssistantWidget("Create a dynamic timeline of my expenses in Europe", ledger, "2026-11-15");
+  assert.equal(europeTimeline?.kind, "spend-timeline");
+  if (europeTimeline?.kind === "spend-timeline") {
+    assert.equal(europeTimeline.entryCount, 2);
+    assert.equal(europeTimeline.totalSpentMinor, 1605000);
+    assert.deepEqual(europeTimeline.cities, ["Paris", "Rome"]);
+    assert.equal(europeTimeline.days.length, 2);
+    assert.equal(europeTimeline.days[0].date, "2026-10-12");
+    assert.equal(europeTimeline.mappedCount, 2);
+  }
+
+  const nagpurTimeline = planAssistantWidget("Show timeline of expenses in Nagpur", ledger, "2026-11-15");
+  assert.equal(nagpurTimeline?.kind, "spend-timeline");
+  if (nagpurTimeline?.kind === "spend-timeline") {
+    assert.equal(nagpurTimeline.entryCount, 1);
+    assert.equal(nagpurTimeline.cities[0], "Nagpur");
+  }
+
+  const cachedLedger = withRememberedPlace(ledger, "Corridor Seven Coffee", nagpurCafe);
+  assert.equal(cachedPlaceForMerchant(cachedLedger, "UPI/Corridor Seven Coffee")?.placeId, "nag-1");
+
+  const poly = decodeEncodedPolyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@");
+  assert.equal(poly.length, 3);
+  assert.ok(Math.abs(poly[0].lat - 38.5) < 0.001);
+  assert.ok(Math.abs(poly[0].lng - (-120.2)) < 0.001);
+
+  const web = detectWebResearchRequest("Summarize card forex fees from https://example.com/card-terms.pdf");
+  assert.equal(web.wantsWeb, true);
+  assert.deepEqual(web.urls, ["https://example.com/card-terms.pdf"]);
 });

@@ -40,6 +40,7 @@ import {BackupPanel} from "./backup-panel";
 import {GmailAutopilotPanel} from "./gmail-queue";
 import {IntegrationSettings} from "./integration-settings";
 import {PlaceLookupControl} from "./spend-map";
+import {withRememberedPlace} from "../lib/google-maps";
 import {SettingsLayout, settingsGroup, type SettingsGroup} from "./settings";
 import {
   exportLedgerToGoogleSheet, exportReportToGoogleDoc, googleWorkspaceAvailable, googleWorkspaceStatus,
@@ -270,7 +271,8 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
             subscription: data.has("subscription"), subscriptionFrequency: value(data, "frequency"), note: value(data, "note"), confirmDuplicate: data.has("confirmDuplicate"),
             person: value(data, "person"), collection: collectionTag(value(data, "collection"))
           }, asOf);
-          return vehicleId ? linkTransactionToVehicle(next, {transactionId: txId, vehicleId, classification: vehicleClass, odometerKm}) : next;
+          const withEntry = vehicleId ? linkTransactionToVehicle(next, {transactionId: txId, vehicleId, classification: vehicleClass, odometerKm}) : next;
+          return place ? withRememberedPlace(withEntry, value(data, "note") || place.label, place) : withEntry;
         };
         return message ? recordMessage(current, message.fingerprint, record) : record();
       })) {onRecorded?.();close();}
@@ -346,7 +348,14 @@ function TransactionForm({ledger, save, asOf, close, busy, error, month, onImpor
       </div>
       <div className="atlas-span" hidden={!showPeople}><DisclosureDrawer open={showPeople} reduced={reduced}>
         <div className="atlas-entry-options"><div className="filter-row">
-          <label>Person<input name="person" maxLength={80} placeholder="Who was it for?" /></label>
+          <label>Person<input name="person" list="atlas-people-suggestions" maxLength={80} placeholder="Who was it for?" />
+            <datalist id="atlas-people-suggestions">
+              {[...new Set([
+                ...(Array.isArray(row(ledger.settings.integrations).peopleNames) ? (row(ledger.settings.integrations).peopleNames as string[]) : []),
+                ...ledger.transactions.map(t => field(t, "person")).filter(Boolean),
+              ])].slice(0, 80).map(name => <option key={name} value={name} />)}
+            </datalist>
+          </label>
           <label>Collection<input name="collection" maxLength={60} placeholder="Trip, birthday, or other event" /></label>
         </div></div>
       </DisclosureDrawer></div>

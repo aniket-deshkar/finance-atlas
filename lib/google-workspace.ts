@@ -20,6 +20,7 @@ export const driveFileScope = "https://www.googleapis.com/auth/drive.file";
 export const tasksScope = "https://www.googleapis.com/auth/tasks";
 export const docsScope = "https://www.googleapis.com/auth/documents";
 export const gmailReadonlyScope = "https://www.googleapis.com/auth/gmail.readonly";
+export const contactsReadonlyScope = "https://www.googleapis.com/auth/contacts.readonly";
 export const preferredWorkspaceEmail = process.env.NEXT_PUBLIC_ATLAS_WORKSPACE_EMAIL || "";
 export const workspacePickerApiKey = process.env.NEXT_PUBLIC_GOOGLE_PICKER_API_KEY || "";
 
@@ -909,4 +910,61 @@ export async function exportReportToGoogleDoc(
     documentId: created.documentId,
     documentUrl: `https://docs.google.com/document/d/${created.documentId}/edit`,
   };
+}
+
+export type GooglePersonContact = {
+  resourceName: string;
+  name: string;
+  email?: string;
+  phone?: string;
+};
+
+export async function fetchGoogleContacts(
+  options: {query?: string; pageSize?: number} = {},
+  signal?: AbortSignal
+): Promise<{email: string | null; contacts: GooglePersonContact[]}> {
+  const authSession = await authorizeGoogleWorkspace([contactsReadonlyScope], signal);
+  const query = (options.query || "").trim();
+  const pageSize = Math.min(100, Math.max(10, options.pageSize ?? 50));
+
+  type PeopleResource = {
+    resourceName?: string;
+    names?: {displayName?: string}[];
+    emailAddresses?: {value?: string}[];
+    phoneNumbers?: {value?: string}[];
+  };
+
+  let peopleList: PeopleResource[] = [];
+  if (query) {
+    const res = await googleApiJson<{results?: {person?: PeopleResource}[]}>(
+      `https://people.googleapis.com/v1/people:searchContacts?query=${encodeURIComponent(query)}&pageSize=${Math.min(30, pageSize)}&readMask=names,emailAddresses,phoneNumbers`,
+      authSession.accessToken,
+      {},
+      signal
+    );
+    peopleList = (res.results ?? []).map(r => r.person).filter((p): p is PeopleResource => Boolean(p));
+  } else {
+    const res = await googleApiJson<{connections?: PeopleResource[]}>(
+      `https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,phoneNumbers&pageSize=${pageSize}&sortOrder=FIRST_NAME_ASCENDING`,
+      authSession.accessToken,
+      {},
+      signal
+    );
+    peopleList = res.connections ?? [];
+  }
+
+  const seen = new Set<string>();
+  const contacts: GooglePersonContact[] = [];
+  for (const person of peopleList) {
+    const name = (person.names?.[0]?.displayName || "").trim().slice(0, 80);
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    contacts.push({
+      resourceName: person.resourceName || name,
+      name,
+      ...(person.emailAddresses?.[0]?.value ? {email: person.emailAddresses[0].value.trim().slice(0, 120)} : {}),
+      ...(person.phoneNumbers?.[0]?.value ? {phone: person.phoneNumbers[0].value.trim().slice(0, 40)} : {}),
+    });
+  }
+  return {email: authSession.email, contacts};
 }

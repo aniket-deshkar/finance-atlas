@@ -11,6 +11,7 @@ import { createApi, resolveUpdate } from "./app.mjs";
 import { createCloud } from "./cloud-store.mjs";
 import {workerFailure} from "./worker-request.mjs";
 import { assistantCatalog, createUsage } from "./assistant.mjs";
+import { createCloudIntelligence } from "./cloud-intelligence.mjs";
 
 const ownerUid = process.env.ATLAS_OWNER_UID || "*";
 const allowAnyUser = process.env.ATLAS_MULTI_USER === "true" || ownerUid === "*";
@@ -111,9 +112,23 @@ const assistant = cloudAi ? {
   catalog, usage, invoke: invokeWorker("/chat"), classifyMail: invokeWorker("/classify-mail"),
   research: process.env.ATLAS_POLICY_MODEL ? {model: process.env.ATLAS_POLICY_MODEL, invoke: invokeWorker("/policy")} : undefined,
   publicSearch: {model: process.env.ATLAS_PUBLIC_SEARCH_MODEL || process.env.ATLAS_POLICY_MODEL || "gemini-3.1-flash-lite",
-    invoke: invokeWorker("/public-search")}
+    invoke: invokeWorker("/public-search")},
+  webResearch: {model: process.env.ATLAS_PUBLIC_SEARCH_MODEL || process.env.ATLAS_POLICY_MODEL || "gemini-3.1-flash-lite",
+    invoke: invokeWorker("/web-research")}
 } : undefined;
 const market = cloud ? {dhanToken: process.env.ATLAS_DHAN_DATA_TOKEN} : undefined;
+const intelligenceAuth = new GoogleAuth({scopes: ["https://www.googleapis.com/auth/cloud-platform"]});
+const intelligence = createCloudIntelligence({
+  db,
+  projectScope,
+  getAccessToken: async () => {
+    const authClient = await intelligenceAuth.getClient();
+    const tokenRes = await authClient.getAccessToken();
+    const token = typeof tokenRes === "string" ? tokenRes : tokenRes?.token;
+    if (!token) throw Error("Could not obtain GCP access token.");
+    return token;
+  },
+});
 const allowedOrigins = [
   `https://${projectId}.web.app`,
   `https://${projectId}.firebaseapp.com`,
@@ -125,7 +140,7 @@ const app = await createApi({
   verifyAppCheck: appCheck ? token => appCheck.verifyToken(token) : undefined,
   requireAppCheck,
   configFlags: {multiUser: allowAnyUser},
-  storage, cloud, assistant, market,
+  storage, cloud, assistant, market, intelligence,
   rateLimitStore,
   releaseRevision: release,
   allowedOrigins,

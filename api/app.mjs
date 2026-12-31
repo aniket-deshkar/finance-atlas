@@ -4,6 +4,7 @@ import rateLimit from "@fastify/rate-limit";
 import {registerCloudRoutes} from "./cloud-routes.mjs";
 import {registerAssistant} from "./assistant.mjs";
 import {registerMarket} from "./market.mjs";
+import {registerCloudIntelligence} from "./cloud-intelligence.mjs";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
@@ -25,7 +26,7 @@ function parseUpdate(body) {
   return { expectedRevision, envelope: {version, revision, salt, iv, ciphertext} };
 }
 
-export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAnyUser = false, verifyToken, verifyAppCheck, requireAppCheck = false, configFlags = {}, storage, cloud, assistant, market, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision, allowedOrigins = [] }) {
+export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAnyUser = false, verifyToken, verifyAppCheck, requireAppCheck = false, configFlags = {}, storage, cloud, assistant, market, intelligence, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision, allowedOrigins = [] }) {
   if ((!allowAnyUser && !ownerUid && !allowedUids?.size && !allowedEmails?.size) || !verifyToken || !storage) throw new Error("Configure the owner identity and encrypted vault store.");
   if (rateLimitEnabled && !rateLimitStore) throw new Error("Configure the shared API rate-limit store.");
   const app = Fastify({bodyLimit: 710_000, requestTimeout: 40_000, logger: false, requestIdHeader: false, genReqId: () => randomUUID()});
@@ -77,6 +78,8 @@ export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAny
       recovery: Boolean(cloud?.recovery),
       pairing: Boolean(cloud?.pairing),
       push: Boolean(cloud?.notifications?.pushEnabled),
+      vision: Boolean(intelligence?.ocrReceipt),
+      nl: Boolean(intelligence?.analyzeText),
       appCheckRequired: Boolean(requireAppCheck && verifyAppCheck),
       ...configFlags,
     },
@@ -120,6 +123,7 @@ export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAny
   if (assistant) registerAssistant(app, owner, assistant);
   else app.get("/v1/ai/models", {onRequest: owner}, async () => ({enabled: false, models: [], research: false}));
   if (market) registerMarket(app, owner, market);
+  if (intelligence) registerCloudIntelligence(app, owner, intelligence);
   if (cloud) registerCloudRoutes(app, owner, cloud);
   else {
     app.get("/v1/vault", {onRequest: owner}, async (request, reply) => {

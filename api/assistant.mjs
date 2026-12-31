@@ -117,10 +117,11 @@ export function createUsage(db, defaultUid, monthlyLimit, {perUser = false} = {}
   };
 }
 
-export function registerAssistant(app, owner, {catalog, usage, invoke, classifyMail, research, publicSearch}) {
+export function registerAssistant(app, owner, {catalog, usage, invoke, classifyMail, research, publicSearch, webResearch}) {
   registerAgUi(app, owner, catalog, runChat);
   const searchModel = catalog.find(model => model.id === publicSearch?.model && model.enabled && model.provider === "Vertex AI");
-  app.get("/v1/ai/models", {onRequest: owner}, async () => ({enabled: true, models: catalog, maxOutput: maximum, research: Boolean(research), publicSearch: Boolean(searchModel)}));
+  const webResearchModel = catalog.find(model => model.id === (webResearch?.model || publicSearch?.model) && model.enabled && model.provider === "Vertex AI");
+  app.get("/v1/ai/models", {onRequest: owner}, async () => ({enabled: true, models: catalog, maxOutput: maximum, research: Boolean(research), publicSearch: Boolean(searchModel), webResearch: Boolean(webResearchModel)}));
   app.get("/v1/ai/usage", {onRequest: owner}, async request => usage.read(request.userUid));
   app.post("/v1/ai/chat", {onRequest: owner, bodyLimit: 18_000}, async (request, reply) => {
     const result = await withWorkerSignal(reply, signal => runChat(request.body, signal, request.userUid));
@@ -269,6 +270,25 @@ export function registerAssistant(app, owner, {catalog, usage, invoke, classifyM
     const metadata = {id: body.id, model: searchModel.id, reasoning: searchModel.fallback,
       estimate: usdMicros(2500, maximum, searchModel) + 70_000, kind: "public-search"};
     return runResearch(reply, metadata, searchModel, publicSearch.invoke, {topic: body.topic}, 8, request.userUid);
+  });
+
+  if (webResearchModel && (webResearch?.invoke || publicSearch?.invoke)) app.post("/v1/ai/web-research", {onRequest: owner, bodyLimit: 3200}, async (request, reply) => {
+    const body = request.body;
+    const question = typeof body?.question === "string" ? body.question.trim() : "";
+    const rawUrls = Array.isArray(body?.urls) ? body.urls : [];
+    const safeUrls = rawUrls.filter(u => typeof u === "string" && publicSource({title: "URL", url: u.trim()})).map(u => u.trim());
+    const hasPii = /\b(?:otp|upi\s+pin|cvv|mpin|password|aadhaar)\b/i.test(question) || /\b\d{11,18}\b/.test(question);
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+        Object.keys(body).some(k => !["id", "question", "urls"].includes(k)) ||
+        typeof body.id !== "string" || !requestId.test(body.id) ||
+        question.length < 2 || question.length > 600 || hasPii ||
+        rawUrls.length > 3 || safeUrls.length !== rawUrls.length) {
+      return reply.code(400).send({error: "Enter a public research question (without account numbers or PINs) and up to 3 public HTTPS URLs."});
+    }
+    const invokeWeb = webResearch?.invoke || publicSearch.invoke;
+    const metadata = {id: body.id, model: webResearchModel.id, reasoning: webResearchModel.fallback,
+      estimate: usdMicros(3000, maximum, webResearchModel) + 70_000, kind: "web-research"};
+    return runResearch(reply, metadata, webResearchModel, invokeWeb, {question, urls: safeUrls}, 10, request.userUid);
   });
 
   if (research) app.post("/v1/ai/policy", {onRequest: owner, bodyLimit: 1200}, async (request, reply) => {

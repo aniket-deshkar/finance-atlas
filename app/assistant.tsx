@@ -3,7 +3,9 @@ import {createPortal} from "react-dom";
 import {AnimatePresence, motion, useReducedMotion} from "motion/react";
 import {Button, Dialog, Portal, Textarea} from "@chakra-ui/react";
 import {assistantFact, localAnswer, usd, type Fact, type Model, type Turn, type Usage, type WebSource} from "../lib/assistant";
+import {detectWebResearchRequest, planAssistantWidget, type AssistantWidget} from "../lib/assistant-widgets";
 import {parseAssistantAction, type AssistantDraft} from "../lib/assistant-actions";
+import {AgUiWidgetRenderer} from "./ag-ui-widgets";
 import {attributedAnswer, publicTopic, publicTopicLabels, savingsAnswer} from "../lib/finance-answers";
 import {cashMetrics, netWorthMetrics, paymentCoverage} from "../lib/finance";
 import {checkedJson, cloudConfigured, cloudFetch, connectCloud, disconnectCloud, getCloudUser, json, watchCloudConnection, type CloudIdentity} from "../lib/cloud";
@@ -23,7 +25,7 @@ import {
   type ChatConversationMemory
 } from "../lib/conversation-memory";
 
-type Catalog = {enabled?: boolean; models: Model[]; research: boolean; publicSearch?: boolean};
+type Catalog = {enabled?: boolean; models: Model[]; research: boolean; publicSearch?: boolean; webResearch?: boolean};
 type Result = {answer: string; references: string[]; usage?: Usage};
 type WebResult = {answer: string; sources: WebSource[]; usage?: Usage};
 type Source = {view: View; id?: string};
@@ -138,6 +140,7 @@ function FormattedAnswer({text}: {text: string}) {
 
 const starters: {label: string; text: string; view: View; icon: IconName}[] = [
   {label: "Plan a trip", text: "Can I save ₹20,000 monthly for an international trip?", view: "Goals", icon: "goals"},
+  {label: "Europe spend timeline", text: "Create a dynamic timeline of my expenses in Europe", view: "Transactions", icon: "compass"},
   {label: "Review my spending", text: "Am I within my budget?", view: "Monthly budget", icon: "wallet"},
   {label: "See upcoming bills", text: "What payments are coming up?", view: "Payment calendar", icon: "calendar"},
   {label: "Build an emergency fund", text: "How can I build an emergency fund?", view: "Goals", icon: "shield"},
@@ -479,25 +482,45 @@ export function Assistant({ledger, save, month, asOf, view, target, vaultKey, sc
     setPendingPrompt(activeQuestion);
     setLoading(true);setMessage("");
     const activeTopic = publicTopic(activeQuestion);
+    const webIntent = detectWebResearchRequest(activeQuestion);
+    const localWidget = planAssistantWidget(activeQuestion, ledger, asOf);
+    const generatedWidgets: AssistantWidget[] = localWidget ? [localWidget] : [];
     try {
       const wait = AbortSignal.any([signal.signal, AbortSignal.timeout(60_000)]);
       let web: WebResult | undefined;
       let searchStatus = "";
-      if (onDevice !== undefined && activeTopic && usePublicSearch) {
-        if (catalog?.publicSearch) try {
+      if ((usePublicSearch || webIntent.urls.length > 0) && (activeTopic || webIntent.wantsWeb)) {
+        if (activeTopic && !webIntent.urls.length && catalog?.publicSearch) try {
           web = await checkedJson<WebResult>(await cloudFetch("/v1/ai/public-search", json({id: crypto.randomUUID(), topic: activeTopic}, wait)));
         } catch (problem) {
           if (signal.signal.aborted) return;
           searchStatus = problem instanceof Error ? problem.message : "Public search is temporarily unavailable.";
         }
-        else searchStatus = "Connect a deployment with public search enabled to look up current sources.";
+        else if (catalog?.webResearch) try {
+          web = await checkedJson<WebResult>(await cloudFetch("/v1/ai/web-research", json({
+            id: crypto.randomUUID(),
+            question: activeQuestion.slice(0, 600),
+            urls: webIntent.urls,
+          }, wait)));
+        } catch (problem) {
+          if (signal.signal.aborted) return;
+          searchStatus = problem instanceof Error ? problem.message : "Web research is temporarily unavailable.";
+        }
+        else searchStatus = "Connect a deployment with Google Search / URL Context enabled to look up live web sources.";
       }
-      const result: Result = onDevice !== undefined ? {answer: onDevice || (web ? "Public sources for " + publicTopicLabels[activeTopic!] + "." :
+      const widgetAnswer = localWidget
+        ? localWidget.kind === "spend-timeline"
+          ? `${localWidget.title}: ${localWidget.entryCount} transaction(s) across ${localWidget.days.length} day(s) totaling ${money(localWidget.totalSpentMinor)}.`
+          : `${localWidget.title}: ${localWidget.items.length} categories totaling ${money(localWidget.totalMinor)}.`
+        : undefined;
+      const result: Result = onDevice !== undefined ? {answer: onDevice || widgetAnswer || (web ? "Grounded web research summary:" :
         "Public research is unavailable for this request."), references: [], usage: web?.usage} :
+        widgetAnswer && (!model || localWidget) ? {answer: widgetAnswer, references: []} :
         model ? await runAgent(threadId, activeQuestion, context, history, wait, status => setMessage(status), {model: model.id, reasoning: model.fallback}) : localAnswer(activeQuestion, context);
       signal.signal.throwIfAborted();
       const nextTurns: Turn[] = [...turns,{role:"user",text:activeQuestion},
         {role:"assistant",text:result.answer,sources:attachments.filter(item => result.references.includes(item.fact.ref)).map(item => item.link),
+          ...(generatedWidgets.length ? {widgets: generatedWidgets} : {}),
           ...(web ? {web: {answer: web.answer, sources: web.sources}} : {})}].slice(-50) as Turn[];
       const nextMemory = withActiveTurns(memory, nextTurns);
       const update = await prepareDeviceUpdate(scope,vaultKey,"assistant-history",expectedVersion,nextMemory);
@@ -719,6 +742,7 @@ export function Assistant({ledger, save, month, asOf, view, target, vaultKey, sc
               <div className="atlas-message-content">
                 <div className="atlas-message-head"><small>Ask Atlas</small></div>
                 <FormattedAnswer text={turn.text} />
+                {Boolean(turn.widgets?.length) && <div className="stack">{turn.widgets!.map(widget => <AgUiWidgetRenderer key={widget.id} widget={widget} ledger={ledger} />)}</div>}
                 {Boolean(turn.sources?.length) && <div className="atlas-message-sources">{turn.sources!.map(source => <button type="button" data-tone={viewTones[source.view]} key={source.ref} onClick={() => {navigate(source.view,source.id);setFloating(false);}}><Icon name={viewIcons[source.view]} /><span>{source.label}</span><Icon name="right" /></button>)}</div>}
                 {turn.web && <div className="atlas-chat-web"><strong><Icon name="globe" /><span>Public research</span></strong><p>{turn.web.answer}</p>
                   <ul>{turn.web.sources.map((source, index) => /^https:\/\//.test(source.url) && <li key={source.url + index}>
@@ -775,12 +799,12 @@ export function Assistant({ledger, save, month, asOf, view, target, vaultKey, sc
         </button>}
         <Button unstyled type="submit" className="primary assistant-send" aria-label="Send question" title="Send question" aria-describedby={model ? "assistant-cloud-note" : undefined} disabled={!canSend}><Icon name="send" /></Button>
       </div>
-      {(topic || model) && <div className="atlas-composer-extras">
+      {(topic || model || catalog?.webResearch) && <div className="atlas-composer-extras">
         {model && turns.length > 0 && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={includeHistory}><input type="checkbox" name="includeHistory" disabled={loading} checked={includeHistory}
           onChange={event => setIncludeHistory(event.target.checked)} /><Icon name="clock" /><span>Recent chat</span></label>}
-        {topic && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={usePublicSearch}><input type="checkbox" checked={usePublicSearch} disabled={loading}
+        {(topic || catalog?.webResearch) && <label className="atlas-chat-include-history atlas-toggle-pill" data-checked={usePublicSearch}><input type="checkbox" checked={usePublicSearch} disabled={loading}
           onChange={event => setUsePublicSearch(event.target.checked)} /><Icon name="globe" />
-          <span>Search public sources · {publicTopicLabels[topic]} {catalog?.publicSearch ? "" : "· unavailable offline"}</span></label>}
+          <span>{topic ? `Search public sources · ${publicTopicLabels[topic]}` : "Google Search + URL Context"}{catalog?.publicSearch || catalog?.webResearch ? "" : " · unavailable offline"}</span></label>}
         {model && <small className="muted" id="assistant-cloud-note">Cloud replies use {model.label} with your question, attached figures and selected recent chat.</small>}
       </div>}
     </form>

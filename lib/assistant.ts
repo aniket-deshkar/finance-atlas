@@ -1,6 +1,7 @@
 import {cashMetrics, netWorthMetrics, obligations, salaryFunding} from "./finance.ts";
 import {balance, displayPeriod, field, minor, money, reportPeriod, type Ledger} from "./ledger.ts";
 import {portfolio, taxFigures, financialYear, vehicleCosts, workspaceRows, yearRange} from "./assets.ts";
+import type {AssistantWidget} from "./assistant-widgets";
 import type {View} from "./navigation";
 
 export type Model = {id: string; label: string; provider: string; levels: string[]; fallback: string; enabled: boolean;
@@ -10,7 +11,7 @@ export type Usage = {id: string; at?: string; model: string; reasoning: string; 
   input?: number; output?: number; calls?: number; search?: number; status: string; kind?: string};
 export type WebSource = {title: string; url: string};
 export type Turn = {role: "user" | "assistant"; text: string; sources?: {ref: string; view: View; id?: string; label: string}[];
-  web?: {answer: string; sources: WebSource[]}};
+  web?: {answer: string; sources: WebSource[]}; widgets?: AssistantWidget[]};
 export const usd = (micros: number) => "$" + (micros / 1_000_000).toFixed(5);
 
 export function assistantFact(ledger: Ledger, view: View, ref: string, month: string, asOf: string, selection = ""): Fact | null {

@@ -359,6 +359,8 @@ test("/v1/config exposes feature flags and requireAppCheck enforces X-Firebase-A
       pairing: false,
       appCheckRequired: true,
       push: false,
+      vision: false,
+      nl: false,
       multiUser: true,
     },
   });
@@ -490,4 +492,92 @@ test("Web Push token registration, minimal schedules, and due dispatch are owner
   const del = await app.inject({method: "DELETE", url: "/v1/notifications/token", headers: owner, payload: {token: "*"}});
   assert.equal(del.statusCode, 200);
   assert.equal((await app.inject({url: "/v1/notifications/status", headers: owner})).json().registeredDevices, 0);
+});
+
+test("Cloud Vision receipt OCR, Natural Language entities, and web research enforce caps and owner checks", async t => {
+  const {createCloudIntelligence} = await import("../cloud-intelligence.mjs");
+  const counts = {visionUnits: 0, nlUnits: 0};
+  const intelligence = createCloudIntelligence({
+    consumeQuota: async (kind, units, cap) => {
+      if (counts[kind] + units > cap) return {allowed: false, used: counts[kind], remaining: 0};
+      counts[kind] += units;
+      return {allowed: true, used: counts[kind], remaining: cap - counts[kind]};
+    },
+    getAccessToken: async () => "mock-gcp-token",
+    visionCap: 1,
+    nlCap: 2,
+    fetcher: async url => {
+      if (String(url).includes("vision.googleapis.com")) {
+        return new Response(JSON.stringify({
+          responses: [{fullTextAnnotation: {text: "Corridor Seven Coffee\nTotal Rs 420.00\nNagpur", pages: [{confidence: 0.96}]}}],
+        }), {status: 200, headers: {"content-type": "application/json"}});
+      }
+      return new Response(JSON.stringify({
+        entities: [
+          {name: "Corridor Seven Coffee", type: "ORGANIZATION", salience: 0.62},
+          {name: "Nagpur", type: "LOCATION", salience: 0.25},
+        ],
+      }), {status: 200, headers: {"content-type": "application/json"}});
+    },
+  });
+
+  const app = await createApi({
+    ownerUid: "owner",
+    verifyToken: async token => ({uid: token.startsWith("a") ? "owner" : "other"}),
+    storage: {read: async () => null},
+    rateLimitEnabled: false,
+    intelligence,
+    assistant: {
+      catalog: [{id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash-Lite", provider: "Vertex AI", levels: ["low"], fallback: "low", enabled: true, location: "global", input: 0.25, output: 1.5}],
+      usage: {reserve: async () => "2026-12", finish: async () => {}, read: async () => ({used: 0, limit: 1000, runs: []})},
+      invoke: async () => ({answer: "ok", references: []}),
+      webResearch: {
+        model: "gemini-3.1-flash-lite",
+        invoke: async input => ({
+          answer: `Checked ${input.urls.length} URL(s).`,
+          sources: [{title: "Official page", url: "https://example.com/forex"}],
+          usage: {input: 100, output: 40, search: 1},
+        }),
+      },
+    },
+  });
+  t.after(() => app.close());
+
+  const cfg = await app.inject({url: "/v1/config"});
+  assert.equal(cfg.json().features.vision, true);
+  assert.equal(cfg.json().features.nl, true);
+
+  assert.equal((await app.inject({method: "POST", url: "/v1/ocr/receipt", headers: other, payload: {imageBase64: "abcd"}})).statusCode, 403);
+  const ocr1 = await app.inject({method: "POST", url: "/v1/ocr/receipt", headers: owner, payload: {imageBase64: "YWJj"}});
+  assert.equal(ocr1.statusCode, 200);
+  assert.equal(ocr1.json().confidence, 0.96);
+  assert.equal(ocr1.json().remainingFreeUnits, 0);
+
+  const ocr2 = await app.inject({method: "POST", url: "/v1/ocr/receipt", headers: owner, payload: {imageBase64: "YWJj"}});
+  assert.equal(ocr2.statusCode, 429);
+
+  const nlOk = await app.inject({method: "POST", url: "/v1/nl/analyze", headers: owner, payload: {text: "Paid Rs 420 at Corridor Seven Coffee Nagpur"}});
+  assert.equal(nlOk.statusCode, 200);
+  assert.equal(nlOk.json().suggestedMerchant, "Corridor Seven Coffee");
+  assert.equal(nlOk.json().suggestedCity, "Nagpur");
+
+  const nlBlocked = await app.inject({method: "POST", url: "/v1/nl/analyze", headers: owner, payload: {text: "OTP 123456 for payment"}});
+  assert.equal(nlBlocked.statusCode, 400);
+
+  const webBlocked = await app.inject({
+    method: "POST",
+    url: "/v1/ai/web-research",
+    headers: owner,
+    payload: {id: randomUUID(), question: "Check forex fee for 12345678901234", urls: []},
+  });
+  assert.equal(webBlocked.statusCode, 400);
+
+  const webOk = await app.inject({
+    method: "POST",
+    url: "/v1/ai/web-research",
+    headers: owner,
+    payload: {id: randomUUID(), question: "Summarize forex markup", urls: ["https://example.com/forex"]},
+  });
+  assert.equal(webOk.statusCode, 200);
+  assert.equal(webOk.json().sources[0].url, "https://example.com/forex");
 });
