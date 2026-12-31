@@ -1,0 +1,259 @@
+"use client";
+
+import { useState } from "react";
+import { Switch } from "@chakra-ui/react";
+import { StatusBadge } from "./components-21st";
+import { Panel, type FeatureProps } from "./feature-ui";
+import { row } from "../lib/ledger";
+import { serializeEnvelope, type Envelope } from "../lib/vault";
+import {
+  authorizeGoogleWorkspace, calendarScope, disconnectGoogleWorkspace, driveAppDataScope,
+  exportLedgerToGoogleSheet, exportReportToGoogleDoc, fetchGmailBankAlerts,
+  googleWorkspaceAvailable, googleWorkspaceStatus, preferredWorkspaceEmail,
+  sheetsScope, syncFollowupsToGoogleTasks, syncLedgerToGoogleCalendar, tasksScope, uploadDriveBackup,
+  type DriveBackupLocation
+} from "../lib/google-workspace";
+import { Icon } from "./icons";
+
+const offsetChoices = [
+  {days: 0, label: "Same day"},
+  {days: 3, label: "3 days before"},
+  {days: 7, label: "7 days before"},
+] as const;
+
+export function IntegrationSettings({
+  ledger, month, asOf, save, busy, envelope, onOpenSecurity, onOpenDocuments
+}: FeatureProps & {
+  envelope?: Envelope | null;
+  onOpenSecurity?: () => void;
+  onOpenDocuments?: () => void;
+}) {
+  const [statusTick, setStatusTick] = useState(0);
+  const [working, setWorking] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [docUrl, setDocUrl] = useState("");
+  const [sheetUrl, setSheetUrl] = useState("");
+
+  const available = googleWorkspaceAvailable();
+  const status = available ? googleWorkspaceStatus() : null;
+  void statusTick;
+
+  const cfg = row(ledger.settings.integrations);
+  const dailyCfg = row(ledger.settings.dailyV6);
+  const calendarEnabled = cfg.calendarSync !== false;
+  const tasksEnabled = cfg.tasksSync !== false;
+  const gmailEnabled = cfg.gmailSync !== false;
+  const reportsEnabled = cfg.workspaceReports !== false;
+  const assistantActions = cfg.assistantActions !== false;
+  const driveLocation: DriveBackupLocation = cfg.driveLocation === "folder" ? "folder" : "appdata";
+  const hideAmounts = Boolean(dailyCfg.hideIcsAmounts);
+
+  const offsets = Array.isArray(cfg.calendarReminderOffsets)
+    ? [...new Set((cfg.calendarReminderOffsets as unknown[]).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 30))]
+    : [0, 3];
+
+  const updateIntegrations = (patch: Record<string, unknown>) =>
+    save(s => ({...s, settings: {...s.settings, integrations: {...row(s.settings.integrations), ...patch}}}));
+
+  const runAction = async (label: string, task: () => Promise<string>) => {
+    setWorking(label);
+    setNotice("");
+    setError("");
+    try {
+      const msg = await task();
+      setNotice(msg);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not complete Google Workspace action.");
+    } finally {
+      setWorking("");
+      setStatusTick(t => t + 1);
+    }
+  };
+
+  return <div className="stack">
+    <Panel
+      title="Google Workspace Integrations"
+      subtitle="Opt-in client-side interoperability. Vault encryption and GCP sync stay separate from your Workspace Google account."
+      action={<StatusBadge dot tone={status ? "success" : available ? "neutral" : "warning"}>
+        {status ? `Connected · ${status.email || "Google Workspace"}` : available ? "Ready to connect" : "Cloud build required"}
+      </StatusBadge>}
+    >
+      <p className="muted">
+        Finance Atlas requests only narrow service scopes (`calendar.app.created`, `tasks`, `drive.appdata` / `drive.file`, `gmail.readonly`, `spreadsheets`, `documents`) in an in-memory popup session. OAuth tokens never leave your device.
+        {preferredWorkspaceEmail ? ` Preferred Workspace hint: ${preferredWorkspaceEmail}.` : ""}
+      </p>
+      <div className="button-row">
+        <button
+          type="button"
+          className="primary"
+          disabled={!available || busy || Boolean(working)}
+          onClick={() => void runAction("connect", async () => {
+            const session = await authorizeGoogleWorkspace([calendarScope, tasksScope, driveAppDataScope, sheetsScope], AbortSignal.timeout(45_000));
+            return `Connected Workspace session as ${session.email || "your Google account"}.`;
+          })}
+        >
+          <Icon name="globe" /><span>{status ? "Switch or refresh Google account" : "Connect Google Workspace"}</span>
+        </button>
+        {status && <button
+          type="button"
+          disabled={Boolean(working)}
+          onClick={() => {
+            disconnectGoogleWorkspace();
+            setStatusTick(t => t + 1);
+            setNotice("Disconnected Google Workspace OAuth session from this browser tab.");
+            setError("");
+          }}
+        >
+          <Icon name="logout" /><span>Disconnect Workspace</span>
+        </button>}
+      </div>
+      {notice && <p role="status" className="notice">{notice}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
+      {(sheetUrl || docUrl) && <div className="button-row">
+        {sheetUrl && <a className="button" href={sheetUrl} target="_blank" rel="noreferrer noopener">Open exported Google Sheet</a>}
+        {docUrl && <a className="button" href={docUrl} target="_blank" rel="noreferrer noopener">Open exported Google Doc</a>}
+      </div>}
+    </Panel>
+
+    <Panel title="Calendar & Tasks reminders" subtitle="Synchronize EMI due dates, bills, policy renewals, and personal reminders into Google Calendar and Google Tasks.">
+      <Switch.Root unstyled className="atlas-setting-switch" checked={calendarEnabled} disabled={busy}
+        onCheckedChange={({checked}) => void updateIntegrations({calendarSync: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="sky"><Icon name="calendar" /></span><span>Google Calendar (`calendar.app.created`)</span></span></Switch.Label>
+          <small className="muted">Creates and updates events in a dedicated Finance Atlas calendar without accessing personal calendars.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <div className="filter-row">
+        {offsetChoices.map(choice => {
+          const active = offsets.includes(choice.days);
+          return <label key={choice.days} className="checkbox">
+            <input
+              type="checkbox"
+              checked={active}
+              disabled={busy || !calendarEnabled}
+              onChange={event => {
+                const next = event.target.checked
+                  ? [...offsets, choice.days].sort((a, b) => a - b)
+                  : offsets.filter(d => d !== choice.days);
+                void updateIntegrations({calendarReminderOffsets: next.length ? next : [0]});
+              }}
+            />
+            {choice.label}
+          </label>;
+        })}
+      </div>
+
+      <Switch.Root unstyled className="atlas-setting-switch" checked={tasksEnabled} disabled={busy}
+        onCheckedChange={({checked}) => void updateIntegrations({tasksSync: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="emerald"><Icon name="check" /></span><span>Google Tasks (`tasks`)</span></span></Switch.Label>
+          <small className="muted">Creates follow-up checklist items for 30-day dues, reminders, and high-priority Ledger Doctor warnings.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <div className="button-row">
+        <button type="button" disabled={!available || busy || !calendarEnabled || Boolean(working)}
+          onClick={() => void runAction("calendar", async () => {
+            const res = await syncLedgerToGoogleCalendar(ledger, asOf, {hideAmounts, reminderOffsetsDays: offsets}, AbortSignal.timeout(45_000));
+            return `Synced ${res.created} new and ${res.updated} existing event(s) to Finance Atlas Calendar (${res.email || "Google"}).`;
+          })}>
+          <Icon name="calendar" /><span>{working === "calendar" ? "Syncing Calendar…" : "Sync Google Calendar now"}</span>
+        </button>
+        <button type="button" disabled={!available || busy || !tasksEnabled || Boolean(working)}
+          onClick={() => void runAction("tasks", async () => {
+            const res = await syncFollowupsToGoogleTasks(ledger, asOf, {hideAmounts}, AbortSignal.timeout(45_000));
+            return `Synced ${res.created} new and ${res.updated} updated task(s) to Google Tasks (${res.email || "Google"}).`;
+          })}>
+          <Icon name="check" /><span>{working === "tasks" ? "Syncing Tasks…" : "Sync Google Tasks now"}</span>
+        </button>
+      </div>
+    </Panel>
+
+    <Panel title="Encrypted Drive backup & Gmail inbox" subtitle="Only AES-256-GCM ciphertext reaches Google Drive; Gmail alerts and statements are parsed locally before approval.">
+      <div className="filter-row">
+        <label>Default Google Drive backup folder
+          <select value={driveLocation} disabled={busy} onChange={event => void updateIntegrations({driveLocation: event.target.value})}>
+            <option value="appdata">Hidden app data folder (drive.appdata)</option>
+            <option value="folder">Visible &quot;Finance Atlas Backups&quot; folder (drive.file)</option>
+          </select>
+        </label>
+      </div>
+
+      <Switch.Root unstyled className="atlas-setting-switch" checked={gmailEnabled} disabled={busy}
+        onCheckedChange={({checked}) => void updateIntegrations({gmailSync: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="amber"><Icon name="mail" /></span><span>Gmail read-only bank alerts &amp; statements (`gmail.readonly`)</span></span></Switch.Label>
+          <small className="muted">Finds recent debit/credit alerts and CSV/PDF statement attachments for manual review. Zero writes to Gmail.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <div className="button-row">
+        {envelope && <button type="button" disabled={!available || busy || Boolean(working)}
+          onClick={() => void runAction("drive", async () => {
+            const res = await uploadDriveBackup("Atlas-ledger-" + asOf + ".atlasenc", serializeEnvelope(envelope), {location: driveLocation}, AbortSignal.timeout(45_000));
+            return `Uploaded encrypted backup ${res.name} to Google Drive (${res.location === "folder" ? "Finance Atlas Backups" : "appDataFolder"}).`;
+          })}>
+          <Icon name="vault" /><span>{working === "drive" ? "Backing up…" : "Back up encrypted vault to Drive"}</span>
+        </button>}
+        {onOpenSecurity && <button type="button" onClick={onOpenSecurity}><Icon name="shield" /><span>Manage Drive restores &amp; Picker</span></button>}
+        <button type="button" disabled={!available || busy || !gmailEnabled || Boolean(working)}
+          onClick={() => void runAction("gmail", async () => {
+            const res = await fetchGmailBankAlerts(AbortSignal.timeout(45_000));
+            return `Scanned ${res.messages.length} email(s) and found ${res.attachments.length} statement attachment(s) in ${res.email || "Gmail"}. Review in Add Transaction -> Paste alert or Documents.`;
+          })}>
+          <Icon name="mail" /><span>{working === "gmail" ? "Scanning Gmail…" : "Scan Gmail now"}</span>
+        </button>
+        {onOpenDocuments && <button type="button" onClick={onOpenDocuments}><Icon name="file" /><span>Open Documents</span></button>}
+      </div>
+    </Panel>
+
+    <Panel title="Workspace reports & Ask Atlas actions" subtitle="Generate spreadsheets and formatted summaries on demand, and control assistant Workspace drafts.">
+      <Switch.Root unstyled className="atlas-setting-switch" checked={reportsEnabled} disabled={busy}
+        onCheckedChange={({checked}) => void updateIntegrations({workspaceReports: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="violet"><Icon name="chart" /></span><span>Google Sheets &amp; Docs exports (`spreadsheets`, `documents`)</span></span></Switch.Label>
+          <small className="muted">Exports readable spreadsheets (including GOOGLEFINANCE, EMIs, and Card utilization) or formatted Docs only when you click export.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <Switch.Root unstyled className="atlas-setting-switch" checked={assistantActions} disabled={busy}
+        onCheckedChange={({checked}) => void updateIntegrations({assistantActions: checked})}>
+        <Switch.HiddenInput />
+        <div>
+          <Switch.Label><span className="atlas-switch-title"><span className="atlas-settings-icon" data-tone="rose"><Icon name="sparkle" /></span><span>Approval-gated Workspace actions in Ask Atlas</span></span></Switch.Label>
+          <small className="muted">Lets Ask Atlas draft Calendar, Tasks, Drive, Gmail, Sheets, or Docs actions for your explicit click-to-approve confirmation.</small>
+        </div>
+        <Switch.Control><Switch.Thumb /></Switch.Control>
+      </Switch.Root>
+
+      <div className="button-row">
+        <button type="button" disabled={!available || busy || !reportsEnabled || Boolean(working)}
+          onClick={() => void runAction("sheets", async () => {
+            const res = await exportLedgerToGoogleSheet(ledger, month, asOf, AbortSignal.timeout(45_000));
+            setSheetUrl(res.spreadsheetUrl);
+            return `Exported monthly workbook to Google Sheets (${res.email || "Google"}).`;
+          })}>
+          <Icon name="chart" /><span>{working === "sheets" ? "Exporting Sheet…" : "Export Google Sheet"}</span>
+        </button>
+        <button type="button" disabled={!available || busy || !reportsEnabled || Boolean(working)}
+          onClick={() => void runAction("docs", async () => {
+            const res = await exportReportToGoogleDoc(ledger, month, asOf, AbortSignal.timeout(45_000));
+            setDocUrl(res.documentUrl);
+            return `Exported formatted summary to Google Docs (${res.email || "Google"}).`;
+          })}>
+          <Icon name="file" /><span>{working === "docs" ? "Exporting Doc…" : "Export Google Doc"}</span>
+        </button>
+      </div>
+    </Panel>
+  </div>;
+}

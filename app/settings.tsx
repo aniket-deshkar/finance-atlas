@@ -6,13 +6,14 @@ const groups = {
   preferences: {label:"Preferences", icon:"sliders"},
   security: {label:"Security & data", icon:"shield"},
   reminders: {label:"Reminders", icon:"bell"},
+  integrations: {label:"Integrations", icon:"globe"},
   assistant: {label:"Assistant & privacy", icon:"sparkle"}
 } satisfies Record<string, {label:string; icon:IconName}>;
 
 export type SettingsGroup = keyof typeof groups;
 export function settingsGroup(value: string, demo: boolean): SettingsGroup {
   if (value === "AI & providers") value = "assistant";
-  if (!Object.hasOwn(groups, value) || (demo && (value === "security" || value === "assistant"))) return "preferences";
+  if (!Object.hasOwn(groups, value) || (demo && (value === "security" || value === "integrations" || value === "assistant"))) return "preferences";
   return value as SettingsGroup;
 }
 

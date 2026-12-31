@@ -4,7 +4,7 @@ import {cashMetrics, categoryActual, netWorthMetrics, settingsV6} from "../lib/f
 import {csvEncode, download} from "../lib/files";
 import {auditWorkbook} from "../lib/reports";
 import {accountName, Panel, Stats, Table, type FeatureProps} from "./feature-ui";
-import {exportLedgerToGoogleSheet, googleWorkspaceAvailable} from "../lib/google-workspace";
+import {exportLedgerToGoogleSheet, exportReportToGoogleDoc, googleWorkspaceAvailable} from "../lib/google-workspace";
 import {Icon} from "./icons";
 
 export function ReportView({ledger, month, asOf}: FeatureProps) {
@@ -60,10 +60,30 @@ export function ReportView({ledger, month, asOf}: FeatureProps) {
             setExportMessage(error instanceof Error ? error.message : "Could not export to Google Sheets.");
           } finally {setSheetBusy(false);}
         }}><span className="atlas-settings-icon" data-tone="emerald"><Icon name="external" /></span><div><strong>{sheetBusy ? "Creating Sheet…" : "Export to Google Sheets"}</strong><small>Summary, transactions &amp; GOOGLEFINANCE</small></div></button>}
+        {googleWorkspaceAvailable() && <GoogleDocsExportCard ledger={ledger} month={month} asOf={asOf} onStatus={(msg, url) => {setExportMessage(msg);if (url) setSheetUrl(url);}} />}
       </div>
-      {exportMessage && <p className="muted" role="status">{exportMessage} {sheetUrl && <a href={sheetUrl} target="_blank" rel="noopener noreferrer">Open Google Sheet</a>}</p>}
+      {exportMessage && <p className="muted" role="status">{exportMessage} {sheetUrl && <a href={sheetUrl} target="_blank" rel="noopener noreferrer">{sheetUrl.includes("/document/") ? "Open Google Doc" : "Open Google Sheet"}</a>}</p>}
       <Table headers={["When", "Change"]}>{rows(cfg.auditTrail).slice(-15).reverse().map((item, i) => <tr key={field(item, "id") || i}><td>{field(item, "at")}</td><td>{field(item, "changes")}</td></tr>)}</Table>
     </Panel>
     </div>
   </div>;
+}
+
+function GoogleDocsExportCard({ledger, month, asOf, onStatus}: {
+  ledger: FeatureProps["ledger"];
+  month: string;
+  asOf: string;
+  onStatus: (message: string, url?: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  return <button type="button" className="atlas-export-card" disabled={busy} onClick={async () => {
+    setBusy(true);
+    onStatus("", "");
+    try {
+      const res = await exportReportToGoogleDoc(ledger, month, asOf, AbortSignal.timeout(45_000));
+      onStatus(`Exported report to Google Docs (${res.email || "Google"}).`, res.documentUrl);
+    } catch (error) {
+      onStatus(error instanceof Error ? error.message : "Could not export to Google Docs.");
+    } finally {setBusy(false);}
+  }}><span className="atlas-settings-icon" data-tone="sky"><Icon name="file" /></span><div><strong>{busy ? "Creating Doc…" : "Export to Google Docs"}</strong><small>Monthly financial health &amp; tax report</small></div></button>;
 }

@@ -11,7 +11,8 @@ export type TransactionDraft = {
   note: string;
 };
 
-export type AssistantDraft = TransactionDraft | {kind: "reminder"; title: string; date: string};
+export type WorkspaceActionKind = "calendarSync" | "tasksSync" | "sheetsExport" | "docsExport" | "driveBackup" | "gmailScan";
+export type AssistantDraft = TransactionDraft | {kind: "reminder"; title: string; date: string} | {kind: "workspace"; action: WorkspaceActionKind; summary: string};
 export type AssistantAction = AssistantDraft | {kind: "help"; message: string};
 
 const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -98,6 +99,17 @@ const kinds: Record<string, EntryKind | ""> = {
 
 export function parseAssistantAction(question: string, ledger: Ledger, asOf: string): AssistantAction | null {
   const request = trimText(question.trim().replace(/^(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?/i, ""));
+  const workspaceMatch: [RegExp, WorkspaceActionKind, string][] = [
+    [/^(?:sync|export|push|add)\b.*\bgoogle calendar\b/i, "calendarSync", "Sync upcoming bills, EMIs, policies, and personal reminders into your dedicated Finance Atlas Google Calendar."],
+    [/^(?:sync|export|push|add|create)\b.*\bgoogle tasks?\b/i, "tasksSync", "Sync upcoming dues, personal reminders, and Ledger Doctor follow-ups into Google Tasks."],
+    [/^(?:export|create|generate|open)\b.*\bgoogle sheets?\b/i, "sheetsExport", "Export monthly summary, category budgets, transactions, loans & EMIs, credit cards, and holdings to Google Sheets."],
+    [/^(?:export|create|generate|write|draft)\b.*\bgoogle docs?\b/i, "docsExport", "Create a formatted monthly financial health and tax summary document in Google Docs."],
+    [/^(?:back\s*up|backup|upload|save)\b.*\bgoogle drive\b/i, "driveBackup", "Encrypt and upload your ledger backup snapshot to Google Drive."],
+    [/^(?:scan|check|fetch|import)\b.*\bgmail\b/i, "gmailScan", "Scan recent Gmail bank alerts and statement attachments locally for review."],
+  ];
+  for (const [pattern, action, summary] of workspaceMatch) {
+    if (pattern.test(request)) return {kind: "workspace", action, summary};
+  }
   const reminder = request.match(/^(?:remind\s+me\b|(?:add|set|create|schedule)\s+(?:(?:an?|new|custom|recurring)\s+)*reminder\b)\s*(?:(?:to|for|about)\s+|:\s*)?(.*)$/i);
   if (reminder) {
     if (/\brecurring reminder\b|\bevery\s+(?:\d+\s+)?(?:day|week|month|quarter|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b|\b(?:daily|weekly|monthly|quarterly|yearly)(?=\s+(?:at|starting|on)\b|$)/i.test(request))

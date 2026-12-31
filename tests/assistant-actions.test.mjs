@@ -80,3 +80,13 @@ test("multi-thread conversation memory migrates legacy threads and switches/remo
   assert.equal(afterRemove.threads?.length, 1);
   assert.equal(afterRemove.turns[0].text, "Plan trip budget");
 });
+
+test("drafts approval-gated Google Workspace actions while leaving Workspace questions as Q&A", () => {
+  assert.deepEqual(parseAssistantAction("Can you sync upcoming bills to Google Calendar?", ledger, asOf)?.action, "calendarSync");
+  assert.deepEqual(parseAssistantAction("Sync follow-ups to Google Tasks", ledger, asOf)?.action, "tasksSync");
+  assert.deepEqual(parseAssistantAction("Export my monthly report to Google Sheets", ledger, asOf)?.action, "sheetsExport");
+  assert.deepEqual(parseAssistantAction("Generate a summary in Google Docs", ledger, asOf)?.action, "docsExport");
+  assert.deepEqual(parseAssistantAction("Back up my encrypted vault to Google Drive", ledger, asOf)?.action, "driveBackup");
+  assert.deepEqual(parseAssistantAction("Scan my Gmail for recent bank alerts", ledger, asOf)?.action, "gmailScan");
+  assert.equal(parseAssistantAction("How does Gmail sync work?", ledger, asOf), null);
+});

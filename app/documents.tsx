@@ -3,6 +3,7 @@ import {decodeStatementFile, detectStatementAccount, download, importStatement, 
 import {merchantKey, readPdf, rowKey, statementDraft, type DocumentKind} from "../lib/documents";
 import {rememberedCollections, suggestedCollection} from "../lib/finance-answers";
 import {field, minor, money, row, rows} from "../lib/ledger";
+import {downloadGmailAttachment, fetchGmailBankAlerts, googleWorkspaceAvailable, type GmailAttachmentMeta} from "../lib/google-workspace";
 import {commitDeviceUpdate, deviceRecord} from "../lib/vault";
 import type {FeatureProps} from "./feature-ui";
 import {FileIntake, PdfUnlock} from "./file-intake";
@@ -31,6 +32,9 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
   const [closing, setClosing] = useState("");
   const [approved, setApproved] = useState<string[]>([]);
   const [acceptedCollections, setAcceptedCollections] = useState<Record<string, string>>({});
+  const [gmailAttachments, setGmailAttachments] = useState<GmailAttachmentMeta[]>([]);
+  const [gmailScanning, setGmailScanning] = useState(false);
+  const gmailEnabled = googleWorkspaceAvailable() && row(ledger.settings.integrations).gmailSync !== false;
   const collections = useMemo(() => rememberedCollections(ledger), [ledger]);
   useEffect(() => {
     alive.current = true;
@@ -157,6 +161,51 @@ export function DocumentsView({ledger, save, asOf, busy, vaultKey, scope, onRefe
     })), null, 2))}>Export document index</button></div>
     <FileIntake label="Add financial documents" accept=".pdf,.csv,.tsv,.txt" format="Drop up to 10 files here · PDF, CSV, TSV or TXT · 12 MB each"
       disabled={working || busy} multiple onFiles={files => void upload(files)} onError={setMessage} />
+    {gmailEnabled && <div className="stack">
+      <div className="button-row">
+        <button type="button" disabled={working || busy || gmailScanning} onClick={async () => {
+          setGmailScanning(true);setMessage("");
+          try {
+            const res = await fetchGmailBankAlerts(AbortSignal.timeout(45_000));
+            if (!alive.current) return;
+            setGmailAttachments(res.attachments);
+            setMessage(res.attachments.length
+              ? `Found ${res.attachments.length} statement attachment(s) in ${res.email || "Gmail"}. Choose one to import locally.`
+              : `No PDF, CSV, TSV, or TXT statement attachments found in recent emails (${res.email || "Gmail"}).`);
+          } catch (err) {
+            if (alive.current) setMessage(err instanceof Error ? err.message : "Could not scan Gmail attachments.");
+          } finally {
+            if (alive.current) setGmailScanning(false);
+          }
+        }}>
+          <Icon name="mail" /><span>{gmailScanning ? "Scanning Gmail…" : "Fetch statements from Gmail"}</span>
+        </button>
+      </div>
+      {gmailAttachments.length > 0 && <ul className="attention-items">
+        {gmailAttachments.map(att => <li key={`${att.messageId}:${att.attachmentId}`} className="atlas-brief-item">
+          <div>
+            <strong>{att.filename}</strong>
+            <p className="muted">{att.subject}{att.receivedAt ? ` · ${att.receivedAt.slice(0, 10)}` : ""}</p>
+          </div>
+          <button type="button" disabled={working || busy || gmailScanning} onClick={async () => {
+            setGmailScanning(true);setMessage("");
+            try {
+              const file = await downloadGmailAttachment(att, AbortSignal.timeout(45_000));
+              if (!alive.current) return;
+              setGmailScanning(false);
+              await upload([file]);
+            } catch (err) {
+              if (alive.current) {
+                setMessage(err instanceof Error ? err.message : "Could not download Gmail attachment.");
+                setGmailScanning(false);
+              }
+            }
+          }}>
+            <Icon name="download" /><span>Import statement</span>
+          </button>
+        </li>)}
+      </ul>}
+    </div>}
     <fieldset disabled={working || busy} className="atlas-intake-options"><label>Document type<select value={kind} onChange={event => setKind(event.target.value as DocumentKind)}>
       {kinds.map(value => <option key={value}>{value}</option>)}</select></label>
       {kind === "Statement" && <label>Statement account<select value={account} onChange={event => setAccount(event.target.value)}>

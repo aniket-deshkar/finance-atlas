@@ -13,7 +13,7 @@ import {
 } from "../lib/finance";
 import { accountName, amount, Check, dateText, Editor, Input, Panel, PaymentEditor, Select, Stats, Table, value, type FeatureProps } from "./feature-ui";
 import {buildCalendarIcs, buildUpiIntentUri, defaultUpiVpa} from "../lib/ics";
-import {googleWorkspaceAvailable, syncLedgerToGoogleCalendar} from "../lib/google-workspace";
+import {googleWorkspaceAvailable, syncFollowupsToGoogleTasks, syncLedgerToGoogleCalendar} from "../lib/google-workspace";
 import {deriveBudgetPlan, evaluateScenario, expiryRadar, safeToSpendSummary, sinkingFundMonthly, subscriptionInsights, variableIncomeSummary, weeklyRecapSummary, type ScenarioInput} from "../lib/intelligence";
 import {download} from "../lib/files";
 import { InstitutionMark } from "./accounts";
@@ -435,12 +435,23 @@ export function CalendarView(props: FeatureProps) {
         {googleWorkspaceAvailable() && <button type="button" disabled={calendarSyncing} onClick={async () => {
           setCalendarSyncing(true);setCalendarSyncStatus("");
           try {
-            const res = await syncLedgerToGoogleCalendar(ledger, asOf, {hideAmounts: hideIcsAmounts}, AbortSignal.timeout(45_000));
+            const offsetsRaw = row(ledger.settings.integrations).calendarReminderOffsets;
+            const reminderOffsetsDays = Array.isArray(offsetsRaw) ? offsetsRaw.map(Number) : undefined;
+            const res = await syncLedgerToGoogleCalendar(ledger, asOf, {hideAmounts: hideIcsAmounts, reminderOffsetsDays}, AbortSignal.timeout(45_000));
             setCalendarSyncStatus(`Synced ${res.created} new, ${res.updated} updated to Finance Atlas calendar (${res.email || "Google"}).`);
           } catch (err) {
             setCalendarSyncStatus(err instanceof Error ? err.message : "Google Calendar sync failed.");
           } finally {setCalendarSyncing(false);}
         }}><Icon name="schedule" /><span>{calendarSyncing ? "Syncing…" : "Sync Google Calendar"}</span></button>}
+        {googleWorkspaceAvailable() && <button type="button" disabled={calendarSyncing} onClick={async () => {
+          setCalendarSyncing(true);setCalendarSyncStatus("");
+          try {
+            const res = await syncFollowupsToGoogleTasks(ledger, asOf, {hideAmounts: hideIcsAmounts}, AbortSignal.timeout(45_000));
+            setCalendarSyncStatus(`Synced ${res.created} new, ${res.updated} updated task(s) to Google Tasks (${res.email || "Google"}).`);
+          } catch (err) {
+            setCalendarSyncStatus(err instanceof Error ? err.message : "Google Tasks sync failed.");
+          } finally {setCalendarSyncing(false);}
+        }}><Icon name="check" /><span>{calendarSyncing ? "Syncing…" : "Sync Google Tasks"}</span></button>}
       </div>}>{calendarSyncStatus && <p className="muted" role="status">{calendarSyncStatus}</p>}<div className="atlas-explore-toolbar"><SlidingTabs
         variant="capsule"
         label="Calendar event status"

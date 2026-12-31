@@ -3,7 +3,7 @@ import {useEffect, useState} from "react";
 import {parseFinancialAlert, type AlertSuggestion} from "../lib/alert-parser";
 import {isAndroid, readAndroidMessages} from "../lib/android";
 import {mapTransactionMessage, type MessageDraft} from "../lib/message-import";
-import {fetchGmailBankAlerts, googleWorkspaceAvailable} from "../lib/google-workspace";
+import {downloadGmailAttachment, fetchGmailBankAlerts, googleWorkspaceAvailable, type GmailAttachmentMeta} from "../lib/google-workspace";
 import {kinds, minor, money} from "../lib/ledger";
 import {Icon} from "./icons";
 
@@ -12,6 +12,7 @@ export function AlertReview({useSuggestion, recorded}: {useSuggestion: (value: A
   const [drafts, setDrafts] = useState<MessageDraft[]>([]), [status, setStatus] = useState("");
   const [inbox, setInbox] = useState(false), [working, setWorking] = useState(false);
   useEffect(() => {if (isAndroid()) void readAndroidMessages("messageInfo").then(result => setInbox(result.inbox)).catch(() => {});}, []);
+  const [attachments, setAttachments] = useState<GmailAttachmentMeta[]>([]);
   async function load(action: "sharedMessage" | "scanInbox") {
     setWorking(true);setStatus("");setError("");setDrafts([]);
     try {
@@ -24,14 +25,15 @@ export function AlertReview({useSuggestion, recorded}: {useSuggestion: (value: A
     finally {setWorking(false);}
   }
   async function loadGmail() {
-    setWorking(true);setStatus("");setError("");setDrafts([]);
+    setWorking(true);setStatus("");setError("");setDrafts([]);setAttachments([]);
     try {
       const result = await fetchGmailBankAlerts(AbortSignal.timeout(45_000));
       const parsed = (await Promise.all(result.messages.map(mapTransactionMessage))).filter((draft): draft is MessageDraft => Boolean(draft));
       const unique = [...new Map(parsed.map(draft => [draft.fingerprint, draft])).values()].filter(draft => !recorded.includes(draft.fingerprint));
       setDrafts(unique);
-      setStatus(unique.length
-        ? `${unique.length} ${unique.length === 1 ? "alert" : "alerts"} ready from ${result.email || "Gmail"}.`
+      setAttachments(result.attachments ?? []);
+      setStatus(unique.length || (result.attachments?.length ?? 0) > 0
+        ? `Found ${unique.length} alert(s) and ${result.attachments?.length ?? 0} statement attachment(s) from ${result.email || "Gmail"}.`
         : `No new supported transaction alerts found in ${result.email || "Gmail"}.`);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : "Could not read Gmail transaction alerts.");
@@ -52,6 +54,23 @@ export function AlertReview({useSuggestion, recorded}: {useSuggestion: (value: A
     {drafts.map(draft => <div className="statement-review" key={draft.fingerprint}><strong>{kinds[draft.type || "expense"]} · {money(minor(Number(draft.amount)))}</strong>
       <p>{draft.date || "Choose date"}{draft.dateFromInbox && " (Alert receipt date)"}{draft.accountHint && " · Ending " + draft.accountHint}</p>
       <button type="button" onClick={() => useSuggestion(draft)}>Review transaction</button></div>)}
+    {attachments.map(att => <div className="statement-review" key={`${att.messageId}:${att.attachmentId}`}>
+      <strong>Statement · {att.filename}</strong>
+      <p>{att.subject}{att.receivedAt ? ` · ${att.receivedAt.slice(0, 10)}` : ""}</p>
+      <button type="button" disabled={working} onClick={async () => {
+        setWorking(true);setError("");
+        try {
+          const file = await downloadGmailAttachment(att, AbortSignal.timeout(45_000));
+          const url = URL.createObjectURL(file);
+          const link = document.createElement("a");
+          link.href = url;link.download = file.name;link.click();
+          URL.revokeObjectURL(url);
+          setStatus(`Downloaded ${file.name}. Open Documents or Reconciliation to import and parse it locally.`);
+        } catch (problem) {
+          setError(problem instanceof Error ? problem.message : "Could not download attachment.");
+        } finally {setWorking(false);}
+      }}>Download statement</button>
+    </div>)}
     <p className="muted">Paste one transaction alert to review it on this device.</p>
     <label>Alert text<textarea value={text} maxLength={8000} rows={4} onChange={event => {setText(event.target.value);setSuggestion(null);setError("");}} /></label>
     <div className="button-row section-gap"><button type="button" disabled={working} onClick={async () => {

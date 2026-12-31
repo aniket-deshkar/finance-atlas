@@ -25,7 +25,7 @@ function parseUpdate(body) {
   return { expectedRevision, envelope: {version, revision, salt, iv, ciphertext} };
 }
 
-export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAnyUser = false, verifyToken, storage, cloud, assistant, market, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision, allowedOrigins = [] }) {
+export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAnyUser = false, verifyToken, verifyAppCheck, requireAppCheck = false, configFlags = {}, storage, cloud, assistant, market, rateLimitEnabled = true, rateLimitStore, auditLog, releaseRevision, allowedOrigins = [] }) {
   if ((!allowAnyUser && !ownerUid && !allowedUids?.size && !allowedEmails?.size) || !verifyToken || !storage) throw new Error("Configure the owner identity and encrypted vault store.");
   if (rateLimitEnabled && !rateLimitStore) throw new Error("Configure the shared API rate-limit store.");
   const app = Fastify({bodyLimit: 710_000, requestTimeout: 40_000, logger: false, requestIdHeader: false, genReqId: () => randomUUID()});
@@ -51,7 +51,7 @@ export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAny
       reply.header("Access-Control-Allow-Origin", origin).header("Vary", "Origin");
       if (request.method === "OPTIONS") {
         return reply.header("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS")
-          .header("Access-Control-Allow-Headers", "authorization, content-type, x-atlas-base, x-atlas-salt, x-atlas-iv")
+          .header("Access-Control-Allow-Headers", "authorization, content-type, x-atlas-base, x-atlas-salt, x-atlas-iv, x-firebase-appcheck")
           .code(204).send();
       }
     }
@@ -67,6 +67,19 @@ export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAny
   const health = async () => ({status: "ok", ...(releaseRevision ? {revision: releaseRevision} : {})});
   app.get("/health", {config: {rateLimit: false}}, health);
   app.get("/healthz", {config: {rateLimit: false}}, health);
+  app.get("/v1/config", {config: {rateLimit: false}}, async () => ({
+    ok: true,
+    ...(releaseRevision ? {revision: releaseRevision} : {}),
+    features: {
+      ai: Boolean(assistant),
+      market: Boolean(market),
+      sync: Boolean(cloud?.sync),
+      recovery: Boolean(cloud?.recovery),
+      pairing: Boolean(cloud?.pairing),
+      appCheckRequired: Boolean(requireAppCheck && verifyAppCheck),
+      ...configFlags,
+    },
+  }));
 
   async function owner(request, reply) {
     const match = /^Bearer ([A-Za-z0-9_.-]{20,8192})$/.exec(request.headers.authorization ?? "");
@@ -93,6 +106,12 @@ export async function createApi({ ownerUid, allowedUids, allowedEmails, allowAny
       } else if (!ownerMatches) {
         return reply.code(403).send({error: "Vault access is restricted."});
       }
+    }
+    if (requireAppCheck && verifyAppCheck) {
+      const token = typeof request.headers["x-firebase-appcheck"] === "string" ? request.headers["x-firebase-appcheck"].trim() : "";
+      if (!token) return reply.code(401).send({code: "app_check_required", error: "App Check verification is required."});
+      try { await verifyAppCheck(token); }
+      catch { return reply.code(401).send({code: "app_check_invalid", error: "App Check verification failed."}); }
     }
     request.userUid = uid;
   }

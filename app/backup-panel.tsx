@@ -8,7 +8,10 @@ import {
   deviceBackupLimit, exportDeviceRecords, openEncryptedBackup, restoreDeviceRecords,
   serializeEnvelope, snapshots, type Envelope
 } from "../lib/vault";
-import {downloadDriveBackup, googleWorkspaceAvailable, listDriveBackups, uploadDriveBackup, type DriveBackupFile} from "../lib/google-workspace";
+import {
+  downloadDriveBackup, googleWorkspaceAvailable, listDriveBackups, openGoogleDrivePicker, uploadDriveBackup,
+  type DriveBackupFile, type DriveBackupLocation
+} from "../lib/google-workspace";
 import {Icon} from "./icons";
 
 type Props = {
@@ -131,39 +134,142 @@ export function BackupPanel({envelope, vaultKey, busy, asOf, replace, focusResto
         <Icon name="download" />{day}
       </button>)}
     </details>
-    {googleWorkspaceAvailable() && <details className="settings-disclosure">
-      <summary>Google Drive encrypted backup (appDataFolder) <Icon name="down" /></summary>
-      <p className="muted">Stores AES-256-GCM encrypted snapshots inside your hidden Google Drive app folder. You still need your vault passphrase to restore them.</p>
-      <div className="button-row">
-        <button type="button" disabled={disabled} onClick={() => void run(async signal => {
-          const uploaded = await uploadDriveBackup("Atlas-ledger-" + asOf + ".atlasenc", serializeEnvelope(envelope), signal);
-          let libraryUploaded = false;
-          try {
-            const devData = await exportDeviceRecords(envelope.salt, vaultKey);
-            await uploadDriveBackup("Atlas-library-" + asOf + ".atlasdevice", devData, signal);
-            libraryUploaded = true;
-          } catch { /* Empty device library is expected when no documents/chat exist yet. */ }
-          const listed = await listDriveBackups(signal);
-          setDriveFiles(listed.files);
-          setStatus(`Saved encrypted ledger${libraryUploaded ? " + device library" : ""} to Google Drive (${uploaded.email || "Google"}).`);
-        })}><Icon name="shield" /><span>Back up to Google Drive</span></button>
-        <button type="button" disabled={disabled} onClick={() => void run(async signal => {
-          const listed = await listDriveBackups(signal);
-          setDriveFiles(listed.files);
-          setStatus(listed.files.length ? `Found ${listed.files.length} Drive backups (${listed.email || "Google"}).` : "No backups in Google Drive appDataFolder yet.");
-        })}><Icon name="refresh" /><span>List Drive backups</span></button>
-      </div>
-      {driveFiles.length > 0 && <div className="atlas-security-list">
-        {driveFiles.map(file => <div className="atlas-security-subitem" key={file.id}>
-          <span><strong>{file.name}</strong> · {new Date(file.modifiedTime).toLocaleDateString("en-IN")}</span>
-          <button type="button" disabled={disabled} onClick={() => void run(async signal => {
-            const text = await downloadDriveBackup(file.id, signal);
-            download(file.name, text);
-          })}><Icon name="download" /><span>Download</span></button>
-        </div>)}
-      </div>}
-    </details>}
+    {googleWorkspaceAvailable() && <DriveBackupSection
+      envelope={envelope}
+      vaultKey={vaultKey}
+      asOf={asOf}
+      disabled={disabled}
+      driveFiles={driveFiles}
+      setDriveFiles={setDriveFiles}
+      run={run}
+      setStatus={setStatus}
+      onPreviewLedger={ledger => setPreview({ledger, revision: envelope.revision})}
+    />}
     {problem && <p className="error" role="alert">{problem}</p>}
     {(status || working) && <p role="status">{working ? "Working…" : status}</p>}
   </section>;
+}
+
+function DriveBackupSection({envelope, vaultKey, asOf, disabled, driveFiles, setDriveFiles, run, setStatus, onPreviewLedger}: {
+  envelope: Envelope;
+  vaultKey: CryptoKey;
+  asOf: string;
+  disabled: boolean;
+  driveFiles: DriveBackupFile[];
+  setDriveFiles: (files: DriveBackupFile[]) => void;
+  run: (task: (signal: AbortSignal) => Promise<void>) => Promise<void>;
+  setStatus: (status: string) => void;
+  onPreviewLedger: (ledger: Ledger) => void;
+}) {
+  const [location, setLocation] = useState<DriveBackupLocation>("appdata");
+  const [staged, setStaged] = useState<{name: string; content: string} | null>(null);
+  const [passphrase, setPassphrase] = useState("");
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreProblem, setRestoreProblem] = useState("");
+
+  async function applyDriveRestore() {
+    if (!staged) return;
+    setRestoreBusy(true);
+    setRestoreProblem("");
+    try {
+      if (/\.atlasdevice$/i.test(staged.name)) {
+        if (!passphrase) throw Error("Enter the passphrase used when saving the library.");
+        const count = await restoreDeviceRecords(staged.content, passphrase, envelope, vaultKey, AbortSignal.timeout(45_000));
+        window.dispatchEvent(new Event("atlas-device-library-restored"));
+        window.dispatchEvent(new Event("atlas-documents-changed"));
+        setStatus(count + " device records restored from Drive.");
+        setStaged(null);
+        setPassphrase("");
+        return;
+      }
+      const parsed = /\.json$/i.test(staged.name) && !passphrase
+        ? importLedger(JSON.parse(staged.content))
+        : await openEncryptedBackup(staged.content, passphrase);
+      onPreviewLedger(validateFinance(parsed, asOf));
+      setStatus(`Loaded ${staged.name} into the restore preview above. Review and confirm replacement.`);
+      setStaged(null);
+      setPassphrase("");
+    } catch (err) {
+      setRestoreProblem(err instanceof Error ? err.message : "Could not unlock Drive backup.");
+    } finally {
+      setRestoreBusy(false);
+    }
+  }
+
+  return <details className="settings-disclosure">
+    <summary>Google Drive encrypted backup (appDataFolder &amp; Picker) <Icon name="down" /></summary>
+    <p className="muted">Stores AES-256-GCM encrypted snapshots inside your hidden Google Drive app folder (`drive.appdata`) or visible &ldquo;Finance Atlas Backups&rdquo; folder (`drive.file`). You still need your vault passphrase to restore them.</p>
+    <div className="filter-row">
+      <label>Drive storage location
+        <select value={location} disabled={disabled || restoreBusy} onChange={e => {
+          setLocation(e.target.value as DriveBackupLocation);
+          setDriveFiles([]);
+        }}>
+          <option value="appdata">Hidden app data folder (drive.appdata)</option>
+          <option value="folder">Visible &quot;Finance Atlas Backups&quot; folder (drive.file)</option>
+        </select>
+      </label>
+    </div>
+    <div className="button-row">
+      <button type="button" disabled={disabled || restoreBusy} onClick={() => void run(async signal => {
+        const uploaded = await uploadDriveBackup("Atlas-ledger-" + asOf + ".atlasenc", serializeEnvelope(envelope), {location}, signal);
+        let libraryUploaded = false;
+        try {
+          const devData = await exportDeviceRecords(envelope.salt, vaultKey);
+          await uploadDriveBackup("Atlas-library-" + asOf + ".atlasdevice", devData, {location}, signal);
+          libraryUploaded = true;
+        } catch { /* Empty device library is expected when no documents/chat exist yet. */ }
+        const listed = await listDriveBackups({location}, signal);
+        setDriveFiles(listed.files);
+        setStatus(`Saved encrypted ledger${libraryUploaded ? " + device library" : ""} to Google Drive (${location === "folder" ? "Finance Atlas Backups" : "appDataFolder"}, ${uploaded.email || "Google"}).`);
+      })}><Icon name="shield" /><span>Back up to Google Drive</span></button>
+      <button type="button" disabled={disabled || restoreBusy} onClick={() => void run(async signal => {
+        const listed = await listDriveBackups({location}, signal);
+        setDriveFiles(listed.files);
+        setStatus(listed.files.length ? `Found ${listed.files.length} Drive backup(s) (${listed.email || "Google"}).` : `No backups in ${location === "folder" ? "Finance Atlas Backups" : "appDataFolder"} yet.`);
+      })}><Icon name="refresh" /><span>List Drive backups</span></button>
+      <button type="button" disabled={disabled || restoreBusy} onClick={() => void run(async signal => {
+        const picked = await openGoogleDrivePicker(signal);
+        if (!picked) {
+          setStatus("Google Drive Picker cancelled.");
+          return;
+        }
+        setStaged({name: picked.name, content: picked.content});
+        setPassphrase("");
+        setRestoreProblem("");
+        setStatus(`Loaded ${picked.name} from Google Drive Picker (${picked.email || "Google"}). Enter passphrase below to preview.`);
+      })}><Icon name="file" /><span>Pick from Drive</span></button>
+    </div>
+    {driveFiles.length > 0 && <div className="atlas-security-list">
+      {driveFiles.map(file => <div className="atlas-security-subitem" key={file.id}>
+        <span><strong>{file.name}</strong> · {new Date(file.modifiedTime).toLocaleDateString("en-IN")}</span>
+        <div className="button-row">
+          <button type="button" disabled={disabled || restoreBusy} onClick={() => void run(async signal => {
+            const text = await downloadDriveBackup(file.id, {location}, signal);
+            setStaged({name: file.name, content: text});
+            setPassphrase("");
+            setRestoreProblem("");
+            setStatus(`Loaded ${file.name} from Google Drive. Enter passphrase below to preview.`);
+          })}><Icon name="unlock" /><span>Load into restore</span></button>
+          <button type="button" disabled={disabled || restoreBusy} onClick={() => void run(async signal => {
+            const text = await downloadDriveBackup(file.id, {location}, signal);
+            download(file.name, text);
+          })}><Icon name="download" /><span>Download</span></button>
+        </div>
+      </div>)}
+    </div>}
+    {staged && <div className="atlas-restore-preview">
+      <strong>Restore Drive snapshot: {staged.name}</strong>
+      <label>Original backup passphrase
+        <input type="password" autoComplete="off" value={passphrase} disabled={restoreBusy} onChange={e => setPassphrase(e.target.value)} />
+      </label>
+      <div className="button-row">
+        <button type="button" className="primary" disabled={restoreBusy} onClick={() => void applyDriveRestore()}>
+          {/\.atlasdevice$/i.test(staged.name) ? "Restore into empty library" : "Decrypt & preview ledger"}
+        </button>
+        <button type="button" disabled={restoreBusy} onClick={() => {setStaged(null);setPassphrase("");setRestoreProblem("");}}>Cancel</button>
+      </div>
+      {restoreProblem && <p className="error" role="alert">{restoreProblem}</p>}
+    </div>}
+  </details>;
 }

@@ -327,3 +327,50 @@ test("createUsage scopes AI budget and runs to the GCP project deployment across
   assert.equal(summary.used, 6000);
   assert.equal(summary.runs.length, 2);
 });
+
+test("/v1/config exposes feature flags and requireAppCheck enforces X-Firebase-AppCheck header when enabled", async t => {
+  const app = await createApi({
+    ownerUid: "owner",
+    verifyToken: async () => ({uid: "owner"}),
+    verifyAppCheck: async token => {
+      if (token !== "valid-appcheck-token") throw Error("Invalid App Check token");
+      return {appId: "app-1"};
+    },
+    requireAppCheck: true,
+    configFlags: {multiUser: true},
+    storage: {read: async () => null},
+    rateLimitEnabled: false,
+    cloud: {
+      sync: {head: async () => null, read: async () => null, put: async () => ({status: "saved"})},
+      recovery: {read: async () => null, save: async () => {}, remove: async () => {}, claim: async () => ({status: "missing"})},
+    },
+  });
+  t.after(() => app.close());
+
+  const cfg = await app.inject({url: "/v1/config"});
+  assert.equal(cfg.statusCode, 200);
+  assert.deepEqual(cfg.json(), {
+    ok: true,
+    features: {
+      ai: false,
+      market: false,
+      sync: true,
+      recovery: true,
+      pairing: false,
+      appCheckRequired: true,
+      multiUser: true,
+    },
+  });
+
+  const missingHeader = await app.inject({url: "/v1/sync/head", headers: owner});
+  assert.equal(missingHeader.statusCode, 401);
+  assert.equal(missingHeader.json().code, "app_check_required");
+
+  const invalidHeader = await app.inject({url: "/v1/sync/head", headers: {...owner, "x-firebase-appcheck": "bad"}});
+  assert.equal(invalidHeader.statusCode, 401);
+  assert.equal(invalidHeader.json().code, "app_check_invalid");
+
+  const validHeader = await app.inject({url: "/v1/sync/head", headers: {...owner, "x-firebase-appcheck": "valid-appcheck-token"}});
+  assert.equal(validHeader.statusCode, 200);
+  assert.deepEqual(validHeader.json(), {head: null});
+});

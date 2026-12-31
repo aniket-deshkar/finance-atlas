@@ -163,6 +163,27 @@ export function watchCloudConnection(listener: (connected: boolean, user: CloudI
   return () => {closed = true;stop?.();};
 }
 
+const appCheckSiteKey = process.env.NEXT_PUBLIC_FIREBASE_APP_CHECK_KEY || "";
+let appCheckPromise: Promise<string | null> | null = null;
+
+async function resolveOptionalAppCheckToken(app: Parameters<typeof import("firebase/app-check").initializeAppCheck>[0]): Promise<string | null> {
+  if (!appCheckSiteKey || typeof window === "undefined") return null;
+  if (!appCheckPromise) {
+    appCheckPromise = (async () => {
+      const {initializeAppCheck, ReCaptchaV3Provider, getToken} = await import("firebase/app-check");
+      const instance = initializeAppCheck(app, {
+        provider: new ReCaptchaV3Provider(appCheckSiteKey),
+        isTokenAutoRefreshEnabled: true,
+      });
+      const result = await getToken(instance, false);
+      return result.token || null;
+    })().catch(() => null);
+  }
+  const token = await appCheckPromise;
+  if (!token) appCheckPromise = null;
+  return token;
+}
+
 export function json(body: unknown, signal?: AbortSignal): RequestInit {
   return {method: "POST", signal, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
 }
@@ -178,6 +199,8 @@ export async function cloudFetch(path: string, init: RequestInit = {}, authorize
     const user = client.currentUser;
     if (!user) throw Error("Sign in with Google first.");
     headers.set("Authorization", "Bearer " + await user.getIdToken());
+    const appCheckToken = await resolveOptionalAppCheckToken(client.app);
+    if (appCheckToken) headers.set("X-Firebase-AppCheck", appCheckToken);
     init.signal?.throwIfAborted();
   }
   return fetch(apiOrigin() + path, {...init, headers, cache: "no-store", credentials: "omit", redirect: "error"});

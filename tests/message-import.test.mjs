@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {blank} from "../lib/ledger.ts";
 import {mapTransactionMessage, matchingMessageAccount, recordMessage, recordedMessageFingerprints} from "../lib/message-import.ts";
-import {extractGmailMessageText} from "../lib/google-workspace.ts";
+import {extractGmailAttachments, extractGmailMessageText} from "../lib/google-workspace.ts";
 
 test("maps synthetic Indian account and card alerts, excludes balances and distinguishes refunds", async () => {
   const hdfc = await mapTransactionMessage({body:"Rs. 1,240.00 spent on HDFC Bank Card XX0427 at Example Cafe on 26-Nov-26. Avl limit INR 9,400.20."});
@@ -57,4 +57,22 @@ test("extracts base64url Gmail alert text for transaction parsing", async () => 
   const parsed = await mapTransactionMessage({body: text});
   assert.equal(parsed?.amount, "450.00");
   assert.equal(parsed?.accountHint, "1234");
+});
+
+test("extracts safe PDF/CSV statement attachment metadata and skips oversized or unsupported parts", () => {
+  const attachments = extractGmailAttachments({
+    mimeType: "multipart/mixed",
+    parts: [
+      {filename: "HDFC_Statement_Dec2026.pdf", mimeType: "application/pdf", body: {attachmentId: "att-1", size: 245_000}},
+      {filename: "tx.csv", mimeType: "text/csv", body: {attachmentId: "att-2", size: 4200}},
+      {filename: "malware.exe", mimeType: "application/octet-stream", body: {attachmentId: "att-3", size: 1000}},
+      {filename: "huge.pdf", mimeType: "application/pdf", body: {attachmentId: "att-4", size: 15_000_000}},
+    ],
+  }, {messageId: "msg-1", subject: "Monthly e-Statement", receivedAt: "2026-12-16T08:00:00.000Z"});
+
+  assert.equal(attachments.length, 2);
+  assert.equal(attachments[0].filename, "HDFC_Statement_Dec2026.pdf");
+  assert.equal(attachments[0].attachmentId, "att-1");
+  assert.equal(attachments[0].subject, "Monthly e-Statement");
+  assert.equal(attachments[1].filename, "tx.csv");
 });

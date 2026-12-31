@@ -36,7 +36,13 @@ import {matchingMessageAccount, recordedMessageFingerprints, recordMessage, type
 import {UiProvider} from "./ui-provider";
 import {Welcome} from "./welcome";
 import {BackupPanel} from "./backup-panel";
+import {IntegrationSettings} from "./integration-settings";
 import {SettingsLayout, settingsGroup, type SettingsGroup} from "./settings";
+import {
+  exportLedgerToGoogleSheet, exportReportToGoogleDoc, fetchGmailBankAlerts, googleWorkspaceAvailable,
+  syncFollowupsToGoogleTasks, syncLedgerToGoogleCalendar, uploadDriveBackup, type DriveBackupLocation
+} from "../lib/google-workspace";
+import {serializeEnvelope} from "../lib/vault";
 import {PageBrief} from "./page-brief";
 import {WorkspaceAtmosphere} from "./workspace-atmosphere";
 import {AnimatePresence, useReducedMotion} from "motion/react";
@@ -1366,6 +1372,7 @@ export default function Page() {
           preferences: (preferenceTheme === "system" ? "System" : darkTheme ? "Dark" : "Light") + " · " + (row(ledger.settings.reportingPeriod).mode === "salary" ? "Salary cycle" : "Calendar month"),
           security: "Google sign-in · " + (settings.idleLockMinutes ? "Lock after " + settings.idleLockMinutes + " min" : "Auto-lock off"),
           reminders: settings.reminders === false ? "Due reminders off" : "Due reminders on",
+          integrations: googleWorkspaceAvailable() ? "Calendar, Tasks, Drive, Gmail, Sheets, Docs" : "Requires cloud build",
           assistant: "Google AI, models and privacy"
         }}
         onSelect={section => {
@@ -1388,6 +1395,9 @@ export default function Page() {
           <div id="ledger-sync" tabIndex={-1} ref={setCloudMount} />
         </div>}
         {settingsSection === "reminders" && <div id="settings-reminders"><SettingsExtras {...featureProps} section="reminders" envelope={session.envelope} /></div>}
+        {!demoMode && settingsSection === "integrations" && <div id="settings-integrations">
+          <IntegrationSettings {...featureProps} envelope={session.envelope} onOpenSecurity={() => setSettingsSection("security")} onOpenDocuments={() => navigate("Documents")} />
+        </div>}
         {!demoMode && settingsSection === "assistant" && <div id="settings-assistant"><AssistantSettings {...featureProps} /></div>}
       </SettingsLayout>}
       {balanceAccount && <Editor title={"Confirm balance · " + balanceAccount.name} {...featureProps}
@@ -1466,6 +1476,71 @@ export default function Page() {
         <Input name="reminderTitle" label="Remind me to" initial={activeDraft.title} maxLength={120} />
         <Input name="reminderDate" label="On" type="date" initial={activeDraft.date} min={asOf} />
       </Editor>}
+      {!privacy && activeDraft?.kind === "workspace" && (() => {
+        const integrationsCfg = row(ledger.settings.integrations);
+        const actionsEnabled = integrationsCfg.assistantActions !== false;
+        const workspaceReady = googleWorkspaceAvailable() && actionsEnabled;
+        const actionLabels = {
+          calendarSync: "Sync to Google Calendar",
+          tasksSync: "Sync to Google Tasks",
+          sheetsExport: "Export Google Sheet",
+          docsExport: "Export Google Doc",
+          driveBackup: "Back up to Google Drive",
+          gmailScan: "Scan Gmail alerts",
+        } as const;
+        return <Editor title="Approve Google Workspace action" close={closeEntry} busy={busy} error={error}
+          submit={actionLabels[activeDraft.action]} onSave={async () => {
+            if (!googleWorkspaceAvailable()) {
+              setError("Google Workspace integrations require a cloud-configured build.");
+              return false;
+            }
+            if (!actionsEnabled) {
+              setError("Workspace assistant actions are disabled in Data & settings -> Integrations.");
+              return false;
+            }
+            try {
+              const signal = AbortSignal.timeout(45_000);
+              const hideAmounts = Boolean(row(ledger.settings.dailyV6).hideIcsAmounts);
+              if (activeDraft.action === "calendarSync") {
+                const offsets = Array.isArray(integrationsCfg.calendarReminderOffsets)
+                  ? (integrationsCfg.calendarReminderOffsets as unknown[]).map(Number)
+                  : undefined;
+                const res = await syncLedgerToGoogleCalendar(ledger, asOf, {hideAmounts, reminderOffsetsDays: offsets}, signal);
+                setNotice(`Synced ${res.created} new and ${res.updated} existing event(s) to Finance Atlas Calendar (${res.email || "Google"}).`);
+              } else if (activeDraft.action === "tasksSync") {
+                const res = await syncFollowupsToGoogleTasks(ledger, asOf, {hideAmounts}, signal);
+                setNotice(`Synced ${res.created} new and ${res.updated} updated task(s) to Google Tasks (${res.email || "Google"}).`);
+              } else if (activeDraft.action === "sheetsExport") {
+                const res = await exportLedgerToGoogleSheet(ledger, month, asOf, signal);
+                window.open(res.spreadsheetUrl, "_blank", "noopener,noreferrer");
+                setNotice(`Exported Google Sheet (${res.email || "Google"}): ${res.spreadsheetUrl}`);
+              } else if (activeDraft.action === "docsExport") {
+                const res = await exportReportToGoogleDoc(ledger, month, asOf, signal);
+                window.open(res.documentUrl, "_blank", "noopener,noreferrer");
+                setNotice(`Exported Google Doc (${res.email || "Google"}): ${res.documentUrl}`);
+              } else if (activeDraft.action === "driveBackup") {
+                const location: DriveBackupLocation = integrationsCfg.driveLocation === "folder" ? "folder" : "appdata";
+                const res = await uploadDriveBackup("Atlas-ledger-" + asOf + ".atlasenc", serializeEnvelope(session.envelope), {location}, signal);
+                setNotice(`Uploaded encrypted backup ${res.name} to Google Drive (${res.location === "folder" ? "Finance Atlas Backups" : "appDataFolder"}).`);
+              } else {
+                const res = await fetchGmailBankAlerts(signal);
+                setNotice(`Scanned ${res.messages.length} email(s) and found ${res.attachments.length} statement attachment(s) in ${res.email || "Gmail"}. Open Add Transaction -> Paste alert or Documents to review.`);
+              }
+              return true;
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not complete Google Workspace action.");
+              return false;
+            }
+          }}>
+          <p>{activeDraft.summary}</p>
+          <p className="editor-note">Your Google OAuth token stays inside this browser session and executes only when you click &ldquo;{actionLabels[activeDraft.action]}&rdquo;.</p>
+          {!workspaceReady && <p className="error">
+            {!googleWorkspaceAvailable()
+              ? "Google Workspace is unavailable in this local/demo build."
+              : "Workspace assistant actions are turned off in Data & settings -> Integrations."}
+          </p>}
+        </Editor>;
+      })()}
       {!privacy && accountOpen && <Editor title="Add an account" close={() => {setAccountOpen(false);setError("");}} busy={busy}
         className="atlas-quick-dialog" initialFocus='[name="name"]'>
         <AccountForm {...featureProps} close={() => {setAccountOpen(false);setError("");}} />

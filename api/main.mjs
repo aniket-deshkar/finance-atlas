@@ -1,4 +1,5 @@
 import { initializeApp } from "firebase-admin/app";
+import { getAppCheck } from "firebase-admin/app-check";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { Storage } from "@google-cloud/storage";
@@ -31,6 +32,8 @@ if (process.env.K_SERVICE && (process.env.FIREBASE_AUTH_EMULATOR_HOST || process
   throw new Error("Firebase emulators are only supported outside Cloud Run.");
 
 const firebase = initializeApp({projectId});
+const requireAppCheck = process.env.ATLAS_REQUIRE_APP_CHECK === "true";
+const appCheck = requireAppCheck ? getAppCheck(firebase) : null;
 const db = getFirestore(firebase);
 const rateLimitStore = createFirestoreRateLimitStore({db, secret: process.env.ATLAS_RATE_LIMIT_SECRET});
 const vaultRef = uid => db.collection("atlasVaults").doc(uid || ownerUid);
@@ -106,7 +109,12 @@ const allowedOrigins = [
   ...(process.env.ATLAS_ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean)
 ];
 const app = await createApi({
-  ownerUid, allowedUids, allowedEmails, allowAnyUser, verifyToken: token => auth.verifyIdToken(token, true), storage, cloud, assistant, market,
+  ownerUid, allowedUids, allowedEmails, allowAnyUser,
+  verifyToken: token => auth.verifyIdToken(token, true),
+  verifyAppCheck: appCheck ? token => appCheck.verifyToken(token) : undefined,
+  requireAppCheck,
+  configFlags: {multiUser: allowAnyUser},
+  storage, cloud, assistant, market,
   rateLimitStore,
   releaseRevision: release,
   allowedOrigins,
